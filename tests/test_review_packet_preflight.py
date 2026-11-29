@@ -3,8 +3,8 @@ import importlib
 import json
 import os
 import subprocess
-import textwrap
 import sys
+import textwrap
 import unittest
 from contextlib import redirect_stdout
 from copy import deepcopy
