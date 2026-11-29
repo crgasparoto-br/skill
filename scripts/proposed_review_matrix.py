@@ -12,7 +12,7 @@ ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 
 def matrix_from_pr(get, repo: str, pr: int, identity: dict) -> tuple[dict | None, str]:
     root = f"/repos/{repo}/issues"
-    issue_url = f"https://api.github.com{root}/{pr}"
+    issue_url = "https://api.github.com" + f"{root}/{pr}"
     matches = []
     for page in range(1, MAX_PAGES + 1):
         rows = get(f"{root}/{pr}/comments?per_page={PER_PAGE}&page={page}")

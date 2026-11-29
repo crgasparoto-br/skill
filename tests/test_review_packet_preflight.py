@@ -183,7 +183,7 @@ class WorkflowSummary(unittest.TestCase):
             self.assertIn("No review, approval or separation", summary)
             self.assertIn("matrix-not-provided", summary)
             marker = "SOLVERIT_PROPOSED_REVIEW_MATRIX_V1\n"
-            comment = {"id": 20, "issue_url": f"https://api.github.com{pr_path}",
+            comment = {"id": 20, "issue_url": "https://api.github.com" + pr_path,
                        "author_association": "OWNER", "created_at": "t", "updated_at": "t"}
             for case, expected in (
                 ("valid", "ready-for-independent-review"), ("bad-control", "OBL-001 invalid-evidence-link"),
