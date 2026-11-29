@@ -1,20 +1,21 @@
 """Defensive fixtures for the advisory CLI and protected Actions summary."""
+import importlib
+import json
+import sys
+import unittest
 from contextlib import redirect_stdout
 from copy import deepcopy
 from hashlib import sha256
 from io import StringIO
-import json
 from pathlib import Path
-import sys
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+    preflight = importlib.import_module("review_packet_preflight")
+    summary_module = importlib.import_module("summarize_audit_pair")
 
-from review_packet_preflight import collection_failure, main
-from summarize_audit_pair import links, summarize_collection_failure
 
 REPOSITORY = "example/repo"
 TECHNICAL_DIGEST = "sha256:" + "0" * 64
@@ -81,7 +82,7 @@ class MatrixCLI(unittest.TestCase):
                 left.write_text(json.dumps(packet), encoding="utf-8")
                 right.write_text(json.dumps(matrix), encoding="utf-8")
 
-                def recover(repo, pr, issue):
+                def recover(repo, pr, issue, *, case=case, official=official):
                     self.assertEqual((repo, pr, issue), (REPOSITORY, 2, 1))
                     if case == "ambiguous":
                         raise ValueError("exact-SHA evidence artifact missing or ambiguous")
@@ -96,7 +97,7 @@ class MatrixCLI(unittest.TestCase):
                     command.extend(["--matrix", str(right)])
                 stdout = StringIO()
                 with redirect_stdout(stdout):
-                    status = main(command, recover=recover)
+                    status = preflight.main(command, recover=recover)
                 report = json.loads(stdout.getvalue())
                 self.assertEqual(report["approval"], "not-issued")
                 self.assertEqual(report["semantic_relevance"], "not-assessed")
@@ -108,7 +109,7 @@ class MatrixCLI(unittest.TestCase):
                     self.assertEqual(report["state"], "ready-for-independent-review")
 
     def test_collection_failure_does_not_echo_arbitrary_error(self):
-        report = collection_failure(RuntimeError("detail not safe to publish"))
+        report = preflight.collection_failure(RuntimeError("detail not safe to publish"))
         self.assertNotIn("detail not safe to publish", str(report))
 
 
@@ -155,7 +156,7 @@ class WorkflowSummary(unittest.TestCase):
             root = Path(directory)
             (root / "pr-2").mkdir()
             (root / "pr-2/review-packet.json").write_text(json.dumps(PACKET), encoding="utf-8")
-            summary = links(root, REPOSITORY, 11, 2, 6, NEUTRAL_DIGEST, get, producer_sha=producer)
+            summary = summary_module.links(root, REPOSITORY, 11, 2, 6, NEUTRAL_DIGEST, get, producer_sha=producer)
             self.assertIn("/runs/10/artifacts/5", summary)
             self.assertIn("/runs/11/artifacts/6", summary)
             self.assertIn("attempt 1, job 7", summary)
@@ -166,11 +167,11 @@ class WorkflowSummary(unittest.TestCase):
                 "runs/10": {**responses["runs/10"], "run_attempt": 2},
                 "runs/10/artifacts?per_page=100": inventory,
             }):
-                summary = links(root, REPOSITORY, 11, 2, 6, NEUTRAL_DIGEST, get, producer_sha=producer)
+                summary = summary_module.links(root, REPOSITORY, 11, 2, 6, NEUTRAL_DIGEST, get, producer_sha=producer)
                 self.assertNotIn("attempt 1, job 7", summary)
                 self.assertIn("job/attempt not independently attributed", summary)
             with self.assertRaisesRegex(ValueError, "neutral artifact readback"):
-                links(root, REPOSITORY, 11, 2, 6, NEUTRAL_DIGEST, get, producer_sha=IDENTITY["head_sha"])
+                summary_module.links(root, REPOSITORY, 11, 2, 6, NEUTRAL_DIGEST, get, producer_sha=IDENTITY["head_sha"])
 
     def test_failed_protected_dispatch_has_actionable_summary_without_echo(self):
         with TemporaryDirectory() as directory:
@@ -182,7 +183,7 @@ class WorkflowSummary(unittest.TestCase):
             ):
                 with self.subTest(marker=marker):
                     path.write_text(f"BLOCK: {marker}\nuntrusted details not to repeat", encoding="utf-8")
-                    summary = summarize_collection_failure(path)
+                    summary = summary_module.summarize_collection_failure(path)
                     self.assertIn(action, summary)
                     self.assertIn("No readiness or approval asserted", summary)
                     self.assertNotIn("untrusted details", summary)

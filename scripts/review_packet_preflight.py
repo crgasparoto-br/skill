@@ -41,8 +41,8 @@ def outcome(state: str, issues=()) -> dict:
     }
 
 
-def review_matrix(packet: dict, official: dict, matrix: dict | None = None) -> dict:
-    """Compare the staged package with facts returned by the authenticated reader."""
+def inventory_blocker(packet: dict, official: dict) -> dict | None:
+    """Compare inventories before considering any evidence matrix."""
     if any(row.get("disposition") != "RAW_INPUT_ONLY_NOT_REVIEW_APPROVAL" for row in (packet, official)):
         return outcome("blocked", [info("invalid-packet-type", "Use the neutral packet from protected Actions.")])
     identity = official["identity"]
@@ -68,14 +68,22 @@ def review_matrix(packet: dict, official: dict, matrix: dict | None = None) -> d
     if differences or len(tests) != len(set(tests)):
         return outcome("blocked", [info("certified-inventory-mismatch", "Refresh the pair from protected Actions.",
                                        fields=differences, artifact_id=artifact)])
-    requirements = official["requirements"]
-    if not requirements:
+    if not official["requirements"]:
         return outcome("blocked", [info("no-canonical-requirements", "Verify issue selection and normative sources.")])
+    return None
+
+
+def review_matrix(packet: dict, official: dict, matrix: dict | None = None) -> dict:
+    """Check a proposed matrix against the authenticated inventory, not against a test name."""
+    blocker = inventory_blocker(packet, official)
+    if blocker is not None:
+        return blocker
+    artifact = official["artifact_id"]
     if matrix is None:
         return outcome("awaiting-proposed-matrix", [info(
             "matrix-not-provided", "Propose a positive, refusal and regression control per obligation.",
             artifact_id=artifact)])
-    if matrix.get("identity") != identity:
+    if matrix.get("identity") != official["identity"]:
         return outcome("blocked", [info("matrix-identity-mismatch", "Reanchor the matrix to this exact PR and issue.",
                                        artifact_id=artifact)])
     rows = matrix.get("requirements")
@@ -84,6 +92,7 @@ def review_matrix(packet: dict, official: dict, matrix: dict | None = None) -> d
         return outcome("blocked", [info("matrix-invalid", "Supply requirement rows with canonical candidate keys.")])
     keys = Counter(row["candidate_key"] for row in rows)
     indexed = {row["candidate_key"]: row for row in rows}
+    requirements = official["requirements"]
     expected = {row["candidate_key"] for row in requirements}
     if len(expected) != len(requirements):
         return outcome("blocked", [info("canonical-inventory-ambiguous", "Recover the canonical issue inventory.")])
@@ -96,7 +105,7 @@ def review_matrix(packet: dict, official: dict, matrix: dict | None = None) -> d
              candidate_key=key, artifact_id=artifact)
         for key in sorted(keys.keys() - expected)
     ]
-    passed = set(tests)
+    passed = set(official["passed_tests"])
     for position, requirement in enumerate(requirements, 1):
         key = requirement["candidate_key"]
         scope = {"candidate_key": key, "obligation": f"OBL-{position:03}",
