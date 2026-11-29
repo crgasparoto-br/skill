@@ -16,6 +16,7 @@ def matrix_from_pr(get, repo: str, pr: int, identity: dict) -> tuple[dict | None
     root = f"/repos/{repo}/issues"
     issue_path = f"{root}/{pr}"
     matches = []
+    unusable = "matrix-not-provided"
     for page in range(1, MAX_PAGES + 1):
         rows = get(f"{root}/{pr}/comments?per_page={PER_PAGE}&page={page}")
         if not isinstance(rows, list) or len(rows) > PER_PAGE:
@@ -29,15 +30,18 @@ def matrix_from_pr(get, repo: str, pr: int, identity: dict) -> tuple[dict | None
             try:
                 data = strict_json(body[len(MARKER):], limit=MAX_INPUT)
             except (ValueError, TypeError, RecursionError):
+                unusable = "matrix-invalid"
                 continue
             if isinstance(data, dict) and data.get("identity") == identity:
                 matches.append((row, data))
+            elif unusable != "matrix-invalid":
+                unusable = "matrix-identity-mismatch"
         if len(rows) < PER_PAGE:
             break
     else:
         return None, "matrix-inventory-incomplete"
     if not matches:
-        return None, "matrix-not-provided"
+        return None, unusable
     if len(matches) != 1:
         return None, "matrix-ambiguous"
     row, data = matches[0]

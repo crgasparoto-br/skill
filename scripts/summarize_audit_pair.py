@@ -57,20 +57,43 @@ def label(attribution):
     return f"attempt {attempt}, job {job}"
 
 
+MATRIX_ACTIONS = {
+    "matrix-not-provided": "Supply an advisory matrix for the current exact review subject.",
+    "matrix-invalid": "Fix the proposed matrix JSON and revalidate.",
+    "matrix-identity-mismatch": "Reanchor the proposed matrix to the current PR, issue and exact commits.",
+    "matrix-ambiguous": "Resolve the multiple proposals before using the preflight.",
+    "matrix-readback-changed": "Refresh the exact proposal and repeat readback.",
+}
+
+
+def advisory_details(items, *, heading, limit=12):
+    rows = []
+    if items:
+        rows.append(f"  - {heading}:")
+    for item in items[:limit]:
+        scope = item.get("obligation", "inventory")
+        source_line = item.get("source_line")
+        location = f" (issue line {source_line})" if type(source_line) is int else ""
+        rows.append(f"    - {scope}{location} · `{item['code']}`: {item['next_step']}")
+    if len(items) > limit:
+        rows.append(f"    - {len(items) - limit} more; run the advisory CLI for the complete list.")
+    return rows
+
+
 def matrix_status(get, repo, pr, packet):
     try:
         proposed, locator = matrix_from_pr(get, repo, pr, packet["identity"])
         report = review_matrix(packet, packet, proposed)
     except (OSError, KeyError, ValueError, TypeError, AttributeError, RuntimeError):
-        return "Proposed matrix could not be checked; use the advisory preflight after retrieving the exact pair."
+        return ["- Proposed matrix could not be checked; use the advisory CLI with the exact pair."]
     if proposed is None:
-        return f"Proposed matrix pending ({locator}); do not claim readiness."
-    state = report["state"]
-    issues = ", ".join(
-        f"{item.get('obligation', 'inventory')} {item['code']}" for item in report["issues"][:12]
-    )
-    history = len(report["audit_notes"])
-    return f"Advisory matrix: {state}. Findings: {issues or 'none'}. Historical notes: {history}."
+        action = MATRIX_ACTIONS.get(locator, "Recover the proposal or check it with the advisory CLI.")
+        return [f"- Proposed matrix pending (`{locator}`), technical artifact {packet['artifact_id']}. {action}"]
+    return [
+        f"- Advisory matrix: `{report['state']}`, technical artifact {packet['artifact_id']}.",
+        *advisory_details(report["issues"], heading="Required fixes"),
+        *advisory_details(report["audit_notes"], heading="Historical notes (non-blocking here)"),
+    ]
 
 
 def links(root, repo, neutral_run, neutral_attempt, neutral_artifact, neutral_digest, get, *, producer_sha):
@@ -125,7 +148,7 @@ def links(root, repo, neutral_run, neutral_attempt, neutral_artifact, neutral_di
             f"({label(neutral_job)}, `{neutral_digest}`).",
             "- Use a GitHub connection with read access to retrieve both artifacts. "
             "Do not route downloadable official artifacts through the operator.",
-            "- " + matrix_status(get, repo, pr, packet),
+            *matrix_status(get, repo, pr, packet),
             "- No review, approval or separation of context is established here.",
         ])
     return "\n".join(["## Advisory audit packet preflight", "", *rows]) + "\n"

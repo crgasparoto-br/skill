@@ -125,6 +125,13 @@ class MatrixCLI(unittest.TestCase):
 
 
 class WorkflowSummary(unittest.TestCase):
+    def test_notice_when_advisory_output_is_bounded(self):
+        entries = [{"obligation": "OBL-001", "source_line": 17, "code": "example",
+                    "next_step": "correct the evidence"}] * 14
+        rendered = "\n".join(summary_module.advisory_details(entries, heading="Required fixes"))
+        self.assertIn("2 more; run the advisory CLI", rendered)
+        self.assertEqual(rendered.count("correct the evidence"), 12)
+
     def test_exact_pair_with_distinct_producer_and_subject(self):
         technical_name = "handoff-evidence-2-" + IDENTITY["head_sha"]
         neutral_name = "neutral-independent-audit-packet"
@@ -186,7 +193,8 @@ class WorkflowSummary(unittest.TestCase):
             comment = {"id": 20, "issue_url": "https://example.com" + pr_path,
                        "author_association": "OWNER", "created_at": "t", "updated_at": "t"}
             for case, expected in (
-                ("valid", "ready-for-independent-review"), ("bad-control", "OBL-001 invalid-evidence-link"),
+                ("valid", "ready-for-independent-review"), ("bad-control", "invalid-evidence-link"),
+                ("stale", "matrix-identity-mismatch"), ("history", "Historical notes (non-blocking here)"),
                 ("ambiguous", "matrix-ambiguous"), ("changed", "matrix-readback-changed"),
                 ("outside", "matrix-not-provided"),
             ):
@@ -195,6 +203,10 @@ class WorkflowSummary(unittest.TestCase):
                     row = {**comment}
                     if case == "bad-control":
                         selected["requirements"][0]["controls"][0]["test_case_id"] = "unknown"
+                    elif case == "stale":
+                        selected["identity"]["head_sha"] = "f" * 40
+                    elif case == "history":
+                        selected["historical_pending"] = {"one": "not shown in workflow summary"}
                     if case == "outside":
                         row["author_association"] = "NONE"
                     row["body"] = marker + json.dumps(selected)
@@ -207,6 +219,13 @@ class WorkflowSummary(unittest.TestCase):
                         root, REPOSITORY, 11, 2, 6, NEUTRAL_DIGEST, get, producer_sha=producer
                     )
                     self.assertIn(expected, outcome)
+                    self.assertIn("technical artifact 5", outcome)
+                    if case == "bad-control":
+                        self.assertIn("OBL-001 (issue line 1)", outcome)
+                        self.assertIn("Fix the reported anchor or named control.", outcome)
+                    if case == "history":
+                        self.assertIn("ready-for-independent-review", outcome)
+                        self.assertNotIn("not shown in workflow summary", outcome)
                     self.assertIn("No review, approval or separation", outcome)
             comments.clear()
             inventory = {"total_count": 2, "artifacts": [technical, {**technical, "id": 4}]}
