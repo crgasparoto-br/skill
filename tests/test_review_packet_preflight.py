@@ -1,6 +1,9 @@
 """Defensive fixtures for the advisory CLI and protected Actions summary."""
 import importlib
 import json
+import os
+import subprocess
+import textwrap
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -188,6 +191,34 @@ class WorkflowSummary(unittest.TestCase):
                     self.assertIn("No readiness or approval asserted", summary)
                     self.assertNotIn("untrusted details", summary)
 
+    def test_collection_preserves_exit_with_and_without_log(self):
+        workflow = (ROOT / ".github/workflows/prepare-neutral-audit-packet.yml").read_text(encoding="utf-8")
+        command = workflow.split("        shell: bash\n        run: |\n", 1)[1].split("      - name:", 1)[0]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            (scripts / "dispatch_session_review.py").write_text(
+                "import os\nprint('collector evidence')\nraise SystemExit(int(os.environ['EXIT']))\n",
+                encoding="utf-8",
+            )
+            for capture in (False, True):
+                for expected in (0, 1, 2):
+                    with self.subTest(capture=capture, expected=expected):
+                        env = {**os.environ, "EXIT": str(expected)}
+                        env.pop("COLLECTION_LOG", None)
+                        log = root / "result.log"
+                        if capture:
+                            env["COLLECTION_LOG"] = str(log)
+                        completed = subprocess.run(
+                            ["bash", "-e", "-c", textwrap.dedent(command)], cwd=root, env=env,
+                            capture_output=True, text=True, check=False, timeout=10,
+                        )
+                        self.assertEqual(completed.returncode, expected, completed.stderr)
+                        self.assertEqual(completed.stdout, "collector evidence\n")
+                        if capture:
+                            self.assertEqual(log.read_text(encoding="utf-8"), completed.stdout)
+
     def test_workflow_preserves_trusted_dispatch_and_upload_order(self):
         workflow = (ROOT / ".github/workflows/prepare-neutral-audit-packet.yml").read_text(encoding="utf-8")
         self.assertLess(workflow.index("scripts/dispatch_session_review.py"),
@@ -199,4 +230,5 @@ class WorkflowSummary(unittest.TestCase):
         self.assertIn("ref: ${{ github.workflow_sha }}", workflow)
         self.assertIn('shell: bash', workflow)
         self.assertIn('2>&1 | tee "$COLLECTION_LOG"', workflow)
+        self.assertIn("set -o pipefail", workflow)
         self.assertNotIn(": write", workflow)

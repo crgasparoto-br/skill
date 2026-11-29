@@ -57,9 +57,16 @@ jobs:
           COLLECTION_LOG: ${{ runner.temp }}/audit-packet-collection.log
         shell: bash
         run: |
-          python -IB scripts/dispatch_session_review.py --repo "$REPOSITORY" \
-            --event "$GITHUB_EVENT_PATH" --pinned "$GITHUB_WORKSPACE/.trusted-develop-parity" --packet-root "$PACKET_ROOT" \
-            2>&1 | tee "$COLLECTION_LOG"
+          collect_packet() {
+            python -IB scripts/dispatch_session_review.py --repo "$REPOSITORY" \
+              --event "$GITHUB_EVENT_PATH" --pinned "$GITHUB_WORKSPACE/.trusted-develop-parity" --packet-root "$PACKET_ROOT"
+          }
+          if [[ -n "${COLLECTION_LOG:-}" ]]; then
+            set -o pipefail
+            collect_packet 2>&1 | tee "$COLLECTION_LOG"
+          else
+            collect_packet
+          fi
       - name: Upload neutral packet
         id: neutral
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
