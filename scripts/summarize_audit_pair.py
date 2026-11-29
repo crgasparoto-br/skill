@@ -1,0 +1,154 @@
+"""List official artifact links after the protected packet-only dispatch."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from review_packet_preflight import ARTIFACT_DIGEST, read_object, review_matrix
+from session_review import require, validate_identity
+
+
+def positive(value):
+    return type(value) is int and value > 0
+
+
+def job_attribution(get, repo, run_id, artifact_id, artifact_name, head, *, attempt=None):
+    """Report a job/attempt only when the GitHub inventory makes it unambiguous."""
+    endpoint = f"/repos/{repo}/actions/runs/{run_id}"
+    run = get(endpoint)
+    attempts = run.get("run_attempt")
+    if (run.get("id") != run_id or run.get("head_sha") != head or
+            not positive(attempts) or attempts > 10):
+        return None
+    artifacts = get(f"{endpoint}/artifacts?per_page=100")
+    inventory = artifacts.get("artifacts", [])
+    if artifacts.get("total_count") != len(inventory):
+        return None
+    matches = [row for row in inventory if row.get("name") == artifact_name]
+    if not any(row.get("id") == artifact_id and row.get("expired") is False for row in matches):
+        return None
+    if attempt is None and (len(matches) != 1 or run.get("event") != "pull_request"):
+        return None
+    if attempt is not None and attempt != attempts:
+        return None
+    step_names = ({"Upload neutral packet"} if attempt else
+                  {"Upload evidence and blocking diagnostics", "Upload exact opaque technical evidence"})
+    found = []
+    for number in ([attempt] if attempt else range(1, attempts + 1)):
+        result = get(f"{endpoint}/attempts/{number}/jobs?per_page=100")
+        jobs = result.get("jobs", [])
+        if result.get("total_count") != len(jobs):
+            return None
+        for job in jobs:
+            if (job.get("run_id") != run_id or job.get("run_attempt") != number or
+                    job.get("head_sha") != head or not positive(job.get("id"))):
+                return None
+            if any(step.get("name") in step_names and step.get("conclusion") == "success"
+                   for step in job.get("steps", [])):
+                found.append((number, job["id"]))
+    return found[0] if len(found) == 1 else None
+
+
+def label(attribution):
+    if attribution is None:
+        return "job/attempt not independently attributed"
+    attempt, job = attribution
+    return f"attempt {attempt}, job {job}"
+
+
+def links(root, repo, neutral_run, neutral_attempt, neutral_artifact, neutral_digest, get, *, producer_sha):
+    require(all(positive(x) for x in (neutral_run, neutral_attempt, neutral_artifact))
+            and ARTIFACT_DIGEST.fullmatch(neutral_digest) is not None, "invalid neutral evidence locator")
+    packets = sorted(root.glob("pr-*/review-packet.json"))
+    require(bool(packets), "no protected packet found")
+    endpoint = f"/repos/{repo}/actions/artifacts/{neutral_artifact}"
+    uploaded = get(endpoint)
+    producer = uploaded.get("workflow_run") or {}
+    require(uploaded.get("id") == neutral_artifact and uploaded.get("digest") == neutral_digest
+            and uploaded.get("name") == "neutral-independent-audit-packet"
+            and uploaded.get("expired") is False and producer.get("id") == neutral_run
+            and producer.get("head_sha") == producer_sha, "neutral artifact readback does not match upload")
+    neutral_job = job_attribution(get, repo, neutral_run, neutral_artifact, uploaded["name"],
+                                  producer_sha, attempt=neutral_attempt)
+    rows = []
+    for path in packets:
+        packet = read_object(path)
+        require(review_matrix(packet, packet)["state"] == "awaiting-proposed-matrix",
+                "trusted collector did not produce a complete inventory")
+        identity = packet["identity"]
+        validate_identity(identity)
+        pr, issue = identity["pull_request"], identity["issue"]
+        require(path.parent.name == f"pr-{pr}" and identity["repository"] == repo
+                and packet["disposition"] == "RAW_INPUT_ONLY_NOT_REVIEW_APPROVAL",
+                "packet source and requested repository disagree")
+        artifact_id = packet["artifact_id"]
+        require(positive(artifact_id) and isinstance(packet["artifact_digest"], str)
+                and ARTIFACT_DIGEST.fullmatch(packet["artifact_digest"]) is not None
+                and bool(packet["passed_tests"]), "packet does not identify official JUnit evidence")
+        official = get(f"/repos/{repo}/actions/artifacts/{artifact_id}")
+        run = official.get("workflow_run") or {}
+        require(official.get("id") == artifact_id and official.get("expired") is False
+                and official.get("digest") == packet["artifact_digest"]
+                and run.get("head_sha") == identity["head_sha"] and positive(run.get("id")),
+                "technical artifact is unavailable or its identity changed")
+        expected_name = f"handoff-evidence-{pr}-{identity['head_sha']}"
+        require(official.get("name") == expected_name
+                and run.get("repository_id") == producer.get("repository_id")
+                and run.get("head_repository_id") == run.get("repository_id")
+                and positive(run.get("repository_id")), "artifact name or repository differs")
+        technical_job = job_attribution(get, repo, run["id"], artifact_id, expected_name, identity["head_sha"])
+        github = f"https://github.com/{repo}"
+        rows.extend([
+            f"### PR #{pr} / issue #{issue}",
+            f"- Subject: `{identity['head_sha']}`; base `{identity['base_sha']}`; "
+            f"preview `{identity['merge_preview_sha']}`; issue SHA-256 `{identity['issue_sha256']}`.",
+            f"- [Official technical evidence and JUnit]({github}/actions/runs/{run['id']}/artifacts/{artifact_id}) "
+            f"({label(technical_job)}, `{packet['artifact_digest']}`).",
+            f"- [Neutral packet]({github}/actions/runs/{neutral_run}/artifacts/{neutral_artifact}) "
+            f"({label(neutral_job)}, `{neutral_digest}`).",
+            "- Use a GitHub connection with read access to retrieve both artifacts. "
+            "Do not route downloadable official artifacts through the operator.",
+            "- Official pair located; proposed requirement-to-control mapping and independent review are pending. "
+            "No review, approval or separation of context is established here.",
+        ])
+    return "\n".join(["## Advisory audit packet preflight", "", *rows]) + "\n"
+
+
+def summarize_collection_failure(log_path):
+    remedies = (
+        ("required exact-HEAD check pending:", "Wait for the required check, then retry only this packet."),
+        ("exact-SHA evidence artifact missing or ambiguous", "Inspect the protected run's artifact inventory. "
+         "Do not select a same-name artifact by time or delete historical attempts."),
+        ("canonical issue changed since certification", "Regenerate evidence against the current issue digest."),
+        ("pytest-exact-head.xml", "Check the official exact-SHA collector for a missing or invalid JUnit."),
+    )
+    try:
+        with log_path.open("rb") as handle:
+            log = handle.read(256 * 1024).decode("utf-8", errors="replace")
+    except OSError:
+        log = ""
+    action = next((remedy for marker, remedy in remedies if marker in log),
+                  "Check the exact-SHA collector and the protected packet run.")
+    return ("## Advisory audit packet preflight\n\n"
+            f"Official pair not confirmed. {action} No readiness or approval asserted.\n")
+
+
+def main():
+    from verify_session_review import api
+
+    checksum = os.environ["NEUTRAL_DIGEST"].removeprefix("sha256:")
+    summary = Path(os.environ["GITHUB_STEP_SUMMARY"])
+    try:
+        result = links(Path(os.environ["PACKET_ROOT"]), os.environ["GITHUB_REPOSITORY"],
+                       int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"]),
+                       int(os.environ["NEUTRAL_ID"]), f"sha256:{checksum}", api,
+                       producer_sha=os.environ["NEUTRAL_PRODUCER_SHA"])
+    except (OSError, KeyError, ValueError, TypeError, AttributeError, RuntimeError):
+        # Advisory only: the authoritative collector/artifact status is unchanged.
+        result = summarize_collection_failure(Path(os.environ["COLLECTION_LOG"]))
+    with summary.open("a", encoding="utf-8") as target:
+        target.write(result)
+
+
+if __name__ == "__main__":
+    main()
