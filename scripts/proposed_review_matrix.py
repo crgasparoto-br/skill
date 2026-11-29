@@ -1,6 +1,8 @@
 """Read an optional advisory matrix from the PR; never use it as an attestation."""
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from review_packet_preflight import MAX_INPUT
 from session_review import strict_json
 
@@ -12,7 +14,7 @@ ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 
 def matrix_from_pr(get, repo: str, pr: int, identity: dict) -> tuple[dict | None, str]:
     root = f"/repos/{repo}/issues"
-    issue_url = "https://api.github.com" + f"{root}/{pr}"
+    issue_path = f"{root}/{pr}"
     matches = []
     for page in range(1, MAX_PAGES + 1):
         rows = get(f"{root}/{pr}/comments?per_page={PER_PAGE}&page={page}")
@@ -40,7 +42,7 @@ def matrix_from_pr(get, repo: str, pr: int, identity: dict) -> tuple[dict | None
         return None, "matrix-ambiguous"
     row, data = matches[0]
     locator = row.get("id")
-    if type(locator) is not int or locator <= 0 or row.get("issue_url") != issue_url:
+    if type(locator) is not int or locator <= 0 or urlsplit(str(row.get("issue_url", ""))).path != issue_path:
         return None, "matrix-readback-invalid"
     fresh = get(f"{root}/comments/{locator}")
     fields = ("id", "issue_url", "body", "created_at", "updated_at", "author_association")
