@@ -64,14 +64,24 @@ python -B scripts/review_packet_preflight.py \
   --packet pr-NUMERO/review-packet.json --matrix matriz-proposta.json
 ```
 
+Quando a preparacao ja tiver proposto a matriz sem anexos manuais, seu responsavel
+pode aplicar o preflight acima ou registrar a proposta na PR com marcador
+`SOLVERIT_PROPOSED_REVIEW_MATRIX_V1` na primeira linha, seguido do JSON. O
+resumo do empacotador protegido valida a matriz da identidade exata apos reler
+o comentario e distingue pronta, ausente, ambigua ou incompleta. Se a matriz
+so ficar disponivel depois do primeiro run, use `/solverit-audit-packet` para
+atualizar apenas o pacote. O marcador proposto nao e uma atestacao e nem inicia
+a revisao protegida; nao incluir segredos ou dados pessoais.
+
 A matriz propoe `identity` e `requirements` no formato das linhas do parecer,
 com justificativa por requisito, ancoras e tres IDs distintos de controle
 (positivo, recusa e regressao). O CLI recompoe o inventario e confere as fontes
 e os testes oficialmente aprovados. O campo opcional `historical_pending`
 mapeia somente chaves de obrigacoes normativas que realmente dependem de
-evidencia historica ausente, com a justificativa correspondente. Uma ausencia
-historica nao e falha demonstrada do codigo, nem e dispensada se a fonte
-normativa a exigir. A saida distingue pareamento pendente, matriz ausente,
+evidencia historica ausente, com a justificativa correspondente. A nota
+permanece consultiva e nao cria bloqueio por si mesma. Matriz incompleta
+ou controle sem prova continua bloqueado; o auditor confere se a fonte
+normativa exige a evidência historica indicada. A saida distingue pareamento pendente, matriz ausente,
 identidade divergente, controles/ancoras faltantes e evidencia historica
 indisponivel, com diagnosticos por obrigacao e sem aprovar merito.
 `ready-for-independent-review` significa somente completude estrutural;
@@ -79,7 +89,11 @@ a conversa separada confere se os testes discriminam o requisito.
 
 Neste piloto, a separacao fica `not-automatically-proven`: nao foi identificado
 emissor autenticado, autorizado e distinto da implementacao que vincule os
-contextos ao mesmo alvo e evidencia. Dois links, jobs ou digests nao provam
+contextos ao mesmo alvo e evidencia. A rota informativa compara apenas
+projecoes de origens autenticadas por um leitor distinto e autorizado, que
+nao esta instalado. Os controles sinteticos demonstram recusas para origem
+ausente, origem nao confiavel, contexto repetido, identidade divergente e
+reuso de outro commit; nao simulam uma atestacao real. Dois links, jobs ou digests nao provam
 a separacao. Manter a declaracao explicita prevista na politica, sem exigir
 segundo operador nem mudar protecoes. O fluxo so esta em operacao depois
 da instalacao confiavel e de um ensaio real: contar transferencias manuais e

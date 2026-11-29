@@ -62,7 +62,8 @@ class MatrixCLI(unittest.TestCase):
             ("identity", "identity-mismatch"), ("stale", "stale-issue-digest"),
             ("obligation-missing", "obligation-missing"),
             ("control-unproved", "invalid-evidence-link"), ("anchor", "invalid-evidence-link"),
-            ("history", "historical-evidence-unavailable"), ("duplicate-id", "invalid-evidence-link"),
+            ("history", None), ("history-with-missing-control", "invalid-evidence-link"),
+            ("duplicate-id", "invalid-evidence-link"),
             ("ambiguous", "official-artifact-missing-or-ambiguous"), ("pending", "required-check-pending"),
         ):
             with self.subTest(case=case), TemporaryDirectory() as directory:
@@ -79,8 +80,10 @@ class MatrixCLI(unittest.TestCase):
                     matrix["requirements"][0]["controls"][2]["test_case_id"] = "p"
                 elif case == "anchor":
                     matrix["requirements"][0]["sources"][0]["sha256"] = "0" * 64
-                elif case == "history":
+                elif case in {"history", "history-with-missing-control"}:
                     matrix["historical_pending"] = {"one": "Original authenticated receipt unavailable."}
+                    if case == "history-with-missing-control":
+                        matrix["requirements"][0]["controls"][2]["test_case_id"] = "missing"
                 left, right = Path(directory) / "packet.json", Path(directory) / "matrix.json"
                 left.write_text(json.dumps(packet), encoding="utf-8")
                 right.write_text(json.dumps(matrix), encoding="utf-8")
@@ -106,6 +109,11 @@ class MatrixCLI(unittest.TestCase):
                 self.assertEqual(report["semantic_relevance"], "not-assessed")
                 self.assertEqual(report["context_separation"]["state"], "not-automatically-proven")
                 self.assertEqual(status, 2 if wanted else 0)
+                note_codes = [note["code"] for note in report["audit_notes"]]
+                self.assertEqual(
+                    note_codes,
+                    ["historical-evidence-unavailable"] if case.startswith("history") else [],
+                )
                 if wanted:
                     self.assertEqual(report["issues"][0]["code"], wanted)
                 else:
@@ -151,7 +159,15 @@ class WorkflowSummary(unittest.TestCase):
             ]},
         }
 
+        pr_path = f"/repos/{REPOSITORY}/issues/2"
+        comments = []
+        detail = {}
+
         def get(path):
+            if path == f"{pr_path}/comments?per_page=100&page=1":
+                return comments
+            if path == f"/repos/{REPOSITORY}/issues/comments/20":
+                return detail
             self.assertTrue(path.startswith(f"/repos/{REPOSITORY}/actions/"))
             return responses[path.split("/actions/")[1]]
 
@@ -165,6 +181,34 @@ class WorkflowSummary(unittest.TestCase):
             self.assertIn("attempt 1, job 7", summary)
             self.assertIn("attempt 2, job 8", summary)
             self.assertIn("No review, approval or separation", summary)
+            self.assertIn("matrix-not-provided", summary)
+            marker = "SOLVERIT_PROPOSED_REVIEW_MATRIX_V1\n"
+            comment = {"id": 20, "issue_url": f"https://api.github.com{pr_path}",
+                       "author_association": "OWNER", "created_at": "t", "updated_at": "t"}
+            for case, expected in (
+                ("valid", "ready-for-independent-review"), ("bad-control", "OBL-001 invalid-evidence-link"),
+                ("ambiguous", "matrix-ambiguous"), ("changed", "matrix-readback-changed"),
+                ("outside", "matrix-not-provided"),
+            ):
+                with self.subTest(case=case):
+                    selected = deepcopy(MATRIX)
+                    row = {**comment}
+                    if case == "bad-control":
+                        selected["requirements"][0]["controls"][0]["test_case_id"] = "unknown"
+                    if case == "outside":
+                        row["author_association"] = "NONE"
+                    row["body"] = marker + json.dumps(selected)
+                    comments[:] = [row] * (2 if case == "ambiguous" else 1)
+                    detail.clear()
+                    detail.update(row)
+                    if case == "changed":
+                        detail["updated_at"] = "later"
+                    outcome = summary_module.links(
+                        root, REPOSITORY, 11, 2, 6, NEUTRAL_DIGEST, get, producer_sha=producer
+                    )
+                    self.assertIn(expected, outcome)
+                    self.assertIn("No review, approval or separation", outcome)
+            comments.clear()
             inventory = {"total_count": 2, "artifacts": [technical, {**technical, "id": 4}]}
             with patch.dict(responses, {
                 "runs/10": {**responses["runs/10"], "run_attempt": 2},

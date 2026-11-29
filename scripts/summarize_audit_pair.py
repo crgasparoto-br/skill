@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from proposed_review_matrix import matrix_from_pr
 from review_packet_preflight import ARTIFACT_DIGEST, read_object, review_matrix
 from session_review import require, validate_identity
 
@@ -54,6 +55,22 @@ def label(attribution):
         return "job/attempt not independently attributed"
     attempt, job = attribution
     return f"attempt {attempt}, job {job}"
+
+
+def matrix_status(get, repo, pr, packet):
+    try:
+        proposed, locator = matrix_from_pr(get, repo, pr, packet["identity"])
+        report = review_matrix(packet, packet, proposed)
+    except (OSError, KeyError, ValueError, TypeError, AttributeError, RuntimeError):
+        return "Proposed matrix could not be checked; use the advisory preflight after retrieving the exact pair."
+    if proposed is None:
+        return f"Proposed matrix pending ({locator}); do not claim readiness."
+    state = report["state"]
+    issues = ", ".join(
+        f"{item.get('obligation', 'inventory')} {item['code']}" for item in report["issues"][:12]
+    )
+    history = len(report["audit_notes"])
+    return f"Advisory matrix: {state}. Findings: {issues or 'none'}. Historical notes: {history}."
 
 
 def links(root, repo, neutral_run, neutral_attempt, neutral_artifact, neutral_digest, get, *, producer_sha):
@@ -108,8 +125,8 @@ def links(root, repo, neutral_run, neutral_attempt, neutral_artifact, neutral_di
             f"({label(neutral_job)}, `{neutral_digest}`).",
             "- Use a GitHub connection with read access to retrieve both artifacts. "
             "Do not route downloadable official artifacts through the operator.",
-            "- Official pair located; proposed requirement-to-control mapping and independent review are pending. "
-            "No review, approval or separation of context is established here.",
+            "- " + matrix_status(get, repo, pr, packet),
+            "- No review, approval or separation of context is established here.",
         ])
     return "\n".join(["## Advisory audit packet preflight", "", *rows]) + "\n"
 

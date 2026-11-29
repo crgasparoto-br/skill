@@ -9,6 +9,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from review_context_origin import inspect_pair
 from session_review import strict_json, validate_identity, verify_requirements
 
 MAX_INPUT = 32 * 1024 * 1024
@@ -29,15 +30,12 @@ def info(code: str, action: str, **details) -> dict:
     return {"code": code, "next_step": action, **details}
 
 
-def outcome(state: str, issues=()) -> dict:
+def outcome(state: str, issues=(), *, audit_notes=()) -> dict:
     return {
         "state": state, "approval": "not-issued", "semantic_relevance": "not-assessed",
         "issues": list(issues),
-        "context_separation": {
-            "state": "not-automatically-proven",
-            "reason": "An independent execution origin has not been authenticated for this audit.",
-            "next_step": "Keep the existing operator declaration where required.",
-        },
+        "audit_notes": list(audit_notes),
+        "context_separation": inspect_pair(None, None, subject=None),
     }
 
 
@@ -105,6 +103,7 @@ def review_matrix(packet: dict, official: dict, matrix: dict | None = None) -> d
              candidate_key=key, artifact_id=artifact)
         for key in sorted(keys.keys() - expected)
     ]
+    audit_notes = []
     passed = set(official["passed_tests"])
     for position, requirement in enumerate(requirements, 1):
         key = requirement["candidate_key"]
@@ -120,10 +119,15 @@ def review_matrix(packet: dict, official: dict, matrix: dict | None = None) -> d
                 issues.append(info("invalid-evidence-link", "Fix the reported anchor or named control.",
                                    reason=str(exc), **scope))
         if key in history:
-            issues.append(info("historical-evidence-unavailable",
-                               "Recover the historical receipt or record its limits in the audit.",
-                               **scope))
-    return outcome("blocked" if issues else "ready-for-independent-review", issues)
+            # Caller notes can guide the auditor but cannot establish a new
+            # normative prerequisite. Objectively missing current evidence
+            # still blocks above, irrespective of the caller's note.
+            audit_notes.append(info(
+                "historical-evidence-unavailable",
+                "Check the cited requirement; recover the history only if it is normative.",
+                **scope,
+            ))
+    return outcome("blocked" if issues else "ready-for-independent-review", issues, audit_notes=audit_notes)
 
 
 def recover_official(repo: str, pr: int, issue: int) -> dict:
