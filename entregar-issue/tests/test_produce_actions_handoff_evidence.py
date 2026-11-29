@@ -637,6 +637,11 @@ def reviewed_rejection_case(tmp_path, variant):
               "rejection_id": "audit-rejection:synthetic-history", "mode": "independent"}
     if variant == "unknown-sha":
         report["head_sha"] = report["identity"]["head_sha"] = "f" * 40
+    if variant == "mutable-ref":
+        git(root, "branch", "audited-fixture", audited)
+        ref = "refs/heads/audited-fixture"
+        assert git(root, "rev-parse", ref) == audited
+        report["head_sha"] = report["identity"]["head_sha"] = ref
     if variant == "wrong-target":
         report["identity"]["issue_number"] = 999
     original = json.dumps(report, ensure_ascii=False, separators=(",", ":")).encode()
@@ -713,13 +718,33 @@ def test_reviewed_rejection_stages_only_git_proven_history(tmp_path, variant, st
     ("bad-digest", "digest mismatch"), ("wrong-target", "subject mismatch"),
     ("shallow", "complete Git history"), ("stale-stage", "stale staged"),
     ("systemic-no-controls", "previous-inherited-controls.json"),
+    ("mutable-ref", "requires exact audited and material SHA"),
 ])
 def test_reviewed_rejection_rejects_unproven_or_erased_history(tmp_path, variant, reason):
-    root, out, event, _, _, _ = reviewed_rejection_case(tmp_path, variant)
+    root, out, event, source, head, _ = reviewed_rejection_case(tmp_path, variant)
+    refs = git(root, "for-each-ref", "--format=%(refname) %(objectname)")
+    history_ids = {"omitted": {"EARLIER"}, "modified": {"EARLIER"},
+                   "older": {"EARLIER", "LATER"}}.get(variant)
+    if history_ids:
+        ledger_path = ".audit/entregar-issue/audit-escape-closure.json"
+        historical_ref = json.loads((source / "audit-source-result.json").read_bytes())["head_sha"]
+        blob_ref = f"{historical_ref}:{ledger_path}"
+        original_blob = git(root, "rev-parse", blob_ref)
+        original_bytes = (root / ledger_path).read_bytes()
+        assert original_bytes == subprocess.check_output(["git", "-C", str(root), "show", blob_ref])
+        assert {entry["escape_id"] for entry in json.loads(original_bytes)["escapes"]} == history_ids
     with pytest.raises(ValueError, match=reason):
         producer.produce(root, out, event, "develop")
     assert not (out / "certification-inputs.json").exists()
     assert not (out / ".audit/entregar-issue/handoff-ready.json").exists()
+    assert git(root, "rev-parse", "HEAD") == head
+    assert git(root, "for-each-ref", "--format=%(refname) %(objectname)") == refs
+    if history_ids:
+        assert git(root, "rev-parse", blob_ref) == original_blob
+        after = (root / ledger_path).read_bytes()
+        assert after == original_bytes
+        assert subprocess.check_output(["git", "-C", str(root), "show", blob_ref]) == original_bytes
+        assert {entry["escape_id"] for entry in json.loads(after)["escapes"]} == history_ids
 
 
 def test_reviewed_rejection_unknown_commit_is_not_absence(tmp_path):
