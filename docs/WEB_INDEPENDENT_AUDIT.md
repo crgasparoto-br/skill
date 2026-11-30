@@ -51,6 +51,13 @@ somente um check necessario estiver pendente, aguardar o check do mesmo alvo
 ficar verde antes de repetir apenas o preparo do pacote. O resumo nao dispara
 retries e nao substitui o status do job original.
 
+Se a coleta ja terminou e o readback recusar um dos ZIPs, o resumo identifica o
+artifact consultado e distingue identidade divergente de indisponibilidade. Em
+divergencia, compare o par exato com os runs protegidos antes de regenerar a
+evidencia; em indisponibilidade, confira primeiro acesso ou expiracao no GitHub.
+Nao solicite reupload de ZIP oficial acessivel, nem publique mensagens brutas
+da API como diagnostico.
+
 A conversa revisora recupera os dois ZIPs diretamente do GitHub e confere os
 digests; usa os bytes oficiais sem anexar copias quando eles estiverem acessiveis.
 Se nao houver acesso de leitura, informar qual artifact falta. Se a identidade

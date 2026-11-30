@@ -66,6 +66,44 @@ MATRIX_ACTIONS = {
 }
 
 
+PAIR_ACTIONS = {
+    "neutral-identity-mismatch": "Compare the neutral upload ID, digest and protected producer run; regenerate the exact pair if they differ.",
+    "technical-identity-mismatch": "Compare the technical artifact with the exact HEAD collector inventory; do not substitute by name or time.",
+    "neutral-unavailable": "Check GitHub read access or expiration for the protected neutral packet; rerun only its preparation if needed.",
+    "technical-unavailable": "Check GitHub read access or expiration for the exact-HEAD technical artifact and its official JUnit.",
+}
+
+
+class PairReadbackProblem(ValueError):
+    """Safe disposition from this run's reread, not from the collector log."""
+
+    def __init__(self, protected_kind, reason, requested_id):
+        self.code = f"{protected_kind}-{reason}"
+        self.artifact_id = requested_id
+        super().__init__(f"{protected_kind} artifact readback: {reason}")
+
+
+def read_artifact(get, endpoint, kind, artifact_id):
+    try:
+        row = get(endpoint)
+    except (OSError, ValueError, KeyError, RuntimeError):
+        raise PairReadbackProblem(kind, "unavailable", artifact_id) from None
+    if not isinstance(row, dict) or (row.get("id") == artifact_id and row.get("expired") is True):
+        raise PairReadbackProblem(kind, "unavailable", artifact_id)
+    return row
+
+
+def summarize_readback_failure(problem):
+    # Never echo GitHub errors, response strings, name, digest or producer data.
+    # The ID is only the positive exact locator requested by the local caller.
+    action = PAIR_ACTIONS[problem.code]
+    if not positive(problem.artifact_id):
+        return "## Advisory audit packet preflight\n\nOfficial pair not confirmed. Check the protected runs. No readiness or approval asserted.\n"
+    return ("## Advisory audit packet preflight\n\n"
+            f"Official pair not confirmed. `{problem.code}` for requested artifact "
+            f"{problem.artifact_id}. {action} No readiness or approval asserted.\n")
+
+
 def advisory_details(items, *, heading, limit=12):
     rows = []
     if items:
@@ -102,12 +140,14 @@ def links(root, repo, neutral_run, neutral_attempt, neutral_artifact, neutral_di
     packets = sorted(root.glob("pr-*/review-packet.json"))
     require(bool(packets), "no protected packet found")
     endpoint = f"/repos/{repo}/actions/artifacts/{neutral_artifact}"
-    uploaded = get(endpoint)
-    producer = uploaded.get("workflow_run") or {}
-    require(uploaded.get("id") == neutral_artifact and uploaded.get("digest") == neutral_digest
+    uploaded = read_artifact(get, endpoint, "neutral", neutral_artifact)
+    producer = uploaded.get("workflow_run")
+    if not (isinstance(producer, dict) and uploaded.get("id") == neutral_artifact
+            and uploaded.get("digest") == neutral_digest
             and uploaded.get("name") == "neutral-independent-audit-packet"
             and uploaded.get("expired") is False and producer.get("id") == neutral_run
-            and producer.get("head_sha") == producer_sha, "neutral artifact readback does not match upload")
+            and producer.get("head_sha") == producer_sha):
+        raise PairReadbackProblem("neutral", "identity-mismatch", neutral_artifact)
     neutral_job = job_attribution(get, repo, neutral_run, neutral_artifact, uploaded["name"],
                                   producer_sha, attempt=neutral_attempt)
     rows = []
@@ -125,17 +165,18 @@ def links(root, repo, neutral_run, neutral_attempt, neutral_artifact, neutral_di
         require(positive(artifact_id) and isinstance(packet["artifact_digest"], str)
                 and ARTIFACT_DIGEST.fullmatch(packet["artifact_digest"]) is not None
                 and bool(packet["passed_tests"]), "packet does not identify official JUnit evidence")
-        official = get(f"/repos/{repo}/actions/artifacts/{artifact_id}")
-        run = official.get("workflow_run") or {}
-        require(official.get("id") == artifact_id and official.get("expired") is False
-                and official.get("digest") == packet["artifact_digest"]
-                and run.get("head_sha") == identity["head_sha"] and positive(run.get("id")),
-                "technical artifact is unavailable or its identity changed")
+        official = read_artifact(get, f"/repos/{repo}/actions/artifacts/{artifact_id}",
+                                 "technical", artifact_id)
+        run = official.get("workflow_run")
         expected_name = f"handoff-evidence-{pr}-{identity['head_sha']}"
-        require(official.get("name") == expected_name
+        if not (isinstance(run, dict) and official.get("id") == artifact_id
+                and official.get("expired") is False and official.get("digest") == packet["artifact_digest"]
+                and run.get("head_sha") == identity["head_sha"] and positive(run.get("id"))
+                and official.get("name") == expected_name
                 and run.get("repository_id") == producer.get("repository_id")
                 and run.get("head_repository_id") == run.get("repository_id")
-                and positive(run.get("repository_id")), "artifact name or repository differs")
+                and positive(run.get("repository_id"))):
+            raise PairReadbackProblem("technical", "identity-mismatch", artifact_id)
         technical_job = job_attribution(get, repo, run["id"], artifact_id, expected_name, identity["head_sha"])
         github = f"https://github.com/{repo}"
         rows.extend([
@@ -183,6 +224,8 @@ def main():
                        int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"]),
                        int(os.environ["NEUTRAL_ID"]), f"sha256:{checksum}", api,
                        producer_sha=os.environ["NEUTRAL_PRODUCER_SHA"])
+    except PairReadbackProblem as problem:
+        result = summarize_readback_failure(problem)
     except (OSError, KeyError, ValueError, TypeError, AttributeError, RuntimeError):
         # Advisory only: the authoritative collector/artifact status is unchanged.
         result = summarize_collection_failure(Path(os.environ["COLLECTION_LOG"]))

@@ -239,6 +239,106 @@ class WorkflowSummary(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "neutral artifact readback"):
                 summary_module.links(root, REPOSITORY, 11, 2, 6, NEUTRAL_DIGEST, get, producer_sha=IDENTITY["head_sha"])
 
+    def main_summary(self, readback="valid"):
+        producer = IDENTITY["base_sha"]
+        technical = {
+            "id": 5, "digest": TECHNICAL_DIGEST, "expired": False,
+            "name": "handoff-evidence-2-" + IDENTITY["head_sha"],
+            "workflow_run": {"id": 10, "head_sha": IDENTITY["head_sha"], "repository_id": 20,
+                             "head_repository_id": 20},
+        }
+        neutral = {
+            "id": 6, "digest": NEUTRAL_DIGEST, "expired": False,
+            "name": "neutral-independent-audit-packet",
+            "workflow_run": {"id": 11, "head_sha": producer, "repository_id": 20},
+        }
+        if readback == "neutral-id":
+            neutral["id"] = 8675309
+        elif readback == "neutral-production":
+            neutral["workflow_run"]["head_sha"] = "untrusted details"
+        elif readback == "neutral-digest":
+            neutral["digest"] = "untrusted details"
+        elif readback == "technical-digest":
+            technical["digest"] = "untrusted details"
+        elif readback == "technical-expired":
+            technical["expired"] = True
+
+        def get(path):
+            if path.endswith("/actions/artifacts/6"):
+                if readback == "neutral-unavailable":
+                    raise ValueError("untrusted details")
+                return neutral
+            if path.endswith("/actions/artifacts/5"):
+                return technical
+            if "/comments?" in path:
+                return []
+            return {}  # No independent attribution of job/attempt in this fixture.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pr-2").mkdir()
+            (root / "pr-2/review-packet.json").write_text(json.dumps(PACKET), encoding="utf-8")
+            log, summary = root / "collect.log", root / "step.md"
+            log.write_text("Packet collection succeeded. untrusted details\n", encoding="utf-8")
+            env = {
+                "NEUTRAL_DIGEST": NEUTRAL_DIGEST, "GITHUB_STEP_SUMMARY": str(summary),
+                "PACKET_ROOT": str(root), "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_RUN_ID": "11",
+                "GITHUB_RUN_ATTEMPT": "2", "NEUTRAL_ID": "6", "NEUTRAL_PRODUCER_SHA": producer,
+                "COLLECTION_LOG": str(log),
+            }
+            from types import SimpleNamespace
+            with patch.dict(os.environ, env), patch.dict(sys.modules, {
+                "verify_session_review": SimpleNamespace(api=get),
+            }):
+                summary_module.main()
+            return summary.read_text(encoding="utf-8")
+
+    def test_summary_main_pairs_official_links_without_operator_upload(self):
+        summary = self.main_summary()
+        self.assertIn("/runs/10/artifacts/5", summary)
+        self.assertIn("/runs/11/artifacts/6", summary)
+        self.assertIn("Use a GitHub connection with read access to retrieve both artifacts.", summary)
+        self.assertIn("Do not route downloadable official artifacts through the operator.", summary)
+        self.assertIn("No review, approval or separation of context", summary)
+
+    def test_summary_main_reports_readback_identity_after_successful_collection(self):
+        for fixture, code, requested_id in (
+            ("neutral-id", "neutral-identity-mismatch", 6),
+            ("neutral-production", "neutral-identity-mismatch", 6),
+            ("neutral-digest", "neutral-identity-mismatch", 6),
+            ("technical-digest", "technical-identity-mismatch", 5),
+        ):
+            with self.subTest(fixture=fixture):
+                summary = self.main_summary(fixture)
+                self.assertIn(f"`{code}` for requested artifact {requested_id}.", summary)
+                self.assertIn("No readiness or approval asserted", summary)
+                self.assertNotIn("Check the exact-SHA collector and the protected packet run.", summary)
+                self.assertNotIn("untrusted details", summary)
+                self.assertNotIn("8675309", summary)
+                self.assertNotIn("/artifacts/", summary)
+
+    def test_summary_main_reports_unavailable_pair_without_reupload_or_raw_error(self):
+        for fixture, kind, requested_id in (
+            ("neutral-unavailable", "neutral", 6),
+            ("technical-expired", "technical", 5),
+        ):
+            with self.subTest(fixture=fixture):
+                summary = self.main_summary(fixture)
+                self.assertIn(f"`{kind}-unavailable` for requested artifact {requested_id}.", summary)
+                self.assertIn("Check GitHub read access or expiration", summary)
+                self.assertIn("No readiness or approval asserted", summary)
+                self.assertNotIn("untrusted details", summary)
+                self.assertNotIn("identity-mismatch", summary)
+                self.assertNotIn("upload", summary.lower())
+
+    def test_preflight_guide_keeps_readback_and_progress_contract(self):
+        guide = (ROOT / "docs/WEB_INDEPENDENT_AUDIT.md").read_text(encoding="utf-8")
+        section = guide.split("### Pre-validacao consultiva do pacote e da matriz", 1)[1].split("\n## ", 1)[0]
+        prose = " ".join(section.split())
+        self.assertIn("A conversa revisora recupera os dois ZIPs diretamente do GitHub", prose)
+        self.assertIn("usa os bytes oficiais sem anexar copias quando eles estiverem acessiveis", prose)
+        self.assertIn("Se nao houver acesso de leitura, informar qual artifact falta.", prose)
+        self.assertIn("o avanco verificavel desde o ultimo retorno, ou a causa real da pausa", prose)
+
     def test_failed_protected_dispatch_has_actionable_summary_without_echo(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "collection.log"
