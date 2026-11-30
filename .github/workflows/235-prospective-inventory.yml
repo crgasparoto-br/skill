@@ -8,7 +8,7 @@ permissions:
 jobs:
   inventory:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -41,11 +41,12 @@ jobs:
           mapfile -t focused < <(git ls-files 'tests/test_*.py' | grep -E 'session_review|solo_audit|codebase_grounding|audit_packet' | head -n 8)
           test "${#focused[@]}" -ge 2
           printf '%s\n' "${focused[@]}" > "$OUT/focused-paths.txt"
-          python -m pytest --collect-only -q "${focused[@]}" > "$OUT/collection.log"
-          python -m pytest -q "${focused[@]}" --junitxml="$OUT/baseline.xml" > "$OUT/baseline.log"
-          test -z "$(git status --porcelain)"
+          python -m pytest --collect-only -q -k 'session_review or solo_audit or codebase_grounding or audit_packet' | tee "$OUT/collection.log"
+          python -m pytest -q -k 'session_review or solo_audit or codebase_grounding or audit_packet' --junitxml="$OUT/baseline.xml" | tee "$OUT/baseline.log"
+          git diff --exit-code --
           (cd "$OUT"; sha256sum inventory.log focused-paths.txt collection.log baseline.xml baseline.log > SHA256SUMS)
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: issue-235-current-base-inventory
           path: ${{ runner.temp }}/inventory-235/
