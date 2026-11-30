@@ -1,0 +1,19 @@
+{
+  "schema": "issue-235-audit-supplement-decision-v1",
+  "issue": 235,
+  "pr": 236,
+  "head_before": "6cf586826b47e2dc907be493d66036768f7f9102",
+  "previous_decision": "77b11749704bb5bc45eef729f08d7a01ce46812e",
+  "independent_source_review": "https://chatgpt.com/g/g-p-6ac96ce543c08191a1d06f39e46d8217-solverit-skill/c/6b0d80cb-ecf4-83e8-a876-c6f39029ceb3",
+  "test_delta": {
+    "path": "tests/test_external_homologation_documentation.py",
+    "sha256": "ecfcc0485ff55cec0a9ddd51004b7b2f0bd10130129ca263a9eea53b1e2c9f27",
+    "negative_controls": [
+      "OBL-017: append conflicting M1 release authority while preserving original wording",
+      "OBL-021: mutate the canonical audit reference to remove evidence refusal",
+      "OBL-021: mutate the canonical delivery reference to remove separate operational proof",
+      "OBL-022: append premature M2 activation exception while retaining explicit authorization elsewhere"
+    ]
+  },
+  "boundaries": "Tests-only. The existing local pass of 11 unittest cases was a development probe, not protected certification. The added tests exercise precise closed reviewed authority blocks and actual policy references, not a decision on production or M2. This record precedes material upload and protected exact-SHA tests only."
+}
