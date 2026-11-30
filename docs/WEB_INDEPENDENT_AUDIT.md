@@ -35,7 +35,77 @@ O certificado nao depende do comentario de aprovacao. O comentario nao cria comm
 
 O executor e o coletor de pacote nao oferecem `workflow_dispatch`: uma branch selecionada no despacho nao pode escolher o codigo executado pelo publicador. Os eventos `issue_comment` e `workflow_run` carregam o workflow da branch default protegida; `pull_request_target` usa a base protegida e `push` se restringe a `develop`/`main`. Instalar a mesma versao revisada nas bases e na default continua sendo precondicao administrativa, anterior ao uso.
 
-Depois de um run bem-sucedido de `Collect and certify exact-SHA handoff`, o workflow `Prepare neutral independent audit packet` gera o pacote. Para solicita-lo novamente pela interface web, publicar na PR um comentario contendo somente `/solverit-audit-packet`. Abrir o run correspondente em Actions e baixar o artifact do pacote; conferir nele repositorio, PR, issue e SHAs antes de entrega-lo a conversa revisora. O comentario solicita coleta, nao constitui parecer nem aprovacao. Falha de identidade, certificado ou politica impede produzir pacote apto.
+Depois de um run bem-sucedido de `Collect and certify exact-SHA handoff`, o workflow `Prepare neutral independent audit packet` gera o pacote. Para solicita-lo novamente pela interface web, publicar na PR um comentario contendo somente `/solverit-audit-packet`. Abrir o run correspondente em Actions e, quando disponivel, encaminhar apenas o link do resumo `Advisory audit packet preflight` a conversa revisora. A revisao recupera os dois artifacts oficiais pela conexao GitHub de leitura, sem reupload pelo operador, e confere repositorio, PR, issue e SHAs. O comentario solicita coleta, nao constitui parecer nem aprovacao. Falha de identidade, certificado ou politica impede produzir pacote apto.
+
+
+### Pre-validacao consultiva do pacote e da matriz
+
+Quando a versao estiver instalada na default protegida, o resumo do run identifica
+o ZIP tecnico com JUnit e o ZIP neutro por run, artifact e digest, vinculados ao
+repositorio, PR, issue/digest, HEAD, base e previa certificados. A SHA do
+produtor neutro e conferida separadamente da SHA material. A tentativa e o job
+sao exibidos quando o inventario do GitHub permite atribui-los sem ambiguidade;
+nao escolher o artifact mais novo nem apagar tentativas antigas. Se o ZIP
+estiver ausente, expirado ou ambiguo, consultar o coletor do SHA exato. Quando
+somente um check necessario estiver pendente, aguardar o check do mesmo alvo
+ficar verde antes de repetir apenas o preparo do pacote. O resumo nao dispara
+retries e nao substitui o status do job original.
+
+Se a coleta ja terminou e o readback recusar um dos ZIPs, o resumo identifica o
+artifact consultado e distingue identidade divergente de indisponibilidade. Em
+divergencia, compare o par exato com os runs protegidos antes de regenerar a
+evidencia; em indisponibilidade, confira primeiro acesso ou expiracao no GitHub.
+Nao solicite reupload de ZIP oficial acessivel, nem publique mensagens brutas
+da API como diagnostico.
+
+A conversa revisora recupera os dois ZIPs diretamente do GitHub e confere os
+digests; usa os bytes oficiais sem anexar copias quando eles estiverem acessiveis.
+Se nao houver acesso de leitura, informar qual artifact falta. Se a identidade
+ou o digest da issue mudou, regenerar a evidencia oficial; nao reaproveitar a
+matriz antiga so porque o HEAD e igual. A fonte confiavel do CLI e a versao da
+base protegida que contem este piloto, nunca scripts do candidato:
+
+```bash
+python -B scripts/review_packet_preflight.py \
+  --repository OWNER/REPO --pr NUMERO --issue NUMERO \
+  --packet pr-NUMERO/review-packet.json --matrix matriz-proposta.json
+```
+
+Quando a preparacao ja tiver proposto a matriz sem anexos manuais, seu responsavel
+pode aplicar o preflight acima ou registrar a proposta na PR com marcador
+`SOLVERIT_PROPOSED_REVIEW_MATRIX_V1` na primeira linha, seguido do JSON. O
+resumo do empacotador protegido valida a matriz da identidade exata apos reler
+o comentario e distingue pronta, ausente, ambigua ou incompleta. Se a matriz
+so ficar disponivel depois do primeiro run, use `/solverit-audit-packet` para
+atualizar apenas o pacote. O marcador proposto nao e uma atestacao e nem inicia
+a revisao protegida; nao incluir segredos ou dados pessoais.
+
+A matriz propoe `identity` e `requirements` no formato das linhas do parecer,
+com justificativa por requisito, ancoras e tres IDs distintos de controle
+(positivo, recusa e regressao). O CLI recompoe o inventario e confere as fontes
+e os testes oficialmente aprovados. O campo opcional `historical_pending`
+mapeia somente chaves de obrigacoes normativas que realmente dependem de
+evidencia historica ausente, com a justificativa correspondente. A nota
+permanece consultiva e nao cria bloqueio por si mesma. Matriz incompleta
+ou controle sem prova continua bloqueado; o auditor confere se a fonte
+normativa exige a evidência historica indicada. A saida distingue pareamento pendente, matriz ausente,
+identidade divergente, controles/ancoras faltantes e evidencia historica
+indisponivel, com diagnosticos por obrigacao e sem aprovar merito.
+`ready-for-independent-review` significa somente completude estrutural;
+a conversa separada confere se os testes discriminam o requisito.
+
+Neste piloto, a separacao fica `not-automatically-proven`: nao foi identificado
+emissor autenticado, autorizado e distinto da implementacao que vincule os
+contextos ao mesmo alvo e evidencia. A rota informativa compara apenas
+projecoes de origens autenticadas por um leitor distinto e autorizado, que
+nao esta instalado. Os controles sinteticos demonstram recusas para origem
+ausente, origem nao confiavel, contexto repetido, identidade divergente e
+reuso de outro commit; nao simulam uma atestacao real. Dois links, jobs ou digests nao provam
+a separacao. Manter a declaracao explicita prevista na politica, sem exigir
+segundo operador nem mudar protecoes. O fluxo so esta em operacao depois
+da instalacao confiavel e de um ensaio real: contar transferencias manuais e
+registrar separadamente tempo entre CI verde e merge. Nos informes, registrar
+o avanco verificavel desde o ultimo retorno, ou a causa real da pausa.
 
 O certificado de handoff emitido por GitHub Actions associa o merge preview
 ao HEAD e a base materiais. O valor do evento pode estar atrasado durante a recomputacao do merge
@@ -538,3 +608,4 @@ bloqueado. Depois do caso positivo, os ensaios reais de adulteracao,
 revogacao e mudanca de alvo devem retirar a aprovacao. Revalidar todas
 as regras antes da ativacao dos rulesets; nenhum ensaio desta secao
 substitui o parecer independente.
+
