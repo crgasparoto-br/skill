@@ -1,0 +1,67 @@
+{
+  "schema": "issue-235-prospective-design-decision-v1",
+  "issue": 235,
+  "pr": 236,
+  "protected_base": "34cd305bec95ff6de2065aa127550796dce22906",
+  "issue_sha256": "1551cdf10d925112aa3cae93a6fafd5c7774d6286057b946c0ce1331b4b00b47",
+  "prior_candidate": "a7cbc032803519c61d6926c9dc68d3ee293ff4aa",
+  "historical_claim": false,
+  "inventory": {
+    "run_id": 46421146878,
+    "attempt": 1,
+    "job_id": 141856344325,
+    "artifact_id": 15378437397,
+    "sha256": "c7dcab6c7338aebfc66b4714332b261f7e3a6d15ff1774663e0fc45c7f0dc845",
+    "workflow_sha": "b9dbd920fc61577550a606adb1636267eb9a3888",
+    "runner": "python -m pytest",
+    "passed": 539,
+    "raw": [
+      "inventory.log",
+      "collection.log",
+      "baseline.xml",
+      "baseline.log",
+      "SHA256SUMS"
+    ]
+  },
+  "code": {
+    "path": "scripts/external_homologation.py",
+    "decision": "create",
+    "rejected_candidate": "scripts/verify_solo_audit_attestation.py",
+    "rationale": "O controller legado usa contexto protegido e verifica atestação solo; não valida bytes de observações externas, manifesto HTTPS nem autoria de duas modalidades. Estendê-lo acoplaria o contrato M1 a IO e autoridade que o R7 exclui. Preservar o controller, sem novo efeito ou dependência."
+  },
+  "tests": {
+    "path": "tests/test_external_homologation.py",
+    "fixture": "make_case: tupla sintética de política, identidade, fatos, arquivos, manifestações e marcas; reseal: recompor vínculos para discriminar recusas semânticas",
+    "runner": "pytest, descoberta nativa; execução exata no novo SHA obrigatória; fixtures não homologam provedores",
+    "decision": "new-test-required",
+    "disposition": "keep all existing suites",
+    "scenarios": [
+      [
+        "R1/R2",
+        "tests/test_session_review_workflows.py::test_session_routing_requires_policy_bytes_on_trusted_default_and_base",
+        "Caso existente lê policy do publicador de sessão; o oráculo novo compara duas políticas de homologação e congela identidade/manifesto completo, rejeitando o drift de cada revisão."
+      ],
+      [
+        "R3/R5",
+        "tests/test_session_review_runner.py::test_native_audit_transport_is_read_only_from_authenticated_base",
+        "Controle existente prova opt-in do transporte, não diferencia HTTPS/fatos de observação/artefato/demonstração de bloqueio e falha de produto. Recalcular selos nos negativos e exigir a recusa semântica."
+      ],
+      [
+        "R4/R6",
+        "tests/test_session_review_runner.py::test_evaluate_rejects_review_revoked_during_final_revalidation",
+        "Preservar a regressão existente do controller; o oráculo M1 recusa rejeição recente, perda/edição de marca, autor indevido e terceiro de mesmo login em entradas fornecidas, não prova concorrência M2 real."
+      ],
+      [
+        "R4/R7",
+        "tests/test_verify_solo_audit_attestation.py::test_valid_configuration_requires_exact_repo_operator_and_enabled_key",
+        "Valida assinatura/config solo; não diferencia o retorno M1 em solo e terceiro. Ambos aceitam o contrato sintético sem devolver PASS automatizado, autenticação de origem ou liberação."
+      ],
+      [
+        "R3/R5/R7",
+        "tests/test_session_review.py::test_recovered_provenance_adversarial_mutations_block[wrong-handoff-digest]",
+        "Recusa handoff de proveniência, não exige dados diagnósticos brutos do bloqueio. Exercitar ausente, vazio, tipo incorreto e digest divergente."
+      ]
+    ]
+  },
+  "boundary": "Apenas M1; descrições de M2 são contrato, sem alteração de workflows/proteções, consumidor, provedor ou merge. Decisão anterior à nova aplicação; não prova cronologia da branch antiga."
+}
