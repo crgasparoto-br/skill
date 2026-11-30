@@ -933,6 +933,24 @@ HANDOFF_PUBLIC_SCOPE = (
     "tests/test_session_review_workflows.py",
 )
 GROUNDING_FIXTURE = "entregar-issue/tests/test_codebase_grounding.py"
+GROUNDING_AUTHOR = "t" + "@" + "example.invalid"
+PUBLIC_SCOPE_ALLOWLIST = {
+    "hosts": {
+        "tests/test_session_review_runner.py": {"avatars.example", "example.org", "github.com", "other.example"},
+        "tests/test_session_review_workflows.py": {"example.invalid"},
+    },
+    "emails": {
+        GROUNDING_FIXTURE: {GROUNDING_AUTHOR},
+        "entregar-issue/tests/test_publish_actions_handoff.py": {"fixture@example.invalid"},
+    },
+    "repo_literals": {
+        "entregar-issue/references/github-actions-evidence.md": {"owner/repository"},
+        "entregar-issue/tests/test_publish_actions_handoff.py": {"owner/repo"},
+        "tests/test_session_review_runner.py": {"owner/repo"},
+        "tests/test_session_review_workflows.py": {"owner/repo"},
+    },
+    "credential_literals": {},
+}
 
 
 def handoff_scope_literals(root, kind):
@@ -942,18 +960,31 @@ def handoff_scope_literals(root, kind):
     }
 
 
-@pytest.mark.parametrize("kind,allowed", [
-    ("hosts", {"example.invalid", "avatars.example", "example.org", "github.com", "other.example"}),
-    ("emails", {"fixture@example.invalid", "t@example.invalid"}),
-    ("repo_literals", {"owner/repo", "owner/repository"}),
-    ("credential_literals", set()),
-])
-def test_handoff_changed_sources_use_only_generic_fixture_literals(kind, allowed):
-    root = Path(__file__).resolve().parents[2]
-    observed = handoff_scope_literals(root, kind)
-    # The synthetic Git author belongs to this fixture only, not to the general allowlist.
-    assert observed[GROUNDING_FIXTURE] == ({"t@example.invalid"} if kind == "emails" else set())
-    assert set().union(*observed.values()) == allowed
+def validate_handoff_scope_literals(root, kind):
+    allowed = PUBLIC_SCOPE_ALLOWLIST[kind]
+    assert set(allowed) <= set(HANDOFF_PUBLIC_SCOPE)
+    for relative, observed in handoff_scope_literals(root, kind).items():
+        assert observed == allowed.get(relative, set()), f"fixture literal allowlist mismatch: {relative}"
+
+
+@pytest.mark.parametrize("kind", tuple(PUBLIC_SCOPE_ALLOWLIST))
+def test_handoff_changed_sources_use_only_generic_fixture_literals(kind):
+    validate_handoff_scope_literals(Path(__file__).resolve().parents[2], kind)
+
+
+@pytest.mark.parametrize("relative", tuple(path for path in HANDOFF_PUBLIC_SCOPE if path != GROUNDING_FIXTURE))
+def test_grounding_author_is_rejected_outside_its_fixture(tmp_path, relative):
+    for path in HANDOFF_PUBLIC_SCOPE:
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        addresses = PUBLIC_SCOPE_ALLOWLIST["emails"].get(path, set())
+        target.write_text("\n".join(sorted(addresses)), encoding="utf-8")
+    validate_handoff_scope_literals(tmp_path, "emails")
+    target = tmp_path / relative
+    target.write_text(target.read_text(encoding="utf-8") + "\n" + GROUNDING_AUTHOR, encoding="utf-8")
+    with pytest.raises(AssertionError, match="fixture literal allowlist mismatch") as failure:
+        validate_handoff_scope_literals(tmp_path, "emails")
+    assert str(failure.value) == f"fixture literal allowlist mismatch: {relative}"
 
 
 @pytest.mark.parametrize("kind,synthetic_parts", [
