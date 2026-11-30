@@ -186,6 +186,43 @@ def test_resealed_policy_still_has_to_meet_invariants(change, reason):
         gate.validate_external_homologation(**case)
 
 
+@pytest.mark.parametrize(("unused_scenario", "reason"), [
+    (False, "unexpected or missing fields"),
+    ({}, "unexpected or missing fields"),
+    ({"origin": "http://preview.example", "controls": ["start"], "technical_checks": {"Technical validation": 123}},
+     "HTTPS origin required"),
+    ({"origin": "https://preview.example", "controls": [], "technical_checks": {"Technical validation": 123}},
+     "explicit unique controls required"),
+    ({"origin": "https://preview.example", "controls": ["start"], "technical_checks": {}},
+     "technical checks required"),
+], ids=["scalar", "empty", "http", "no-controls", "no-checks"])
+def test_resealed_policy_rejects_malformed_unused_scenario(unused_scenario, reason):
+    case = make_case()
+    policy = gate.parse(case["default_policy"])
+    policy["scenarios"]["unused"] = unused_scenario
+    reseal(case, policy=policy)
+    with pytest.raises(ValueError, match=reason):
+        gate.validate_external_homologation(**case)
+
+
+def test_resealed_policy_with_two_valid_scenarios_preserves_selected_scope():
+    case = make_case()
+    policy = gate.parse(case["default_policy"])
+    policy["scenarios"]["other"] = {
+        "origin": "https://other.example",
+        "controls": ["other-control"],
+        "technical_checks": {"Other check": 456},
+    }
+    reseal(case, policy=policy)
+    assert gate.validate_external_homologation(**case) == {
+        "result": "contract-valid",
+        "assurance": gate.SOLO,
+        "automated_live_pass": False,
+        "source_authentication_performed": False,
+        "release_gate_satisfied": False,
+    }
+
+
 def test_review_cannot_precede_owner_statement():
     case = make_case()
     case["comments"][1].update(created_at="2026-11-27T10:00:00Z", updated_at="2026-11-27T10:00:00Z")

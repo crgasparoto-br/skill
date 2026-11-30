@@ -109,16 +109,16 @@ def policy_for(default_raw, base_raw, identity, scenario):
                 and policy["owner"]["login"].casefold() != policy["reviewer"]["login"].casefold()),
             "assurance/principal mismatch")
     require(isinstance(policy["scenarios"], dict) and scenario in policy["scenarios"], "scenario not authorized")
-    selected = policy["scenarios"][scenario]
-    object_fields(selected, {"origin", "controls", "technical_checks"})
-    https_origin(selected["origin"])
-    controls = selected["controls"]
-    require(isinstance(controls, list) and controls and all(isinstance(c, str) and c for c in controls)
-            and len(set(controls)) == len(controls), "explicit unique controls required")
-    checks = selected["technical_checks"]
-    require(isinstance(checks, dict) and checks and all(isinstance(k, str) and k and positive(v)
-                                                     for k, v in checks.items()), "technical checks required")
-    return policy, selected
+    for configured in policy["scenarios"].values():
+        object_fields(configured, {"origin", "controls", "technical_checks"})
+        https_origin(configured["origin"])
+        controls = configured["controls"]
+        require(isinstance(controls, list) and controls and all(isinstance(c, str) and c for c in controls)
+                and len(set(controls)) == len(controls), "explicit unique controls required")
+        checks = configured["technical_checks"]
+        require(isinstance(checks, dict) and checks and all(isinstance(k, str) and k and positive(v)
+                                                         for k, v in checks.items()), "technical checks required")
+    return policy, policy["scenarios"][scenario]
 
 
 def verify_facts(facts, identity, scenario_policy, api_origin):
