@@ -54,13 +54,34 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           PACKET_ROOT: ${{ runner.temp }}/audit-packet
-        run: >-
-          python -IB scripts/dispatch_session_review.py --repo "$REPOSITORY"
-          --event "$GITHUB_EVENT_PATH" --pinned "$GITHUB_WORKSPACE/.trusted-develop-parity" --packet-root "$PACKET_ROOT"
+          COLLECTION_LOG: ${{ runner.temp }}/audit-packet-collection.log
+        shell: bash
+        run: |
+          collect_packet() {
+            python -IB scripts/dispatch_session_review.py --repo "$REPOSITORY" \
+              --event "$GITHUB_EVENT_PATH" --pinned "$GITHUB_WORKSPACE/.trusted-develop-parity" --packet-root "$PACKET_ROOT"
+          }
+          if [[ -n "${COLLECTION_LOG:-}" ]]; then
+            set -o pipefail
+            collect_packet 2>&1 | tee "$COLLECTION_LOG"
+          else
+            collect_packet
+          fi
       - name: Upload neutral packet
+        id: neutral
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: neutral-independent-audit-packet
           path: ${{ runner.temp }}/audit-packet/
           if-no-files-found: error
           retention-days: 14
+      - name: Summarize read-only audit evidence
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COLLECTION_LOG: ${{ runner.temp }}/audit-packet-collection.log
+          NEUTRAL_PRODUCER_SHA: ${{ github.workflow_sha }}
+          NEUTRAL_ID: ${{ steps.neutral.outputs.artifact-id }}
+          NEUTRAL_DIGEST: ${{ steps.neutral.outputs.artifact-digest }}
+          PACKET_ROOT: ${{ runner.temp }}/audit-packet
+        run: python -B scripts/summarize_audit_pair.py
