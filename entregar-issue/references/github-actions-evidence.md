@@ -94,8 +94,8 @@ de ataques, saturacao e controles herdados. Mudancas de codigo/testes exigem
 Quando houver rejeicao independente, anexar `audit-remediation.json`,
 `audit-source-result.json`, `learning-closure.json`, `audit-escape-closure.json`
 e snapshot anterior se existir, conforme [audit-escape-closure.md](audit-escape-closure.md).
-Exigir prova Git da ausencia; na remediacao sistemica, preservar a historia
-imutavel dos controles herdados conforme handoff-certificate.md.
+Preservar bytes e provar ausencia via Git canonico. Na remediacao sistemica,
+preservar o historico imutavel dos controles herdados (handoff-certificate.md).
 
 O gate executa `build_handoff_certificate.py` e
 `validate_handoff_certificate.py` SOMENTE apos confirmar
