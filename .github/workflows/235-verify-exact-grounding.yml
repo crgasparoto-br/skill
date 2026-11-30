@@ -1,0 +1,55 @@
+name: Verify #235 exact grounding record
+on:
+  push:
+    branches: ['evidence/235-grounding-20261130']
+    paths: ['.github/workflows/235-verify-exact-grounding.yml']
+permissions:
+  contents: read
+jobs:
+  grounding:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: witness
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: '34cd305bec95ff6de2065aa127550796dce22906'
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: '4985621609d059279b750b95a794207b6054fd74'
+          fetch-depth: 2
+          path: material
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Install only the trusted pinned dependencies
+        working-directory: trusted
+        run: python -m pip install --require-hashes -r requirements.lock.txt -r entregar-issue/requirements-dev.lock.txt -r auditar-issue/requirements-dev.lock.txt
+      - name: Verify source, material and evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C trusted rev-parse HEAD)" = '34cd305bec95ff6de2065aa127550796dce22906'
+          test "$(git -C material rev-parse HEAD)" = '4985621609d059279b750b95a794207b6054fd74'
+          test "$(git -C material rev-parse HEAD^)" = '34cd305bec95ff6de2065aa127550796dce22906'
+          (cd witness/evidence/issue-235-exact
+            printf '%s\n' '131c65f4c864a1497091cb46e028022a600807d4920edc8a3d9625221726ef2a  codebase-grounding.json' 'bc9f8b38f43e20f6d302560a2cd08d603d6cead2fbd089637e232b448713bb95  ground-tests.log' | sha256sum -c -)
+          test ! -e 'material/.audit/entregar-issue/execution/ground-tests-236-4985621.log'
+          install -D -m 0644 'witness/evidence/issue-235-exact/ground-tests.log' 'material/.audit/entregar-issue/execution/ground-tests-236-4985621.log'
+          python trusted/entregar-issue/scripts/validate_codebase_grounding.py --repo material --report witness/evidence/issue-235-exact/codebase-grounding.json --base-sha '34cd305bec95ff6de2065aa127550796dce22906' --head-sha '4985621609d059279b750b95a794207b6054fd74' | tee validation.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: issue-235-grounding-validator
+          path: |
+            validation.log
+            witness/evidence/issue-235-exact/codebase-grounding.json
+            witness/evidence/issue-235-exact/ground-tests.log
+          if-no-files-found: error
+          retention-days: 14
