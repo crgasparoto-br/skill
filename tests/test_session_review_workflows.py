@@ -294,3 +294,50 @@ def test_session_routing_never_silently_downgrades_policy_missing_from_base(tmp_
     monkeypatch.setattr(publisher, "api_get", missing)
     with pytest.raises(ValueError, match="protected-base session policy unavailable"):
         publisher.session_mode_active("owner/repo", base, consumer)
+
+
+def test_privileged_publisher_selects_trusted_default_not_pr_checkout():
+    config = workflow("publish-handoff.yml")
+    assert set(config["on"]) == {"workflow_run"}
+    job = config["jobs"]["publish"]
+    source_steps = [step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@")]
+    assert len(source_steps) == 1
+    assert source_steps[0]["with"]["ref"] == "${{ github.event.repository.default_branch }}"
+    publisher = next(step for step in job["steps"] if "GH_TOKEN" in step.get("env", {}))
+    assert publisher["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert publisher["run"].strip() == (
+        'python entregar-issue/scripts/publish_actions_handoff.py '
+        '--event "$GITHUB_EVENT_PATH" --skip-native-publication'
+    )
+
+
+def test_privileged_publisher_routes_require_successful_pr_producer():
+    top = workflow("publish-handoff.yml")
+    reuse = workflow("reusable-publish-handoff.yml")
+    assert top["on"]["workflow_run"] == {
+        "workflows": ["Collect and certify exact-SHA handoff"], "types": ["completed"],
+    }
+    assert set(reuse["on"]) == {"workflow_call"}
+    for config in (top, reuse):
+        guard = config["jobs"]["publish"]["if"]
+        assert "github.event.workflow_run.conclusion == 'success'" in guard
+        assert "github.event.workflow_run.event == 'pull_request'" in guard
+    assert "github.event_name == 'workflow_run'" in reuse["jobs"]["publish"]["if"]
+
+
+def test_reusable_privileged_publisher_pins_executed_tooling_and_separates_credentials():
+    config = workflow("reusable-publish-handoff.yml")
+    steps = config["jobs"]["publish"]["steps"]
+    source = [step["with"] for step in steps if step.get("uses", "").startswith("actions/checkout@")]
+    assert source == [
+        {"ref": "${{ github.event.repository.default_branch }}", "fetch-depth": "0",
+         "persist-credentials": "true"},
+        {"repository": "${{ inputs.tooling-repository }}", "ref": "${{ job.workflow_sha }}",
+         "path": ".handoff-tooling", "persist-credentials": "false"},
+    ]
+    privileged_steps = [step for step in steps if "GH_TOKEN" in step.get("env", {})]
+    assert len(privileged_steps) == 1
+    assert privileged_steps[0]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert privileged_steps[0]["run"].startswith(
+        "python .handoff-tooling/entregar-issue/scripts/publish_actions_handoff.py "
+    )

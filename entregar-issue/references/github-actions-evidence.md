@@ -95,6 +95,8 @@ Quando houver rejeicao independente, anexar `audit-remediation.json`,
 `audit-source-result.json`, `learning-closure.json`, `audit-escape-closure.json`
 e snapshot anterior se existir, conforme [audit-escape-closure.md](audit-escape-closure.md).
 O produtor preserva bytes e exige prova Git canonica, nunca ausencia declarada.
+Na remediacao sistemica, preservar tambem a historia imutavel dos controles
+herdados, quando aplicavel, nos termos de [handoff-certificate.md](handoff-certificate.md).
 
 O gate executa `build_handoff_certificate.py` e
 `validate_handoff_certificate.py` SOMENTE apos confirmar
