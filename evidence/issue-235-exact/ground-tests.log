@@ -1,4 +1,4 @@
-HEAD: 4985621609d059279b750b95a794207b6054fd74
+HEAD: 194acc7680d3971c8483aec7ce05622b1b95b8c2
 COMMAND: python -m pytest -vv --junitxml="$EVIDENCE_DIR/pytest-exact-head.xml"
 EXIT_CODE: 0
 REACHED: tests/test_external_homologation.py::test_valid_contract_never_releases_or_claims_automated_pass[owner-attested-separated-context]
@@ -54,6 +54,12 @@ REACHED: tests/test_external_homologation.py::test_resealed_policy_still_has_to_
 REACHED: tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required1]
 REACHED: tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required2]
 REACHED: tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-technical checks required]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[scalar]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[empty]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[http]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[no-controls]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[no-checks]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_with_two_valid_scenarios_preserves_selected_scope
 REACHED: tests/test_external_homologation.py::test_review_cannot_precede_owner_statement
 REACHED: tests/test_external_homologation.py::test_edited_prefix_cannot_revive_earlier_review
 REACHED: tests/test_external_homologation.py::test_same_comment_path_on_wrong_api_origin_fails
@@ -66,6 +72,6 @@ REACHED: tests/test_external_homologation.py::test_external_diagnostic_requires_
 REACHED: tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[divergent diagnostic]
 REACHED: tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[not bytes]
 REACHED: tests/test_external_homologation.py::test_resealed_diagnostic_digest_without_matching_bytes_is_refused
-ORIGIN: GitHub Actions run 46423723541 attempt 1 job 141865202777 artifact 15380626214
-LOG_SHA256: c4da5974a665e12790f26f9f3fb6a4ae80c71728e29148a8d2a5baf405e4fe16
-JUNIT_SHA256: 23417b0cb21d867182126892e10aff50a5768e8d37d244ee9137f6c16812fd8e
+ORIGIN: GitHub Actions run 46429824393 attempt 1 job 141886307084 artifact 15382634560
+LOG_SHA256: 8d0c9de4d6a5b154b02a8510f4a5d28fce2e03c4fc873667c4b6c908518b8240
+JUNIT_SHA256: 768a092d62b38bcdd113136d98dca1dc13d20da180f006052314b28ff2ce9590

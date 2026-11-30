@@ -1,4 +1,4 @@
-name: Verify #235 exact grounding record
+name: "Verify exact grounding for issue 235"
 on:
   push:
     branches: ['evidence/235-grounding-20261130']
@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: '4985621609d059279b750b95a794207b6054fd74'
+          ref: '194acc7680d3971c8483aec7ce05622b1b95b8c2'
           fetch-depth: 2
           path: material
           persist-credentials: false
@@ -36,13 +36,13 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C trusted rev-parse HEAD)" = '34cd305bec95ff6de2065aa127550796dce22906'
-          test "$(git -C material rev-parse HEAD)" = '4985621609d059279b750b95a794207b6054fd74'
+          test "$(git -C material rev-parse HEAD)" = '194acc7680d3971c8483aec7ce05622b1b95b8c2'
           test "$(git -C material rev-parse HEAD^)" = '34cd305bec95ff6de2065aa127550796dce22906'
           (cd witness/evidence/issue-235-exact
-            printf '%s\n' '131c65f4c864a1497091cb46e028022a600807d4920edc8a3d9625221726ef2a  codebase-grounding.json' 'bc9f8b38f43e20f6d302560a2cd08d603d6cead2fbd089637e232b448713bb95  ground-tests.log' | sha256sum -c -)
-          test ! -e 'material/.audit/entregar-issue/execution/ground-tests-236-4985621.log'
-          install -D -m 0644 'witness/evidence/issue-235-exact/ground-tests.log' 'material/.audit/entregar-issue/execution/ground-tests-236-4985621.log'
-          python trusted/entregar-issue/scripts/validate_codebase_grounding.py --repo material --report witness/evidence/issue-235-exact/codebase-grounding.json --base-sha '34cd305bec95ff6de2065aa127550796dce22906' --head-sha '4985621609d059279b750b95a794207b6054fd74' | tee validation.log
+            printf '%s\n' '798104d62ea57ddcde36243496a07f8ab47609e87f565a1d90d1e5113dbf21e6  codebase-grounding.json' '5304770ef22202d3e5d41af89e7109994f5ce78cf48d0d7e1762325cfce72f0a  ground-tests.log' | sha256sum -c -)
+          test ! -e 'material/.audit/entregar-issue/execution/ground-tests-236-194acc7.log'
+          install -D -m 0644 'witness/evidence/issue-235-exact/ground-tests.log' 'material/.audit/entregar-issue/execution/ground-tests-236-194acc7.log'
+          python trusted/entregar-issue/scripts/validate_codebase_grounding.py --repo material --report witness/evidence/issue-235-exact/codebase-grounding.json --base-sha '34cd305bec95ff6de2065aa127550796dce22906' --head-sha '194acc7680d3971c8483aec7ce05622b1b95b8c2' | tee validation.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

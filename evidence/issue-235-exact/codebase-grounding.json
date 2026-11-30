@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "subject_sha": "4985621609d059279b750b95a794207b6054fd74",
+  "subject_sha": "194acc7680d3971c8483aec7ce05622b1b95b8c2",
   "base_sha": "34cd305bec95ff6de2065aa127550796dce22906",
   "creations": [
     {
@@ -81,14 +81,14 @@
     {
       "path": "tests/test_external_homologation.py",
       "operation": "added",
-      "scenario": "Exact external observation evidence: valid no-release contract in solo and third-party modes; policy and identity mismatch; absent/changed HTTP, diagnostic, files or technical proof; wrong author, replay and revocation.",
+      "scenario": "Exact external observation evidence: valid no-release contract in solo and third-party modes; policy and identity mismatch; absent/changed HTTP, diagnostic, files or technical proof; wrong author, replay and revocation. Whole map validation rejects every malformed nonselected scenario and preserves legitimate multiple scenarios.",
       "requirement": "Issue #235 R1–R7 and four acceptance criteria, restricted to M1 contract with no M2 integration",
       "search": {
         "queries": [
           "git ls-files and git grep -ilE for external homologation, audit policy, and source authentication",
           "python -m pytest --collect-only -q -k 'session_review or solo_audit or codebase_grounding or audit_packet'"
         ],
-        "scope": "Clean exact protected develop 34cd305bec95ff6de2065aa127550796dce22906; prospective Actions inventory 46421146878 attempt 1 artifact 15378437397, 539 focused existing tests passed; semantic comparisons committed in 55db8f3bf85250686da4caa822341a22535a78c8 before applying the candidate.",
+        "scope": "Clean exact protected develop 34cd305bec95ff6de2065aa127550796dce22906; prospective Actions inventory 46421146878 attempt 1 artifact 15378437397, 539 focused existing tests passed; semantic comparisons committed in 55db8f3bf85250686da4caa822341a22535a78c8 before applying the candidate. Before remediation, supplementary comparison and reuse decision committed as 1c70a95828695c2cf0cf6b1ae756c7854ba8fd40 against earlier exact candidate, extending the same module.",
         "runner": "python -m pytest; unchanged pytest discovery in both SHAs",
         "candidates": [
           {
@@ -180,6 +180,12 @@
         "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required1]",
         "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required2]",
         "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-technical checks required]",
+        "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[scalar]",
+        "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[empty]",
+        "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[http]",
+        "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[no-controls]",
+        "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[no-checks]",
+        "tests/test_external_homologation.py::test_resealed_policy_with_two_valid_scenarios_preserves_selected_scope",
         "tests/test_external_homologation.py::test_review_cannot_precede_owner_statement",
         "tests/test_external_homologation.py::test_edited_prefix_cannot_revive_earlier_review",
         "tests/test_external_homologation.py::test_same_comment_path_on_wrong_api_origin_fails",
@@ -197,7 +203,7 @@
         "status": "passed",
         "command": "python -m pytest -vv --junitxml=\"$EVIDENCE_DIR/pytest-exact-head.xml\"",
         "exit_code": 0,
-        "subject_sha": "4985621609d059279b750b95a794207b6054fd74",
+        "subject_sha": "194acc7680d3971c8483aec7ce05622b1b95b8c2",
         "reached_tests": [
           "tests/test_external_homologation.py::test_valid_contract_never_releases_or_claims_automated_pass[owner-attested-separated-context]",
           "tests/test_external_homologation.py::test_valid_contract_never_releases_or_claims_automated_pass[owner-attested-third-party-review]",
@@ -252,6 +258,12 @@
           "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required1]",
           "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required2]",
           "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-technical checks required]",
+          "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[scalar]",
+          "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[empty]",
+          "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[http]",
+          "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[no-controls]",
+          "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[no-checks]",
+          "tests/test_external_homologation.py::test_resealed_policy_with_two_valid_scenarios_preserves_selected_scope",
           "tests/test_external_homologation.py::test_review_cannot_precede_owner_statement",
           "tests/test_external_homologation.py::test_edited_prefix_cannot_revive_earlier_review",
           "tests/test_external_homologation.py::test_same_comment_path_on_wrong_api_origin_fails",
@@ -265,8 +277,8 @@
           "tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[not bytes]",
           "tests/test_external_homologation.py::test_resealed_diagnostic_digest_without_matching_bytes_is_refused"
         ],
-        "evidence_path": ".audit/entregar-issue/execution/ground-tests-236-4985621.log",
-        "evidence_sha256": "bc9f8b38f43e20f6d302560a2cd08d603d6cead2fbd089637e232b448713bb95"
+        "evidence_path": ".audit/entregar-issue/execution/ground-tests-236-194acc7.log",
+        "evidence_sha256": "5304770ef22202d3e5d41af89e7109994f5ce78cf48d0d7e1762325cfce72f0a"
       }
     }
   ]
