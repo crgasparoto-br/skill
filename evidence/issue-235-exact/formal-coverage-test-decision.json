@@ -1,0 +1,40 @@
+{
+  "schema": "issue-235-formal-test-coverage-decision-v1",
+  "issue": 235,
+  "pr": 236,
+  "head_before": "194acc7680d3971c8483aec7ce05622b1b95b8c2",
+  "protected_base": "34cd305bec95ff6de2065aa127550796dce22906",
+  "issue_sha256": "1551cdf10d925112aa3cae93a6fafd5c7774d6286057b946c0ce1331b4b00b47",
+  "independent_audit": "https://chatgpt.com/g/g-p-6ac96ce543c08191a1d06f39e46d8217-solverit-skill/c/6b0d80cb-ecf4-83e8-a876-c6f39029ceb3",
+  "prior_certified_tests": {
+    "run": 46429824393,
+    "artifact": 15382634560,
+    "digest": "02dc6dd9594a8b2b4c5f1d4a95f1967b9b90dea99d9002d84bdd2bcb4f8eb0cf",
+    "passed_junit_elements": 3760
+  },
+  "decision": "Add only nine focused repository tests complementary to existing exact JUnit, after local development probes but before material publication and protected exact-SHA execution. Do not retrofit earlier history. Do not relax any release control.",
+  "test_files": [
+    {
+      "path": "tests/test_external_homologation.py",
+      "sha256": "9dc1e28de705fe8f48896e0081debdb542fb48d9103395ebd187e4781db9c6a5",
+      "new_tests": {
+        "test_read_only_m1_is_repeatable_without_external_effects": "bounded effects canaries, stable results across reordered inputs, failure remains blocked; OBL-003/010/012",
+        "test_well_formed_old_evidence_does_not_follow_a_new_release_identity": "old exact envelope valid then refused after new candidate identity, receipt detached; OBL-007/016"
+      }
+    },
+    {
+      "path": "tests/test_external_homologation_documentation.py",
+      "sha256": "df66a975c1d4ae4be005a79dec9e8ee513f281045c0573cc6738513b4071b381",
+      "new_tests": {
+        "test_documentary_m1_and_m2_contract_agree_on_authority": "actual contracts by ordered invoked phase, stable independent scope",
+        "test_documentary_authority_mutations_rejected": "phase-specific isolated removal, fail closed",
+        "test_documentary_contract_keeps_prior_protections_after_m1_adding_terms": "existing credential/manual restrictions, six synchronized package hashes",
+        "test_documentary_phase_order_is_not_interchangeable": "reject removed/conflicting order before authorization",
+        "test_m1_documented_output_cannot_be_a_release": "reject declaration changed to release true",
+        "test_technical_gate_cannot_be_replaced_before_joint_readback": "reject removing old checks before joint protection",
+        "test_separate_workflow_authority_cannot_be_removed": "reject replacing explicit authorization with informal approval"
+      }
+    }
+  ],
+  "limits": "Documentary and synthetic assertions only. Not evidence of installation, workflow provenance, source authentication, real providers or independent approval. Remaining coverage rechecked by independent auditor; no release or merge without check."
+}
