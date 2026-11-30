@@ -297,3 +297,55 @@ def test_resealed_diagnostic_digest_without_matching_bytes_is_refused():
     reseal(case)
     with pytest.raises(ValueError, match="external diagnostic bytes missing or divergent"):
         gate.validate_external_homologation(**case)
+
+
+def test_read_only_m1_is_repeatable_without_external_effects():
+    # Synthetic contract only: bounded canaries, not proof of runtime M2 behavior.
+    import builtins
+    import socket
+    import subprocess
+    from contextlib import ExitStack
+    from unittest.mock import patch
+
+    case = make_case()
+    unchanged = copy.deepcopy(case)
+    reordered = dict(reversed(list(case.items())))
+    reordered["facts"] = dict(reversed(list(case["facts"].items())))
+    rejected = make_case()
+    rejected["facts"]["technical_checks"]["Technical validation"]["conclusion"] = "failure"
+    reseal(rejected)
+    with ExitStack() as stack:
+        for service, method in (
+            (builtins, "open"), (Path, "open"), (socket, "create_connection"),
+            (subprocess, "Popen"),
+        ):
+            stack.enter_context(patch.object(
+                service, method, side_effect=AssertionError("unexpected external operation")
+            ))
+        first = gate.validate_external_homologation(**case)
+        second = gate.validate_external_homologation(**reordered)
+        with pytest.raises(ValueError, match="technical gate not successful"):
+            gate.validate_external_homologation(**rejected)
+    assert first == second == {
+        "result": "contract-valid", "assurance": gate.SOLO,
+        "automated_live_pass": False, "source_authentication_performed": False,
+        "release_gate_satisfied": False,
+    }
+    assert case == unchanged
+
+
+def test_well_formed_old_evidence_does_not_follow_a_new_release_identity():
+    old = make_case()
+    next_identity = {**old["identity"], "head_sha": "e" * 40, "merge_preview_sha": "f" * 40}
+    current = copy.deepcopy(old)
+    current["identity"] = next_identity
+    current["facts"]["environment"]["head_sha"] = next_identity["head_sha"]
+    current["facts"]["external_attempt"]["head_sha"] = next_identity["head_sha"]
+    current["facts"]["technical_checks"]["Technical validation"]["head_sha"] = next_identity["head_sha"]
+    # Both identity envelopes are well formed; the prior envelope remains
+    # byte-for-byte unchanged and only fails when offered for the new tuple.
+    assert gate.validate_external_homologation(**old)["result"] == "contract-valid"
+    with pytest.raises(ValueError, match="wrong evidence identity or kind"):
+        gate.validate_external_homologation(**current)
+    reseal(current)
+    assert gate.validate_external_homologation(**current)["release_gate_satisfied"] is False
