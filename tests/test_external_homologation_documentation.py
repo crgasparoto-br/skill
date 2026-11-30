@@ -39,7 +39,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 def section(text, title):
-    parts = re.split(r"^## ", text, flags=re.M)
+    parts = re.split(r"^## ", text, flags=re.MULTILINE)
     matches = [x.split("\n", 1)[1] for x in parts if x.startswith(title + "\n")]
     if len(matches) != 1:
         raise ValueError("document-heading")
@@ -68,11 +68,11 @@ def require_reviewed_authority_blocks(doc):
 
 def phases(text):
     body = section(text, AUTH_TITLE)
-    pieces = re.split(r"^(\d+)\. ", body, flags=re.M)[1:]
+    pieces = re.split(r"^(\d+)\. ", body, flags=re.MULTILINE)[1:]
     found = [int(pieces[i]) for i in range(0, len(pieces), 2)]
     if found != list(range(1, 9)):
         raise ValueError("phase-order")
-    return dict(zip(found, pieces[1::2]))
+    return dict(zip(found, pieces[1::2], strict=True))
 
 def probe(docs):
     doc, policy, audit, delivery = [docs[k] for k in (DOC, POL, AUDIT, DELIVERY)]
