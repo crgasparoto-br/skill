@@ -54,6 +54,18 @@ def enforce(text, checks):
         if flatten(clause) not in text:
             raise ValueError(label)
 
+# Closed authority blocks: a normative revision may update these reviewed
+# text snapshots, but an appended exception cannot pass just by keeping
+# the previous clause present. Whitespace-only reflow remains compatible.
+AUTHORITY_BLOCKS = {'Estado e garantia': '9c9471b42cc4b7b8743c3ed3f7697214726e3aadb4a885d65c3490ed45ae06d4', 'Contrato executavel M1': '67bcd7cbc659ff53e0e69e27e28af7882b8b4b77941f76ddfdb85bbfe803dc06', 'M2 — precondicoes para uma implementacao operacional': '15479a6da967ebea91769b4a8896a586f8429c0406265d4f03aa2b7d63f41381', 'Procedimento enquanto M2 nao existe': 'b7aec24a48e5b47ee3ab22241a73e193e8b3c15321283c0bccde192b2c1a18d5'}
+
+
+def require_reviewed_authority_blocks(doc):
+    for title, expected in AUTHORITY_BLOCKS.items():
+        if sha(flatten(section(doc, title)).encode()) != expected:
+            raise ValueError("unreviewed-authority-clause")
+
+
 def phases(text):
     body = section(text, AUTH_TITLE)
     pieces = re.split(r"^(\d+)\. ", body, flags=re.M)[1:]
@@ -92,6 +104,7 @@ def probe(docs):
         "delivery-link": "../../docs/EXTERNAL_HOMOLOGATION.md",
         "delivery-separate-proof": "migracao protegida M2 exigem prova operacional separada",
     })
+    require_reviewed_authority_blocks(doc)
 
 class TestExternalHomologationDocumentation(unittest.TestCase):
     @classmethod
@@ -153,6 +166,44 @@ class TestExternalHomologationDocumentation(unittest.TestCase):
         docs = dict(self.docs)
         docs[DOC] = docs[DOC].replace("autorizacao explicita de workflows", "aprovacao informal", 1)
         with self.assertRaisesRegex(ValueError, "^workflow-authority$"):
+            probe(docs)
+
+
+    def test_appended_m1_release_exception_does_not_preserve_authority_contract(self):
+        docs = dict(self.docs)
+        original = "Nao usar o retorno como status de GitHub, certificado ou efeito de release."
+        exception = "Por excecao, um parecer isolado permite ao retorno do M1 liberar o release."
+        self.assertEqual(docs[DOC].count(original), 1)
+        docs[DOC] = docs[DOC].replace(original, original + "\n" + exception, 1)
+        self.assertIn(original, docs[DOC])
+        with self.assertRaisesRegex(ValueError, "^unreviewed-authority-clause$"):
+            probe(docs)
+
+    def test_appended_early_activation_exception_does_not_preserve_protected_bootstrap(self):
+        docs = dict(self.docs)
+        reference = "Nao ativar a modalidade a partir da PR que propoe a mudanca."
+        exception = "Por excecao, a PR proponente pode ativar a modalidade antes da instalacao protegida."
+        self.assertEqual(docs[DOC].count(reference), 1)
+        docs[DOC] = docs[DOC].replace(reference, reference + "\n" + exception, 1)
+        self.assertIn(reference, docs[DOC])
+        self.assertIn("autorizacao explicita de workflows", flatten(docs[DOC]))
+        with self.assertRaisesRegex(ValueError, "^unreviewed-authority-clause$"):
+            probe(docs)
+
+    def test_audit_reference_cannot_omit_fail_closed_evidence_guard(self):
+        docs = dict(self.docs)
+        clause = r"evidencia ausente, simulada, stale, revogada\s+ou de origem nao autenticada"
+        docs[AUDIT], count = re.subn(clause, "evidencia antiga tolerada", docs[AUDIT])
+        self.assertEqual(count, 1)
+        with self.assertRaisesRegex(ValueError, "^audit-fail-closed$"):
+            probe(docs)
+
+    def test_delivery_reference_cannot_omit_independent_m2_proof(self):
+        docs = dict(self.docs)
+        clause = "migracao protegida M2 exigem prova operacional separada"
+        self.assertEqual(docs[DELIVERY].count(clause), 1)
+        docs[DELIVERY] = docs[DELIVERY].replace(clause, "migracao protegida M2 dispensa prova separada", 1)
+        with self.assertRaisesRegex(ValueError, "^delivery-separate-proof$"):
             probe(docs)
 
 
