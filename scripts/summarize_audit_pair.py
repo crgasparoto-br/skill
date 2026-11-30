@@ -74,7 +74,7 @@ PAIR_ACTIONS = {
 }
 
 
-class PairReadbackProblem(ValueError):
+class PairReadbackError(ValueError):
     """Safe disposition from this run's reread, not from the collector log."""
 
     def __init__(self, protected_kind, reason, requested_id):
@@ -87,9 +87,9 @@ def read_artifact(get, endpoint, kind, artifact_id):
     try:
         row = get(endpoint)
     except (OSError, ValueError, KeyError, RuntimeError):
-        raise PairReadbackProblem(kind, "unavailable", artifact_id) from None
+        raise PairReadbackError(kind, "unavailable", artifact_id) from None
     if not isinstance(row, dict) or (row.get("id") == artifact_id and row.get("expired") is True):
-        raise PairReadbackProblem(kind, "unavailable", artifact_id)
+        raise PairReadbackError(kind, "unavailable", artifact_id)
     return row
 
 
@@ -147,7 +147,7 @@ def links(root, repo, neutral_run, neutral_attempt, neutral_artifact, neutral_di
             and uploaded.get("name") == "neutral-independent-audit-packet"
             and uploaded.get("expired") is False and producer.get("id") == neutral_run
             and producer.get("head_sha") == producer_sha):
-        raise PairReadbackProblem("neutral", "identity-mismatch", neutral_artifact)
+        raise PairReadbackError("neutral", "identity-mismatch", neutral_artifact)
     neutral_job = job_attribution(get, repo, neutral_run, neutral_artifact, uploaded["name"],
                                   producer_sha, attempt=neutral_attempt)
     rows = []
@@ -176,7 +176,7 @@ def links(root, repo, neutral_run, neutral_attempt, neutral_artifact, neutral_di
                 and run.get("repository_id") == producer.get("repository_id")
                 and run.get("head_repository_id") == run.get("repository_id")
                 and positive(run.get("repository_id"))):
-            raise PairReadbackProblem("technical", "identity-mismatch", artifact_id)
+            raise PairReadbackError("technical", "identity-mismatch", artifact_id)
         technical_job = job_attribution(get, repo, run["id"], artifact_id, expected_name, identity["head_sha"])
         github = f"https://github.com/{repo}"
         rows.extend([
@@ -224,7 +224,7 @@ def main():
                        int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"]),
                        int(os.environ["NEUTRAL_ID"]), f"sha256:{checksum}", api,
                        producer_sha=os.environ["NEUTRAL_PRODUCER_SHA"])
-    except PairReadbackProblem as problem:
+    except PairReadbackError as problem:
         result = summarize_readback_failure(problem)
     except (OSError, KeyError, ValueError, TypeError, AttributeError, RuntimeError):
         # Advisory only: the authoritative collector/artifact status is unchanged.
