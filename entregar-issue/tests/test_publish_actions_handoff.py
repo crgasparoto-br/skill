@@ -306,7 +306,11 @@ def critical_reaudit_arguments(files, candidate):
 def certified_publisher(tmp_path, monkeypatch, request):
     grounding = importlib.import_module("entregar-issue.tests.test_codebase_grounding")
     delivery = importlib.import_module("entregar-issue.tests.test_handoff_certificate_contract")
-    candidate = grounding.candidate.__wrapped__(tmp_path)
+    case = getattr(request, "param", None)
+    mode = {"consumer-enabled": "enabled", "consumer-disabled": "disabled"}.get(case)
+    candidate = grounding.build_candidate(
+        tmp_path, trusted_session_policy=session_policy_bytes(mode) if mode is not None else None
+    )
     bundle = tmp_path / "certified-artifact"
     audit = bundle / publisher.PREFIX
     audit.mkdir(parents=True)
@@ -950,3 +954,80 @@ def test_handoff_changed_sources_use_only_generic_fixture_literals(kind, allowed
 def test_generic_fixture_literal_evidence_detects_out_of_scope_markers(kind, synthetic_parts):
     # Strings are inert and use the reserved .invalid namespace.
     assert public_handoff_fixture_literal_classes("".join(synthetic_parts))[kind]
+
+
+@pytest.mark.parametrize("certified_publisher", ["consumer-disabled", "consumer-enabled"], indirect=True)
+@pytest.mark.parametrize("tooling_mode", ["disabled", "enabled"])
+def test_present_consumer_policy_controls_certified_publication(
+    certified_publisher, tooling_mode, monkeypatch, tmp_path
+):
+    """Real Git, policy resolver and validators; external GitHub transport is simulated."""
+    harness = certified_publisher
+    policy = ".github/session-review-policy.json"
+    tooling = tmp_path / "independent-tooling"
+    (tooling / ".github").mkdir(parents=True)
+    (tooling / policy).write_bytes(session_policy_bytes(tooling_mode))
+    assert json.loads((tooling / policy).read_bytes())["mode"] == tooling_mode
+    shutil.copytree(publisher.SCRIPT_ROOT.parent, tooling / "entregar-issue",
+                    ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
+    install_policy_helpers(tooling)
+    monkeypatch.setattr(publisher, "SCRIPT_ROOT", tooling / "entregar-issue/scripts")
+    raw = (harness.repo / policy).read_bytes()
+    mode = json.loads(raw)["mode"]
+    command = harness.real_command
+    assert command("git", "rev-parse", "HEAD", cwd=harness.repo) == harness.base
+    (harness.repo / "default-marker.txt").write_text("distinct default\n", encoding="utf-8")
+    command("git", "add", "default-marker.txt", cwd=harness.repo)
+    command("git", "-c", "user.name=synthetic", "-c", "user.email=fixture@example.invalid",
+            "commit", "-m", "distinct default", cwd=harness.repo)
+    default = command("git", "rev-parse", "HEAD", cwd=harness.repo)
+    assert command("git", "rev-parse", default + "^{tree}", cwd=harness.repo) != command(
+        "git", "rev-parse", harness.base + "^{tree}", cwd=harness.repo)
+    assert command("git", "rev-parse", default + ":" + policy, cwd=harness.repo) == command(
+        "git", "rev-parse", harness.base + ":" + policy, cwd=harness.repo)
+    trace = []
+
+    def api(repository, endpoint):
+        if endpoint.startswith("contents/"):
+            assert endpoint == f"contents/{policy}?ref={harness.base}"
+            assert not harness.staged and harness.pushed is None
+            trace.append("policy")
+            return policy_response(raw)
+        result = harness.api_get(repository, endpoint)
+        if harness.pushed is not None and endpoint == "pulls/99":
+            assert result["head"]["sha"] == harness.pushed
+            assert result["base"]["sha"] == harness.base
+            trace.append("read-pr")
+        if harness.pushed is not None and endpoint == f"commits/{harness.pushed}":
+            assert result["parents"] == [{"sha": harness.head}]
+            assert result["files"]
+            trace.append("read-child")
+        return result
+
+    def instrument(*args, cwd=None):
+        if args[:2] == ("git", "add"):
+            trace.append("stage")
+        if args[:2] == ("git", "push"):
+            trace.append("push-simulated")
+        result = harness.command(*args, cwd=cwd)
+        if args[0] == "python" and Path(args[1]).name == "validate_terminal_handoff.py":
+            trace.append("terminal-after" if harness.pushed is not None else "terminal-before")
+        return result
+
+    monkeypatch.setattr(publisher, "api_get", api)
+    monkeypatch.setattr(publisher, "command", instrument)
+    result = publisher.publish(harness.event)
+    expected = ["validate_handoff_certificate.py", "validate_codebase_grounding.py", "check_code_growth.py"]
+    assert harness.validators[:3] == expected
+    assert command("git", "rev-parse", "HEAD", cwd=harness.repo) == default
+    if mode == "enabled":
+        assert result is None and harness.pushed is None and not harness.staged
+        assert harness.validators == expected
+        assert not harness.terminal_proofs and trace == ["policy"]
+    else:
+        assert result == harness.pushed and result != harness.head and harness.staged
+        assert harness.validators == expected + ["validate_terminal_handoff.py"] * 2
+        assert len(harness.terminal_proofs) == 2
+        assert all(proof["material_head_sha"] == harness.head for proof in harness.terminal_proofs)
+        assert trace == ["policy", "stage", "terminal-before", "push-simulated",
+                         "read-pr", "read-child", "terminal-after"]
