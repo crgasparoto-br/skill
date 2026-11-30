@@ -1,0 +1,90 @@
+HEAD: 64d518700fb87551d649a3ec3a53bbfde33613f1
+COMMAND: python -m pytest -vv --junitxml="$EVIDENCE_DIR/pytest-exact-head.xml"
+EXIT_CODE: 0
+SOURCE_RUN: 46461532321
+SOURCE_ARTIFACT: 15397954053
+SOURCE_DIGEST: 08be2507c785a565fffb7519b37e0394a54a365d1ecaaef053f67f66d0c8fb47
+REACHED: tests/test_external_homologation.py::test_valid_contract_never_releases_or_claims_automated_pass[owner-attested-separated-context]
+REACHED: tests/test_external_homologation.py::test_valid_contract_never_releases_or_claims_automated_pass[owner-attested-third-party-review]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>0]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>1]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>2]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>3]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>4]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>5]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>6]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>7]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>8]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>9]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>10]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>11]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>12]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>13]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>14]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>15]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>16]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>17]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>18]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>19]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>20]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>21]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>22]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>23]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>24]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>25]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>26]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>27]
+REACHED: tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>28]
+REACHED: tests/test_external_homologation.py::test_new_rejection_does_not_fall_back_to_old_approval
+REACHED: tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-API origin mismatch]
+REACHED: tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-unverified HTTPS0]
+REACHED: tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-unverified HTTPS1]
+REACHED: tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-unverified HTTPS2]
+REACHED: tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-external block not established]
+REACHED: tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-technical gate not successful0]
+REACHED: tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-technical gate not successful1]
+REACHED: tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-technical gate not successful2]
+REACHED: tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-required observation missing]
+REACHED: tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-wrong evidence identity or kind0]
+REACHED: tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-wrong evidence identity or kind1]
+REACHED: tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-unexpected or missing fields]
+REACHED: tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-required observation missing0]
+REACHED: tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-required observation missing1]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-policy disabled]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-policy scope]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required0]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-assurance/principal mismatch]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required1]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required2]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-technical checks required]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[scalar]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[empty]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[http]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[no-controls]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[no-checks]
+REACHED: tests/test_external_homologation.py::test_resealed_policy_with_two_valid_scenarios_preserves_selected_scope
+REACHED: tests/test_external_homologation.py::test_review_cannot_precede_owner_statement
+REACHED: tests/test_external_homologation.py::test_edited_prefix_cannot_revive_earlier_review
+REACHED: tests/test_external_homologation.py::test_same_comment_path_on_wrong_api_origin_fails
+REACHED: tests/test_external_homologation.py::test_float_author_id_cannot_equal_integer_principal
+REACHED: tests/test_external_homologation.py::test_boolean_author_id_cannot_equal_integer_principal
+REACHED: tests/test_external_homologation.py::test_distinct_ids_with_same_login_do_not_prove_third_party
+REACHED: tests/test_external_homologation.py::test_dot_segment_repository_is_not_a_literal_identity
+REACHED: tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[None]
+REACHED: tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[]
+REACHED: tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[divergent diagnostic]
+REACHED: tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[not bytes]
+REACHED: tests/test_external_homologation.py::test_resealed_diagnostic_digest_without_matching_bytes_is_refused
+REACHED: tests/test_external_homologation.py::test_read_only_m1_is_repeatable_without_external_effects
+REACHED: tests/test_external_homologation.py::test_well_formed_old_evidence_does_not_follow_a_new_release_identity
+REACHED: tests/test_external_homologation_documentation.py::test_appended_early_activation_exception_does_not_preserve_protected_bootstrap
+REACHED: tests/test_external_homologation_documentation.py::test_appended_m1_release_exception_does_not_preserve_authority_contract
+REACHED: tests/test_external_homologation_documentation.py::test_audit_reference_cannot_omit_fail_closed_evidence_guard
+REACHED: tests/test_external_homologation_documentation.py::test_delivery_reference_cannot_omit_independent_m2_proof
+REACHED: tests/test_external_homologation_documentation.py::test_documentary_authority_mutations_rejected
+REACHED: tests/test_external_homologation_documentation.py::test_documentary_contract_keeps_prior_protections_after_m1_adding_terms
+REACHED: tests/test_external_homologation_documentation.py::test_documentary_m1_and_m2_contract_agree_on_authority
+REACHED: tests/test_external_homologation_documentation.py::test_documentary_phase_order_is_not_interchangeable
+REACHED: tests/test_external_homologation_documentation.py::test_m1_documented_output_cannot_be_a_release
+REACHED: tests/test_external_homologation_documentation.py::test_separate_workflow_authority_cannot_be_removed
+REACHED: tests/test_external_homologation_documentation.py::test_technical_gate_cannot_be_replaced_before_joint_readback

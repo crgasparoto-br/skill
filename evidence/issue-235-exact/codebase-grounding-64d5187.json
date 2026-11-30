@@ -1,0 +1,347 @@
+{
+  "schema_version": 2,
+  "subject_sha": "64d518700fb87551d649a3ec3a53bbfde33613f1",
+  "base_sha": "34cd305bec95ff6de2065aa127550796dce22906",
+  "creations": [
+    {
+      "path": "scripts/external_homologation.py",
+      "kind": "file",
+      "search": {
+        "queries": [
+          "git ls-files and git grep -ilE for external homologation, audit policy, and source authentication"
+        ],
+        "scope": "Clean exact protected develop 34cd305bec95ff6de2065aa127550796dce22906; prospective Actions inventory 46421146878 attempt 1 artifact 15378437397, 539 focused existing tests passed; semantic comparisons committed in 55db8f3bf85250686da4caa822341a22535a78c8 before applying the candidate.",
+        "candidates": [
+          {
+            "path": "scripts/verify_solo_audit_attestation.py",
+            "reason_not_reused": "O controller legado usa contexto protegido e verifica atestação solo; não valida bytes de observações externas, manifesto HTTPS nem autoria de duas modalidades. Estendê-lo acoplaria o contrato M1 a IO e autoridade que o R7 exclui. Preservar o controller, sem novo efeito ou dependência."
+          }
+        ]
+      },
+      "decision": "create",
+      "justification": "O controller legado usa contexto protegido e verifica atestação solo; não valida bytes de observações externas, manifesto HTTPS nem autoria de duas modalidades. Estendê-lo acoplaria o contrato M1 a IO e autoridade que o R7 exclui. Preservar o controller, sem novo efeito ou dependência."
+    }
+  ],
+  "references": [
+    {
+      "symbol": "validate_external_homologation",
+      "kind": "local",
+      "used_in": "tests/test_external_homologation.py",
+      "defined_at": {
+        "path": "scripts/external_homologation.py",
+        "line": 199
+      },
+      "verified_by": {
+        "command": "python -m pytest -vv --junitxml=\"$EVIDENCE_DIR/pytest-exact-head.xml\"",
+        "exit_code": 0
+      }
+    },
+    {
+      "symbol": "canonical",
+      "kind": "local",
+      "used_in": "tests/test_external_homologation.py",
+      "defined_at": {
+        "path": "scripts/external_homologation.py",
+        "line": 33
+      },
+      "verified_by": {
+        "command": "python -m pytest -vv --junitxml=\"$EVIDENCE_DIR/pytest-exact-head.xml\"",
+        "exit_code": 0
+      }
+    },
+    {
+      "symbol": "parse",
+      "kind": "local",
+      "used_in": "tests/test_external_homologation.py",
+      "defined_at": {
+        "path": "scripts/external_homologation.py",
+        "line": 41
+      },
+      "verified_by": {
+        "command": "python -m pytest -vv --junitxml=\"$EVIDENCE_DIR/pytest-exact-head.xml\"",
+        "exit_code": 0
+      }
+    },
+    {
+      "symbol": "digest",
+      "kind": "local",
+      "used_in": "tests/test_external_homologation.py",
+      "defined_at": {
+        "path": "scripts/external_homologation.py",
+        "line": 29
+      },
+      "verified_by": {
+        "command": "python -m pytest -vv --junitxml=\"$EVIDENCE_DIR/pytest-exact-head.xml\"",
+        "exit_code": 0
+      }
+    }
+  ],
+  "replacements": [],
+  "test_decisions": [
+    {
+      "path": "tests/test_external_homologation.py",
+      "operation": "added",
+      "scenario": "Exact external observation evidence: valid no-release contract in solo and third-party modes; policy and identity mismatch; absent/changed HTTP, diagnostic, files or technical proof; wrong author, replay and revocation. Whole map validation rejects every malformed nonselected scenario and preserves legitimate multiple scenarios. Read-only call canaries, exact deterministic results, and stale evidence replay against changed identity.",
+      "requirement": "Issue #235 R1–R7 and four acceptance criteria, restricted to M1 contract with no M2 integration",
+      "search": {
+        "queries": [
+          "git ls-files and git grep -ilE for external homologation, audit policy, and source authentication",
+          "python -m pytest --collect-only -q -k 'session_review or solo_audit or codebase_grounding or audit_packet'"
+        ],
+        "scope": "Clean exact protected develop 34cd305bec95ff6de2065aa127550796dce22906; prospective Actions inventory 46421146878 attempt 1 artifact 15378437397, 539 focused existing tests passed; semantic comparisons committed in 55db8f3bf85250686da4caa822341a22535a78c8 before applying the candidate. Before remediation, supplementary comparison and reuse decision committed as 1c70a95828695c2cf0cf6b1ae756c7854ba8fd40 against earlier exact candidate, extending the same module. Additional two-module test coverage inventory committed before material publication: c15b86f34860e6c6e14e4847ec6fee3e4cd394a2. Verified via protected Actions run 46461532321 artifact 15397954053 SHA-256 08be2507c785a565fffb7519b37e0394a54a365d1ecaaef053f67f66d0c8fb47.",
+        "runner": "python -m pytest; unchanged pytest discovery in both SHAs",
+        "candidates": [
+          {
+            "path": "tests/test_session_review_workflows.py",
+            "case": "test_session_routing_requires_policy_bytes_on_trusted_default_and_base",
+            "oracle": "Caso existente lê policy do publicador de sessão",
+            "comparison": "Caso existente lê policy do publicador de sessão; o oráculo novo compara duas políticas de homologação e congela identidade/manifesto completo, rejeitando o drift de cada revisão."
+          },
+          {
+            "path": "tests/test_session_review_runner.py",
+            "case": "test_native_audit_transport_is_read_only_from_authenticated_base",
+            "oracle": "Controle existente prova opt-in do transporte, não diferencia HTTPS/fatos de observação/artefato/demonstração de bloqueio e falha de produto. Recalcular selos nos negativos e exigir a recusa semântica.",
+            "comparison": "Controle existente prova opt-in do transporte, não diferencia HTTPS/fatos de observação/artefato/demonstração de bloqueio e falha de produto. Recalcular selos nos negativos e exigir a recusa semântica."
+          },
+          {
+            "path": "tests/test_session_review_runner.py",
+            "case": "test_evaluate_rejects_review_revoked_during_final_revalidation",
+            "oracle": "Preservar a regressão existente do controller",
+            "comparison": "Preservar a regressão existente do controller; o oráculo M1 recusa rejeição recente, perda/edição de marca, autor indevido e terceiro de mesmo login em entradas fornecidas, não prova concorrência M2 real."
+          },
+          {
+            "path": "tests/test_verify_solo_audit_attestation.py",
+            "case": "test_valid_configuration_requires_exact_repo_operator_and_enabled_key",
+            "oracle": "Valida assinatura/config solo",
+            "comparison": "Valida assinatura/config solo; não diferencia o retorno M1 em solo e terceiro. Ambos aceitam o contrato sintético sem devolver PASS automatizado, autenticação de origem ou liberação."
+          },
+          {
+            "path": "tests/test_session_review.py",
+            "case": "test_recovered_provenance_adversarial_mutations_block[wrong-handoff-digest]",
+            "oracle": "Recusa handoff de proveniência, não exige dados diagnósticos brutos do bloqueio. Exercitar ausente, vazio, tipo incorreto e digest divergente.",
+            "comparison": "Recusa handoff de proveniência, não exige dados diagnósticos brutos do bloqueio. Exercitar ausente, vazio, tipo incorreto e digest divergente."
+          }
+        ]
+      },
+      "decision": "new-test-required",
+      "justification": "Existing policy/publication controls do not invoke the external observation contract and cannot discriminate recomputed semantic mismatches. Preserve all older controls; use dedicated synthetic fixtures for M1 only.",
+      "disposition": "keep",
+      "coverage_after": [
+        "tests/test_external_homologation.py::test_valid_contract_never_releases_or_claims_automated_pass[owner-attested-separated-context]",
+        "tests/test_external_homologation.py::test_valid_contract_never_releases_or_claims_automated_pass[owner-attested-third-party-review]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>0]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>1]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>2]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>3]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>4]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>5]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>6]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>7]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>8]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>9]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>10]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>11]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>12]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>13]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>14]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>15]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>16]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>17]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>18]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>19]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>20]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>21]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>22]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>23]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>24]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>25]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>26]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>27]",
+        "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>28]",
+        "tests/test_external_homologation.py::test_new_rejection_does_not_fall_back_to_old_approval",
+        "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-API origin mismatch]",
+        "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-unverified HTTPS0]",
+        "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-unverified HTTPS1]",
+        "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-unverified HTTPS2]",
+        "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-external block not established]",
+        "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-technical gate not successful0]",
+        "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-technical gate not successful1]",
+        "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-technical gate not successful2]",
+        "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-required observation missing]",
+        "tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-wrong evidence identity or kind0]",
+        "tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-wrong evidence identity or kind1]",
+        "tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-unexpected or missing fields]",
+        "tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-required observation missing0]",
+        "tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-required observation missing1]",
+        "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-policy disabled]",
+        "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-policy scope]",
+        "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required0]",
+        "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-assurance/principal mismatch]",
+        "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required1]",
+        "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required2]",
+        "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-technical checks required]",
+        "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[scalar]",
+        "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[empty]",
+        "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[http]",
+        "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[no-controls]",
+        "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[no-checks]",
+        "tests/test_external_homologation.py::test_resealed_policy_with_two_valid_scenarios_preserves_selected_scope",
+        "tests/test_external_homologation.py::test_review_cannot_precede_owner_statement",
+        "tests/test_external_homologation.py::test_edited_prefix_cannot_revive_earlier_review",
+        "tests/test_external_homologation.py::test_same_comment_path_on_wrong_api_origin_fails",
+        "tests/test_external_homologation.py::test_float_author_id_cannot_equal_integer_principal",
+        "tests/test_external_homologation.py::test_boolean_author_id_cannot_equal_integer_principal",
+        "tests/test_external_homologation.py::test_distinct_ids_with_same_login_do_not_prove_third_party",
+        "tests/test_external_homologation.py::test_dot_segment_repository_is_not_a_literal_identity",
+        "tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[None]",
+        "tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[]",
+        "tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[divergent diagnostic]",
+        "tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[not bytes]",
+        "tests/test_external_homologation.py::test_resealed_diagnostic_digest_without_matching_bytes_is_refused",
+        "tests/test_external_homologation.py::test_read_only_m1_is_repeatable_without_external_effects",
+        "tests/test_external_homologation.py::test_well_formed_old_evidence_does_not_follow_a_new_release_identity"
+      ],
+      "verification": {
+        "status": "passed",
+        "command": "python -m pytest -vv --junitxml=\"$EVIDENCE_DIR/pytest-exact-head.xml\"",
+        "exit_code": 0,
+        "subject_sha": "64d518700fb87551d649a3ec3a53bbfde33613f1",
+        "reached_tests": [
+          "tests/test_external_homologation.py::test_valid_contract_never_releases_or_claims_automated_pass[owner-attested-separated-context]",
+          "tests/test_external_homologation.py::test_valid_contract_never_releases_or_claims_automated_pass[owner-attested-third-party-review]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>0]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>1]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>2]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>3]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>4]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>5]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>6]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>7]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>8]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>9]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>10]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>11]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>12]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>13]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>14]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>15]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>16]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>17]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>18]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>19]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>20]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>21]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>22]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>23]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>24]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>25]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>26]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>27]",
+          "tests/test_external_homologation.py::test_refuses_incomplete_or_divergent_contract[<lambda>28]",
+          "tests/test_external_homologation.py::test_new_rejection_does_not_fall_back_to_old_approval",
+          "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-API origin mismatch]",
+          "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-unverified HTTPS0]",
+          "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-unverified HTTPS1]",
+          "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-unverified HTTPS2]",
+          "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-external block not established]",
+          "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-technical gate not successful0]",
+          "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-technical gate not successful1]",
+          "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-technical gate not successful2]",
+          "tests/test_external_homologation.py::test_resealed_facts_cannot_override_required_semantics[<lambda>-required observation missing]",
+          "tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-wrong evidence identity or kind0]",
+          "tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-wrong evidence identity or kind1]",
+          "tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-unexpected or missing fields]",
+          "tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-required observation missing0]",
+          "tests/test_external_homologation.py::test_resealed_manifest_cannot_claim_false_execution[<lambda>-required observation missing1]",
+          "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-policy disabled]",
+          "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-policy scope]",
+          "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required0]",
+          "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-assurance/principal mismatch]",
+          "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required1]",
+          "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-HTTPS origin required2]",
+          "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants[<lambda>-technical checks required]",
+          "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[scalar]",
+          "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[empty]",
+          "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[http]",
+          "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[no-controls]",
+          "tests/test_external_homologation.py::test_resealed_policy_rejects_malformed_unused_scenario[no-checks]",
+          "tests/test_external_homologation.py::test_resealed_policy_with_two_valid_scenarios_preserves_selected_scope",
+          "tests/test_external_homologation.py::test_review_cannot_precede_owner_statement",
+          "tests/test_external_homologation.py::test_edited_prefix_cannot_revive_earlier_review",
+          "tests/test_external_homologation.py::test_same_comment_path_on_wrong_api_origin_fails",
+          "tests/test_external_homologation.py::test_float_author_id_cannot_equal_integer_principal",
+          "tests/test_external_homologation.py::test_boolean_author_id_cannot_equal_integer_principal",
+          "tests/test_external_homologation.py::test_distinct_ids_with_same_login_do_not_prove_third_party",
+          "tests/test_external_homologation.py::test_dot_segment_repository_is_not_a_literal_identity",
+          "tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[None]",
+          "tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[]",
+          "tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[divergent diagnostic]",
+          "tests/test_external_homologation.py::test_external_diagnostic_requires_matching_raw_bytes[not bytes]",
+          "tests/test_external_homologation.py::test_resealed_diagnostic_digest_without_matching_bytes_is_refused",
+          "tests/test_external_homologation.py::test_read_only_m1_is_repeatable_without_external_effects",
+          "tests/test_external_homologation.py::test_well_formed_old_evidence_does_not_follow_a_new_release_identity"
+        ],
+        "evidence_path": ".audit/entregar-issue/execution/ground-tests-236-64d5187.log",
+        "evidence_sha256": "55fac1de3f412e64e60b137a85fdde43e26ef7726abe67ba3832bec7e09ca933"
+      }
+    },
+    {
+      "path": "tests/test_external_homologation_documentation.py",
+      "operation": "added",
+      "scenario": "Document-only M1/M2 authority, propagation, phase ordering, fail-closed mutations and pre-existing guards.",
+      "requirement": "#235 documentary and migration contract only (not evidence of operational M2)",
+      "search": {
+        "queries": [
+          "Read certified JUnit inventory and compare packaging/credential tests and exact M1 source fixtures"
+        ],
+        "scope": "Additional two-module test coverage inventory committed before material publication: c15b86f34860e6c6e14e4847ec6fee3e4cd394a2. Verified via protected Actions run 46461532321 artifact 15397954053 SHA-256 08be2507c785a565fffb7519b37e0394a54a365d1ecaaef053f67f66d0c8fb47.",
+        "runner": "native pytest discovery",
+        "candidates": [
+          {
+            "path": "auditar-issue/tests/test_contract_manifest_consistency.py",
+            "case": "test_contract_manifest_references_only_packaged_contracts_with_matching_hashes",
+            "oracle": "packaged file presence and byte hash",
+            "comparison": "does not check authority, migration sequence, or scoped mutation refusals"
+          }
+        ]
+      },
+      "decision": "new-test-required",
+      "justification": "Existing manifest and secret/reference controls do not mutate phase-specific policy expectations; retain them and add documentary contract checks.",
+      "disposition": "keep",
+      "coverage_after": [
+        "tests/test_external_homologation_documentation.py::test_appended_early_activation_exception_does_not_preserve_protected_bootstrap",
+        "tests/test_external_homologation_documentation.py::test_appended_m1_release_exception_does_not_preserve_authority_contract",
+        "tests/test_external_homologation_documentation.py::test_audit_reference_cannot_omit_fail_closed_evidence_guard",
+        "tests/test_external_homologation_documentation.py::test_delivery_reference_cannot_omit_independent_m2_proof",
+        "tests/test_external_homologation_documentation.py::test_documentary_authority_mutations_rejected",
+        "tests/test_external_homologation_documentation.py::test_documentary_contract_keeps_prior_protections_after_m1_adding_terms",
+        "tests/test_external_homologation_documentation.py::test_documentary_m1_and_m2_contract_agree_on_authority",
+        "tests/test_external_homologation_documentation.py::test_documentary_phase_order_is_not_interchangeable",
+        "tests/test_external_homologation_documentation.py::test_m1_documented_output_cannot_be_a_release",
+        "tests/test_external_homologation_documentation.py::test_separate_workflow_authority_cannot_be_removed",
+        "tests/test_external_homologation_documentation.py::test_technical_gate_cannot_be_replaced_before_joint_readback"
+      ],
+      "verification": {
+        "status": "passed",
+        "command": "python -m pytest -vv --junitxml=\"$EVIDENCE_DIR/pytest-exact-head.xml\"",
+        "exit_code": 0,
+        "subject_sha": "64d518700fb87551d649a3ec3a53bbfde33613f1",
+        "reached_tests": [
+          "tests/test_external_homologation_documentation.py::test_appended_early_activation_exception_does_not_preserve_protected_bootstrap",
+          "tests/test_external_homologation_documentation.py::test_appended_m1_release_exception_does_not_preserve_authority_contract",
+          "tests/test_external_homologation_documentation.py::test_audit_reference_cannot_omit_fail_closed_evidence_guard",
+          "tests/test_external_homologation_documentation.py::test_delivery_reference_cannot_omit_independent_m2_proof",
+          "tests/test_external_homologation_documentation.py::test_documentary_authority_mutations_rejected",
+          "tests/test_external_homologation_documentation.py::test_documentary_contract_keeps_prior_protections_after_m1_adding_terms",
+          "tests/test_external_homologation_documentation.py::test_documentary_m1_and_m2_contract_agree_on_authority",
+          "tests/test_external_homologation_documentation.py::test_documentary_phase_order_is_not_interchangeable",
+          "tests/test_external_homologation_documentation.py::test_m1_documented_output_cannot_be_a_release",
+          "tests/test_external_homologation_documentation.py::test_separate_workflow_authority_cannot_be_removed",
+          "tests/test_external_homologation_documentation.py::test_technical_gate_cannot_be_replaced_before_joint_readback"
+        ],
+        "evidence_path": ".audit/entregar-issue/execution/ground-tests-236-64d5187.log",
+        "evidence_sha256": "55fac1de3f412e64e60b137a85fdde43e26ef7726abe67ba3832bec7e09ca933"
+      }
+    }
+  ]
+}

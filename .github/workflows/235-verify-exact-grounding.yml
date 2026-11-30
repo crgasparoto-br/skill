@@ -21,8 +21,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: '194acc7680d3971c8483aec7ce05622b1b95b8c2'
-          fetch-depth: 3
+          ref: '64d518700fb87551d649a3ec3a53bbfde33613f1'
+          fetch-depth: 6
           path: material
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -36,21 +36,24 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C trusted rev-parse HEAD)" = '34cd305bec95ff6de2065aa127550796dce22906'
-          test "$(git -C material rev-parse HEAD)" = '194acc7680d3971c8483aec7ce05622b1b95b8c2'
-          test "$(git -C material rev-parse HEAD^)" = '4985621609d059279b750b95a794207b6054fd74'
-          test "$(git -C material rev-parse HEAD^^)" = '34cd305bec95ff6de2065aa127550796dce22906'
+          test "$(git -C material rev-parse HEAD)" = '64d518700fb87551d649a3ec3a53bbfde33613f1'
+          test "$(git -C material rev-parse HEAD^)" = '445021202c0d9fab369a9cdbb0bedc7e9c6a97df'
+          test "$(git -C material rev-parse HEAD^^)" = '6cf586826b47e2dc907be493d66036768f7f9102'
+          test "$(git -C material rev-parse HEAD^^^)" = '194acc7680d3971c8483aec7ce05622b1b95b8c2'
+          test "$(git -C material rev-parse HEAD^^^^)" = '4985621609d059279b750b95a794207b6054fd74'
+          test "$(git -C material rev-parse HEAD^^^^^)" = '34cd305bec95ff6de2065aa127550796dce22906'
           (cd witness/evidence/issue-235-exact
-            printf '%s\n' '798104d62ea57ddcde36243496a07f8ab47609e87f565a1d90d1e5113dbf21e6  codebase-grounding.json' '5304770ef22202d3e5d41af89e7109994f5ce78cf48d0d7e1762325cfce72f0a  ground-tests.log' | sha256sum -c -)
-          test ! -e 'material/.audit/entregar-issue/execution/ground-tests-236-194acc7.log'
-          install -D -m 0644 'witness/evidence/issue-235-exact/ground-tests.log' 'material/.audit/entregar-issue/execution/ground-tests-236-194acc7.log'
-          python trusted/entregar-issue/scripts/validate_codebase_grounding.py --repo material --report witness/evidence/issue-235-exact/codebase-grounding.json --base-sha '34cd305bec95ff6de2065aa127550796dce22906' --head-sha '194acc7680d3971c8483aec7ce05622b1b95b8c2' | tee validation.log
+            printf '%s\n' '043e2c7d5f1ee4ab605eb2d83e1e09b868f2c587752bbd9bcc5fac05edd49992  codebase-grounding-64d5187.json' '55fac1de3f412e64e60b137a85fdde43e26ef7726abe67ba3832bec7e09ca933  ground-tests-64d5187.log' | sha256sum -c -)
+          test ! -e 'material/.audit/entregar-issue/execution/ground-tests-236-64d5187.log'
+          install -D -m 0644 'witness/evidence/issue-235-exact/ground-tests-64d5187.log' 'material/.audit/entregar-issue/execution/ground-tests-236-64d5187.log'
+          python trusted/entregar-issue/scripts/validate_codebase_grounding.py --repo material --report witness/evidence/issue-235-exact/codebase-grounding-64d5187.json --base-sha '34cd305bec95ff6de2065aa127550796dce22906' --head-sha '64d518700fb87551d649a3ec3a53bbfde33613f1' | tee validation.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: issue-235-grounding-validator
           path: |
             validation.log
-            witness/evidence/issue-235-exact/codebase-grounding.json
-            witness/evidence/issue-235-exact/ground-tests.log
+            witness/evidence/issue-235-exact/codebase-grounding-64d5187.json
+            witness/evidence/issue-235-exact/ground-tests-64d5187.log
           if-no-files-found: error
           retention-days: 14
