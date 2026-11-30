@@ -1,0 +1,77 @@
+name: Issue 214 prospective inventory
+on:
+  push:
+    branches: ['evidence/214-grounding-20261130']
+    paths: ['.github/workflows/214-prospective-inventory.yml']
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: '40bb54dd257b8f3732b4e252e57d46875491790e'
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --require-hashes -r requirements.lock.txt -r entregar-issue/requirements-dev.lock.txt -r auditar-issue/requirements-dev.lock.txt
+      - name: Collect evidence from the unmodified protected base
+        env:
+          OUT: ${{ runner.temp }}/inventory-214
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          test "$(git rev-parse HEAD)" = '40bb54dd257b8f3732b4e252e57d46875491790e'
+          test -z "$(git status --porcelain)"
+          {
+            date -u +%FT%TZ
+            echo 'Prospective inventory for a fresh issue #214 iteration only; no historical claim.'
+            echo 'Issue body SHA-256: dc83913d99e6649eef5b5e6f5cc65f6aaf74041b4cf93db26098b2b2b5d93008'
+            git show --no-patch --format='HEAD: %H%nTREE: %T' HEAD
+            echo '$ git ls-files design-interface/tests evals pytest.ini'
+            git ls-files design-interface/tests evals pytest.ini
+            echo '$ git grep -nE "pytest.mark.parametrize|^def (test_|_[a-z])" -- design-interface/tests'
+            git grep -nE 'pytest.mark.parametrize|^def (test_|_[a-z])' -- design-interface/tests
+            echo '$ git grep -nEi "design-interface|visual.direction|screen.patterns" -- evals'
+            rc=0
+            git grep -nEi 'design-interface|visual.direction|screen.patterns' -- evals || rc=$?
+            test "$rc" -le 1
+            echo "Query exit: $rc"
+            echo '$ cat pytest.ini'; cat pytest.ini
+            echo '$ cat evals/manifest.json'; cat evals/manifest.json
+            git ls-files -z design-interface/tests design-interface/references pytest.ini evals/manifest.json evals/fixtures/manifest.json | xargs -0 sha256sum
+          } > "$OUT/inventory.log"
+          python -m pytest --collect-only -q design-interface/tests | tee "$OUT/pytest-discovery.log"
+          python -m pytest -q design-interface/tests --junitxml="$OUT/baseline-design.xml" | tee "$OUT/baseline-design.log"
+          test -z "$(git status --porcelain)"
+          cat > "$OUT/decision.md" <<'EOF'
+          # Before changing the design-interface tests: decision for issue #214
+          The current design resolution module tests local precedence, conflict recording,
+          ownership, visual isolation and the direction matrix. Its positive and negative
+          controls mutate rows or normative guidance and test fail-closed comparisons. None
+          decides page vs. operational vs. component behavior or discriminates bounded chart
+          geometry and absent data. Keep the existing visual-direction oracle and fixtures.
+          Extend design-interface/tests/test_design_system_resolution.py: reuse the matrix
+          parser and positive, negative and regression pattern in the existing pytest runner.
+          For surface scenarios check meaningful differences in density, primary action,
+          narrow layouts and accessible navigation rather than mere keyword presence.
+          For asynchronous action versus immediate control, exercise false success, recovery,
+          disabled action/focus and no motion. For graphics, distinguish missing data from
+          zero, evaluate legible labels, and identify misleading truncation by recomputing the
+          ratio from the supplied numeric fixture. Reject contradictory guidance outside the
+          example table; preserve unrelated tests and avoid themes or consumer dependencies.
+          The eval harness was inventoried; general selection and evidence-contract fixtures
+          do not substitute for these documentation mutants, nor does this suite demonstrate
+          visual rendering in a real consumer. No runner/discovery edit is required.
+          Decision: extend-existing; disposition: keep.
+          EOF
+          (cd "$OUT"; sha256sum inventory.log pytest-discovery.log baseline-design.xml baseline-design.log decision.md > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: issue-214-prospective-inventory
+          path: ${{ runner.temp }}/inventory-214/
+          if-no-files-found: error
+          retention-days: 14
