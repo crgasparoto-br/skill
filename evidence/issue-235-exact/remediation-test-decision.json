@@ -1,0 +1,23 @@
+{
+  "schema": "issue-235-remediation-test-decision-v1",
+  "pr": 236,
+  "issue": 235,
+  "preceding_head": "4985621609d059279b750b95a794207b6054fd74",
+  "base": "34cd305bec95ff6de2065aa127550796dce22906",
+  "source": "docs/EXTERNAL_HOMOLOGATION.md:38-46",
+  "finding": "policy_for accepts malformed nonselected scenario although each policy scenario must satisfy the exact complete shape",
+  "test_inventory": {
+    "official_artifact": 15382670712,
+    "run": 46425758098,
+    "case": "tests/test_external_homologation.py::test_resealed_policy_still_has_to_meet_invariants",
+    "comparison": "Current tests inject bad HTTPS/technical checks into the selected entry only. They pass even when validation skips the unselected members.",
+    "decision": "extend-existing",
+    "existing_controls": "keep",
+    "new_controls": [
+      "reseal with unused scalar",
+      "reseal with unused invalid HTTPS",
+      "reseal with unused empty controls or checks",
+      "second valid scenario leaves active evidence valid without changing release flags"
+    ]
+  }
+}
