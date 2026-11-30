@@ -964,7 +964,8 @@ def validate_handoff_scope_literals(root, kind):
     allowed = PUBLIC_SCOPE_ALLOWLIST[kind]
     assert set(allowed) <= set(HANDOFF_PUBLIC_SCOPE)
     for relative, observed in handoff_scope_literals(root, kind).items():
-        assert observed == allowed.get(relative, set()), f"fixture literal allowlist mismatch: {relative}"
+        if observed != allowed.get(relative, set()):
+            raise AssertionError(f"fixture literal allowlist mismatch: {relative}")
 
 
 @pytest.mark.parametrize("kind", tuple(PUBLIC_SCOPE_ALLOWLIST))
