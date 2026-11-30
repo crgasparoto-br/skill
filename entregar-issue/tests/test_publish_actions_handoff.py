@@ -924,25 +924,36 @@ def public_handoff_fixture_literal_classes(text):
     }
 
 
+HANDOFF_PUBLIC_SCOPE = (
+    "entregar-issue/references/github-actions-evidence.md",
+    "entregar-issue/scripts/publish_actions_handoff.py",
+    "entregar-issue/tests/test_codebase_grounding.py",
+    "entregar-issue/tests/test_publish_actions_handoff.py",
+    "tests/test_session_review_runner.py",
+    "tests/test_session_review_workflows.py",
+)
+GROUNDING_FIXTURE = "entregar-issue/tests/test_codebase_grounding.py"
+
+
+def handoff_scope_literals(root, kind):
+    return {
+        path: public_handoff_fixture_literal_classes((root / path).read_text(encoding="utf-8"))[kind]
+        for path in HANDOFF_PUBLIC_SCOPE
+    }
+
+
 @pytest.mark.parametrize("kind,allowed", [
     ("hosts", {"example.invalid", "avatars.example", "example.org", "github.com", "other.example"}),
-    ("emails", {"fixture@example.invalid"}),
+    ("emails", {"fixture@example.invalid", "t@example.invalid"}),
     ("repo_literals", {"owner/repo", "owner/repository"}),
     ("credential_literals", set()),
 ])
 def test_handoff_changed_sources_use_only_generic_fixture_literals(kind, allowed):
     root = Path(__file__).resolve().parents[2]
-    paths = (
-        "entregar-issue/references/github-actions-evidence.md",
-        "entregar-issue/scripts/publish_actions_handoff.py",
-        "entregar-issue/tests/test_publish_actions_handoff.py",
-        "tests/test_session_review_runner.py",
-        "tests/test_session_review_workflows.py",
-    )
-    observed = set()
-    for path in paths:
-        observed.update(public_handoff_fixture_literal_classes((root / path).read_text(encoding="utf-8"))[kind])
-    assert observed == allowed
+    observed = handoff_scope_literals(root, kind)
+    # The synthetic Git author belongs to this fixture only, not to the general allowlist.
+    assert observed[GROUNDING_FIXTURE] == ({"t@example.invalid"} if kind == "emails" else set())
+    assert set().union(*observed.values()) == allowed
 
 
 @pytest.mark.parametrize("kind,synthetic_parts", [
@@ -951,9 +962,15 @@ def test_handoff_changed_sources_use_only_generic_fixture_literals(kind, allowed
     ("repo_literals", ('repo', 'sitory="outside/fixture"')),
     ("credential_literals", ('PROBE_', 'SECRET="synthetic-marker-not-a-credential"')),
 ])
-def test_generic_fixture_literal_evidence_detects_out_of_scope_markers(kind, synthetic_parts):
-    # Strings are inert and use the reserved .invalid namespace.
-    assert public_handoff_fixture_literal_classes("".join(synthetic_parts))[kind]
+def test_generic_fixture_literal_evidence_detects_out_of_scope_markers(kind, synthetic_parts, tmp_path):
+    # Exercise the same file inventory and scanner; the inert marker exists only in the grounding fixture.
+    for relative in HANDOFF_PUBLIC_SCOPE:
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(synthetic_parts) if relative == GROUNDING_FIXTURE else "", encoding="utf-8")
+    observed = handoff_scope_literals(tmp_path, kind)
+    assert set(observed) == set(HANDOFF_PUBLIC_SCOPE)
+    assert {path for path, matches in observed.items() if matches} == {GROUNDING_FIXTURE}
 
 
 @pytest.mark.parametrize("certified_publisher", ["consumer-disabled", "consumer-enabled"], indirect=True)
