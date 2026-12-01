@@ -229,8 +229,37 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
         destination.write_bytes(raw)
 
 
+def verify_published_runner_index(source: Path, bundle: Path, head: str,
+                                  authenticated_runner_context: dict | None) -> None:
+    """Never let an untrusted mixed index fall back to a normalized legacy XML."""
+    receipt = bundle / "runner-execution-receipt.json"
+    index_path = bundle / "test-candidate-index.json"
+    if not (receipt.exists() or receipt.is_symlink() or authenticated_runner_context is not None):
+        if not index_path.exists():
+            return  # Legacy certificate artifacts preserve their existing contract.
+        if index_path.is_symlink() or not index_path.is_file():
+            block("unsafe test candidate index")
+        record = json.loads(index_path.read_text(encoding="utf-8"))
+        if record.get("schema_version") != 2:
+            return
+    if authenticated_runner_context is None:
+        block("runner index lacks externally authenticated collection context")
+    from build_test_candidate_index import collect_with_runner_execution
+    from produce_actions_handoff_evidence import collect_exact_tests
+
+    # The producer's common verification already checks the raw log digest,
+    # original JUnit source digest, exact HEAD and full reconstructed index.
+    _, observed = collect_exact_tests(bundle, head, root=source,
+                                      authenticated_runner_context=authenticated_runner_context)
+    if observed != collect_with_runner_execution(bundle / "pytest-exact-head.xml", head,
+                                                 root=source,
+                                                 authenticated_runner_context=authenticated_runner_context):
+        block("runner index differs from authenticated original reports")
+
+
 def validate_certificate(repo: str, pr: int, head: str, base: str, source: Path,
-                         bundle: Path, cert: dict, branch: str, base_ref: str = "develop") -> None:
+                         bundle: Path, cert: dict, branch: str, base_ref: str = "develop", *,
+                         authenticated_runner_context: dict | None = None) -> None:
     subject = cert.get("subject") or {}
     identity = cert.get("identity") or {}
     issue = subject.get("issue_number")
@@ -259,11 +288,13 @@ def validate_certificate(repo: str, pr: int, head: str, base: str, source: Path,
     for path in sorted(diff):
         args.extend(["--issue-changed-path", path])
     command("python", str(SCRIPT_ROOT / "validate_handoff_certificate.py"), *args)
+    verify_published_runner_index(source, bundle, head, authenticated_runner_context)
     reports = cert.get("artifacts") or {}
     grounding = reports.get("codebase_grounding")
     if isinstance(grounding, dict) and grounding.get("name"):
         grounded = safe_bundle_path(bundle, PREFIX + grounding["name"])
-        materialize_grounding_proofs(source, bundle, cert, grounded, head)
+        materialize_grounding_proofs(source, bundle, cert, grounded, head,
+                                     authenticated_runner_context=authenticated_runner_context)
         command("python", str(SCRIPT_ROOT / "validate_codebase_grounding.py"),
                 "--repo", str(source), "--report", str(grounded),
                 "--base-sha", start, "--head-sha", head)
