@@ -244,17 +244,11 @@ def verify_published_runner_index(source: Path, bundle: Path, head: str,
             return
     if authenticated_runner_context is None:
         block("runner index lacks externally authenticated collection context")
-    from build_test_candidate_index import collect_with_runner_execution
     from produce_actions_handoff_evidence import collect_exact_tests
 
-    # The producer's common verification already checks the raw log digest,
-    # original JUnit source digest, exact HEAD and full reconstructed index.
-    _, observed = collect_exact_tests(bundle, head, root=source,
-                                      authenticated_runner_context=authenticated_runner_context)
-    if observed != collect_with_runner_execution(bundle / "pytest-exact-head.xml", head,
-                                                 root=source,
-                                                 authenticated_runner_context=authenticated_runner_context):
-        block("runner index differs from authenticated original reports")
+    # Reuse the canonical reconstruction, including original report digests.
+    collect_exact_tests(bundle, head, root=source,
+                        authenticated_runner_context=authenticated_runner_context)
 
 
 def validate_certificate(repo: str, pr: int, head: str, base: str, source: Path,
