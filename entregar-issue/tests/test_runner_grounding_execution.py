@@ -8,6 +8,8 @@ import subprocess
 from xml.etree import ElementTree as ET
 
 import pytest
+from bind_grounding_execution import PENDING_REASON, bind_grounding_execution
+from build_test_candidate_index import collect
 from runner_grounding_execution import (
     canonical_case_id, reconcile_runner_shards, require_runner_binding,
 )
@@ -193,3 +195,90 @@ def test_runner_binding_refuses_ineligible_or_mismatched_controls(evidence, muta
     with pytest.raises(ValueError, match="runner grounding case"):
         require_runner_binding(rows, case=case, test_case_id=identity,
                                expected_paths=expected)
+
+
+def binding_fixture(evidence):
+    root, out, receipt, identity, plan, _ = evidence
+    head = identity["subject_sha"]
+    receipt_bytes = json.dumps(receipt).encode()
+    (out / "runner-execution-receipt.json").write_bytes(receipt_bytes)
+    context = {"identity": copy.deepcopy(identity), "shards": copy.deepcopy(plan),
+               "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest()}
+    # Synthetic legacy envelope for the binding unit test; native runner
+    # execution is exercised separately by the reporter integration controls.
+    junit = out / "pytest-exact-head.xml"
+    junit.write_text('<testsuite><testcase classname="tests.test_example"'
+                     ' name="test_example"/></testsuite>', encoding="utf-8")
+    log = b"tests/test_example.py::test_example PASSED\n"
+    (out / "pytest-exact-head.log").write_bytes(log)
+    (out / "test-execution-facts.json").write_text(json.dumps({
+        "subject_sha": head, "verification": "passed", "execution": {
+            "command": "synthetic combined runner", "exit_code": 0,
+            "log_sha256": hashlib.sha256(log).hexdigest(),
+        },
+    }), encoding="utf-8")
+    paths = ("second.test.ts", "third.test.mjs")
+    cases = (canonical_case_id("vitest", paths[0], paths[0], "same", 1),
+             canonical_case_id("node:test", paths[1], "nested", "same", 1))
+    report = {"subject_sha": head, "test_decisions": [
+        {"path": path, "operation": "modified", "decision": "extend",
+         "scenario": "reviewed scenario", "verification": {
+             "status": "unknown", "reason": PENDING_REASON}} for path in paths
+    ]}
+    bindings = {path: [{"case": path + "::" + case, "test_case_id": case}]
+                for path, case in zip(paths, cases, strict=True)}
+    return root, out, report, bindings, head, collect(junit, head), context
+
+
+def test_binder_requires_external_context_and_preserves_reviewed_fields(evidence):
+    root, out, report, bindings, head, index, context = binding_fixture(evidence)
+    before = copy.deepcopy(report)
+    with pytest.raises(ValueError, match="pytest test case"):
+        bind_grounding_execution(root, out, report, bindings, head, index)
+    assert not (root / ".audit").exists()
+    result = bind_grounding_execution(root, out, report, bindings, head, index,
+                                      authenticated_runner_context=context)
+    assert report == before
+    for actual, original in zip(result["test_decisions"], before["test_decisions"], strict=True):
+        proof = actual.pop("verification")
+        assert proof["status"] == "passed"
+        assert proof["reached_tests"] == [bindings[actual["path"]][0]["case"]]
+        artifact = out / proof["evidence_path"]
+        raw = artifact.read_bytes()
+        assert raw == (root / proof["evidence_path"]).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == proof["evidence_sha256"]
+        assert b"RUNNER_EXECUTION: 17:2:" in raw
+        assert ("JUNIT: " + bindings[actual["path"]][0]["test_case_id"]).encode() in raw
+        assert ("SOURCE_SHA256: runner-execution-receipt.json " +
+                context["receipt_sha256"]).encode() in raw
+        assert actual == {k: v for k, v in original.items() if k != "verification"}
+
+
+@pytest.mark.parametrize("mutation", ["receipt", "receipt-symlink", "run", "attempt",
+                                      "head", "plan", "digest", "binding", "omitted"])
+def test_binder_blocks_before_writing_any_proof_when_runner_context_fails(evidence, mutation):
+    root, out, report, bindings, head, index, context = binding_fixture(evidence)
+    receipt = out / "runner-execution-receipt.json"
+    if mutation == "receipt":
+        receipt.write_bytes(receipt.read_bytes() + b" ")
+    elif mutation == "receipt-symlink":
+        other = out / "other.json"
+        receipt.rename(other)
+        receipt.symlink_to(other)
+    elif mutation in {"run", "attempt", "head"}:
+        field = {"run": "run_id", "attempt": "run_attempt", "head": "subject_sha"}[mutation]
+        context["identity"][field] = "stale"
+    elif mutation == "plan":
+        context["shards"].pop("node")
+    elif mutation == "digest":
+        context["receipt_sha256"] = "a" * 64
+    elif mutation == "binding":
+        bindings["third.test.mjs"][0]["case"] += "alias"
+    else:
+        bindings.pop("third.test.mjs")
+    with pytest.raises(ValueError):
+        bind_grounding_execution(root, out, report, bindings, head, index,
+                                 authenticated_runner_context=context)
+    assert not (root / ".audit").exists()
+    assert not (out / ".audit").exists()
+    assert all(item["verification"]["status"] == "unknown" for item in report["test_decisions"])
