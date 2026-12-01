@@ -11,6 +11,7 @@ import io
 import re
 import stat
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 from acceptance_publication_provenance import positive, strict_json
@@ -282,9 +283,13 @@ def authenticate_mixed_session_evidence(identity: dict, chosen: dict, artifact: 
     if identity.get("base_ref") != "develop":
         raise ValueError("mixed session evidence is not installed for this branch")
     details = chosen.get("details_url")
-    match = re.fullmatch(r"https://github\.com/" + re.escape(repo)
-                         + r"/actions/runs/([1-9][0-9]*)/job/([1-9][0-9]*)", details or "")
-    if not match:
+    if not isinstance(details, str) or details != details.strip():
+        raise ValueError("selected runner evidence job lacks an exact GitHub Actions identity")
+    link = urlsplit(details)
+    match = re.fullmatch(
+        r"/" + re.escape(repo) + r"/actions/runs/([1-9][0-9]*)/job/([1-9][0-9]*)", link.path)
+    if (link.scheme != "https" or link.netloc != "github.com" or link.query or link.fragment
+            or not match or link.geturl() != details):
         raise ValueError("selected runner evidence job lacks an exact GitHub Actions identity")
     run_id, job_id = map(int, match.groups())
     snapshot = AuthenticatedRunnerGitSnapshot(api, repo, base, head)
