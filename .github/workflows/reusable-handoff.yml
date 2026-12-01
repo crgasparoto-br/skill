@@ -250,23 +250,6 @@ jobs:
           path: .trusted-native-audit
           persist-credentials: false
 
-      - name: Set up Python for native evidence validation
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      - name: Install pinned PyYAML for trusted workflow verification
-        # The trusted base may predate this workflow change; do not run a candidate installer.
-        run: |
-          set -euo pipefail
-          lock=.trusted-native-audit/requirements.lock.txt
-          pin=pyyaml==6.0.4
-          digest=--hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0
-          test "$(grep -Fxc -- "$pin \\" "$lock")" = 1
-          test "$(grep -Fxc -- "    $digest" "$lock")" = 1
-          printf '%s %s\n' "$pin" "$digest" | python -I -m pip --isolated install \
-            --only-binary=:all: --no-deps --force-reinstall --require-hashes -r /dev/stdin
-
       - name: Require authenticated native GitHub evidence (not review approval)
         env:
           GITHUB_TOKEN: ${{ github.token }}
