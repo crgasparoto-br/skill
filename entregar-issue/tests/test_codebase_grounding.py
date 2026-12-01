@@ -43,6 +43,10 @@ def passed_verification(repo: Path, head: str, test_path: str) -> dict:
 
 @pytest.fixture()
 def candidate(tmp_path: Path) -> dict:
+    return build_candidate(tmp_path)
+
+
+def build_candidate(tmp_path: Path, *, trusted_session_policy: bytes | None = None) -> dict:
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "-q")
@@ -51,6 +55,11 @@ def candidate(tmp_path: Path) -> dict:
     write(repo, "requirements.txt", "requests>=2\n")
     write(repo, ".gitignore", "__pycache__/\n.pytest_cache/\n*.pyc\nverification.log\n")
     git(repo, "add", "-A")
+    if trusted_session_policy is not None:
+        policy = repo / ".github/session-review-policy.json"
+        policy.parent.mkdir()
+        policy.write_bytes(trusted_session_policy)
+        git(repo, "add", "--", ".github/session-review-policy.json")
     git(repo, "commit", "-q", "-m", "base")
     base = git(repo, "rev-parse", "HEAD")
     write(repo, "src/report.py", "import requests\nfrom money import format_money\n\n\ndef total(rows):\n    return format_money(sum(rows))\n")
