@@ -1,0 +1,75 @@
+name: Isolated real Vitest evidence rehearsal for 209
+on:
+  push:
+    branches: ['test/209-real-vitest-proof-20261201']
+    paths: ['.github/workflows/209-real-vitest-synthetic.yml']
+permissions:
+  contents: read
+jobs:
+  synthetic-rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      TOOLING_SHA: a06f1a4cb391796c5d985955a2d76fd3fe9c35f0
+      PACKAGE_SOURCE_SHA: 62708701bf3c6ab2545c937edae160e644cb70a5
+      HARNESS_SHA256: 4fc03dc753121c2ad348843be36af11f84d169938a6c85f0c5a41ee2571b95ce
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: driver
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TOOLING_SHA }}
+          path: tooling
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: crgasparoto-br/controle_calorias
+          ref: ${{ env.PACKAGE_SOURCE_SHA }}
+          path: package-lock-source
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: package-lock-source/package.json
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install locked Vitest without package lifecycle scripts
+        working-directory: package-lock-source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PACKAGE_SOURCE_SHA"
+          test ! -e .env && test ! -e .env.local
+          pnpm install --frozen-lockfile --ignore-scripts
+          node -p 'require("vitest/package.json").version' | grep -Fx '2.1.9'
+      - name: Exercise actual original Vitest reporters and binder on synthetic material
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = crgasparoto-br/skill
+          test "$GITHUB_REF_NAME" = test/209-real-vitest-proof-20261201
+          test "$(git -C tooling rev-parse HEAD)" = "$TOOLING_SHA"
+          test -z "$(git -C tooling status --porcelain --untracked-files=all)"
+          harness="$PWD/driver/lab/replay_real_vitest.py"
+          printf '%s  %s\n' "$HARNESS_SHA256" "$harness" | sha256sum --check
+          out="$RUNNER_TEMP/209-synthetic-vitest"
+          mkdir "$out"
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          printf '%s\n' "$TOOLING_SHA" "$PACKAGE_SOURCE_SHA" "$HARNESS_SHA256" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$out/lab-identity.txt"
+          path="$(dirname "$(command -v node)"):/usr/bin:/bin"
+          status=0
+          sudo unshare --net -- /usr/sbin/runuser -u "$(id -un)" -- /usr/bin/env -i \
+            PATH="$path" HOME="$scratch" CI=true TZ=UTC PYTHONDONTWRITEBYTECODE=1 \
+            /usr/bin/python3 -B "$harness" "$PWD/tooling" "$PWD/package-lock-source/node_modules/vitest/vitest.mjs" "$out/original-reports" || status=$?
+          printf '%s\n' "$status" > "$out/exit.txt"
+          git -C tooling diff --exit-code
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: 209-synthetic-vitest-originals-no-release-authority
+          path: ${{ runner.temp }}/209-synthetic-vitest/
+          if-no-files-found: error
+          retention-days: 7
