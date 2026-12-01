@@ -64,6 +64,44 @@ def collect_with_runner_execution(junit: Path, head_sha: str, *, root: Path,
     index = collect(junit, head_sha)
     inventory, _ = load_runner_execution(
         root, junit.parent, head_sha, authenticated_runner_context)
+    validate_original_pytest_lane(root, junit, head_sha, index)
+    return extend_runner_index(index, inventory, authenticated_runner_context)
+
+
+
+def validate_original_pytest_lane(root: Path, junit: Path, head_sha: str, index: dict) -> None:
+    """Exclude normalized JS aliases from the legacy lane of a mixed index."""
+    import subprocess
+
+    from bind_grounding_execution import RESULT_LINE, junit_identity
+
+    log = junit.parent / "pytest-exact-head.log"
+    if log.is_symlink() or not log.is_file() or not 0 < log.stat().st_size <= 16 * 1024 * 1024:
+        raise ValueError("mixed index requires original pytest execution log")
+    observed, checked = set(), set()
+    for line in log.read_text(encoding="utf-8").splitlines():
+        match = RESULT_LINE.fullmatch(line)
+        if not match or match["status"] != "PASSED":
+            continue
+        path, identity = junit_identity(match["case"])
+        if identity in observed:
+            raise ValueError("duplicate passed pytest identity in mixed runner execution")
+        observed.add(identity)
+        if path in checked:
+            continue
+        result = subprocess.run(
+            ["git", "--literal-pathspecs", "ls-tree", "-z", "--full-tree", head_sha, "--", path],
+            cwd=root, capture_output=True, check=True).stdout
+        expected = rb"100(?:644|755) blob [0-9a-f]{40}\t" + re.escape(path.encode()) + rb"\x00"
+        if not re.fullmatch(expected, result):
+            raise ValueError("pytest lane refers to a nonmaterial test file")
+        checked.add(path)
+    if observed != {row["id"] for row in index["tests"] if row["status"] == "passed"}:
+        raise ValueError("mixed index requires original pytest JUnit, not rewritten runner aliases")
+
+
+def extend_runner_index(index: dict, inventory: dict, authenticated_runner_context: dict) -> dict:
+    """Build the single factual candidate index from already revalidated sources."""
     existing = {row["id"] for row in index["tests"]}
     if existing & set(inventory):
         raise ValueError("legacy JUnit overlaps authenticated original runner identities")
