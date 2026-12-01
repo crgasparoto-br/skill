@@ -46,6 +46,40 @@ def test_pinned_yaml_is_installed_before_dispatch_without_review_token(name):
     assert steps.index(installer) < steps.index(trusted_dispatch_step(job))
 
 
+@pytest.mark.parametrize("valid_lock", [True, False])
+def test_native_install_needs_only_the_existing_trusted_lock(tmp_path, valid_lock):
+    steps = workflow("reusable-handoff.yml")["jobs"]["native_audit_evidence"]["steps"]
+    installer = next(step for step in steps if step.get("name", "").startswith("Install pinned PyYAML"))
+    trusted = tmp_path / ".trusted-native-audit"
+    trusted.mkdir()
+    lock = (ROOT / "requirements.lock.txt").read_text()
+    if not valid_lock:
+        lock = lock.replace("pyyaml==6.0.4", "pyyaml==6.0.3")
+    (trusted / "requirements.lock.txt").write_text(lock)
+    stub = tmp_path / "python"
+    stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" > pip-args\ncat > pip-input\n')
+    stub.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-c", installer["run"]],
+        cwd=tmp_path,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+        check=False,
+    )
+    assert "env" not in installer
+    assert (result.returncode == 0) is valid_lock
+    if valid_lock:
+        assert (tmp_path / "pip-args").read_text().strip() == (
+            "-I -m pip --isolated install --only-binary=:all: --no-deps "
+            "--force-reinstall --require-hashes -r /dev/stdin"
+        )
+        assert (tmp_path / "pip-input").read_text().splitlines() == [
+            "pyyaml==6.0.4 "
+            "--hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0"
+        ]
+    else:
+        assert not (tmp_path / "pip-args").exists()
+
+
 @pytest.mark.parametrize("name", WORKFLOWS)
 def test_candidate_selected_refs_cannot_start_review_workflows(name):
     config = workflow(name)
