@@ -182,12 +182,28 @@ def revalidate_native_grounding(source: Path, bundle: Path, head: str, item: dic
     return cache
 
 
+def authorized_grounding_proof(item: dict, authorized: set[str]) -> tuple[dict, str | None]:
+    from bind_grounding_execution import EXECUTION_PREFIX
+
+    proof = item.get("verification") or {}
+    if not isinstance(proof, dict):
+        block("grounding execution proof is malformed")
+    relative = proof.get("evidence_path")
+    if not isinstance(relative, str) or not relative.startswith(EXECUTION_PREFIX):
+        if proof.get("status") == "passed" and requires_native_grounding(item):
+            block("runner grounding proof must be authorized under the execution prefix")
+        return proof, None
+    if proof.get("status") != "passed" or relative not in authorized:
+        block("grounding execution proof is not explicitly authorized by the certificate")
+    return proof, relative
+
+
 def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
                                  grounded: Path, head: str, *,
                                  authenticated_runner_context: dict | None = None) -> None:
     """Install only authenticated execution data before the trusted grounding gate."""
     from audit_artifact_io import artifact_metadata, load_json_artifact
-    from bind_grounding_execution import EXECUTION_PREFIX, execution_path, sha256
+    from bind_grounding_execution import execution_path, sha256
     from validate_codebase_grounding import check_passed_test_evidence
 
     authorized = set(allowed_paths(cert))
@@ -203,16 +219,9 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
     copies = {}
     runner_cache = None
     for item in decisions:
-        proof = item.get("verification") or {}
-        if not isinstance(proof, dict):
-            block("grounding execution proof is malformed")
-        relative = proof.get("evidence_path")
-        if not isinstance(relative, str) or not relative.startswith(EXECUTION_PREFIX):
-            if proof.get("status") == "passed" and requires_native_grounding(item):
-                block("runner grounding proof must be authorized under the execution prefix")
+        proof, relative = authorized_grounding_proof(item, authorized)
+        if relative is None:
             continue  # Existing non-runner attested evidence stays in the material tree.
-        if proof.get("status") != "passed" or relative not in authorized:
-            block("grounding execution proof is not explicitly authorized by the certificate")
         artifact = execution_path(bundle, relative)
         if not artifact.is_file() or artifact.stat().st_size > MAX_EXECUTION_PROOF_BYTES:
             block("grounding execution proof is missing or exceeds its size bound")
