@@ -155,14 +155,13 @@ def bind_grounding_execution(root: Path, out: Path, report: dict,
             observed[case] = status
     runner_inventory = None
     if authenticated_runner_context is not None:
-        from build_test_candidate_index import collect, extend_runner_index, validate_original_pytest_lane
+        from build_test_candidate_index import collect_original_pytest_lane, extend_runner_index
         from runner_grounding_execution import load_runner_execution
 
         runner_inventory, runner_markers = load_runner_execution(
             root, out, head, authenticated_runner_context)
         junit = out / "pytest-exact-head.xml"
-        legacy = collect(junit, head)
-        validate_original_pytest_lane(root, junit, head, legacy)
+        legacy = collect_original_pytest_lane(root, junit, head, authenticated_runner_context)
         if extend_runner_index(legacy, runner_inventory, authenticated_runner_context) != index:
             raise ValueError("grounding requires the reconstructed original runner index")
         source_markers += runner_markers
