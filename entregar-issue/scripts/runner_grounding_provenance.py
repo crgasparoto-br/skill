@@ -1,0 +1,105 @@
+"""Resolve runner provenance from protected Git and authenticated Actions facts.
+
+A policy describes the expected collector and shard inventory; it does not
+itself prove an invocation. Only an isolated, pinned collector may create
+the receipt that is subsequently bound to the authenticated artifact.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+from acceptance_publication_provenance import positive, strict_json
+from git_tree_snapshot import material_parent_blob
+
+POLICY_PATH = ".github/runner-grounding-policy.json"
+REUSABLE_WORKFLOW = ".github/workflows/reusable-handoff.yml"
+POLICY_KEYS = {"schema_version", "tooling_repository", "tooling_sha", "caller_path",
+               "caller_sha256", "collector_contract", "shards"}
+COLLECTOR_CONTRACT = "isolated-native-runner-v1"
+HEX_SHA = re.compile(r"[0-9a-f]{40}\Z")
+HEX_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def parse_policy(raw: bytes) -> dict:
+    policy = strict_json(raw.decode("utf-8"), limit=65536)
+    if (set(policy) != POLICY_KEYS or type(policy["schema_version"]) is not int
+            or policy["schema_version"] != 1
+            or policy["collector_contract"] != COLLECTOR_CONTRACT):
+        raise ValueError("unsupported protected runner collection policy")
+    for key, pattern in (("tooling_repository", r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"),
+                         ("tooling_sha", HEX_SHA), ("caller_sha256", HEX_DIGEST),
+                         ("caller_path", r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml")):
+        if not isinstance(policy[key], str) or not re.fullmatch(pattern, policy[key]):
+            raise ValueError("invalid protected runner collection source")
+    shards = policy["shards"]
+    if not isinstance(shards, dict) or not 0 < len(shards) <= 256:
+        raise ValueError("invalid protected runner shard inventory")
+    for name, item in shards.items():
+        if (not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or not isinstance(item, dict)
+                or set(item) != {"runner", "version", "workspace"}
+                or item["runner"] not in {"node:test", "vitest"}
+                or not isinstance(item["version"], str)
+                or not isinstance(item["workspace"], str)
+                or not re.fullmatch(r"/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", item["workspace"])
+                or any(part in {".", ".."} for part in item["workspace"].split("/"))):
+            raise ValueError("invalid protected runner shard")
+    return policy
+
+
+def protected_runner_policy(root: Path, base: str, head: str) -> dict | None:
+    """Only an installed base policy can select the new evidence transport."""
+    original = material_parent_blob(root, base, POLICY_PATH)
+    if original is None:
+        return None
+    if material_parent_blob(root, head, POLICY_PATH) != original:
+        raise ValueError("runner policy differs from protected base")
+    policy = parse_policy(original)
+    path = policy["caller_path"]
+    workflow = material_parent_blob(root, base, path)
+    if (workflow is None or material_parent_blob(root, head, path) != workflow
+            or hashlib.sha256(workflow).hexdigest() != policy["caller_sha256"]):
+        raise ValueError("runner collector caller differs from protected base")
+    return policy
+
+
+def validate_run_identity(run: dict, *, repository: str, number: int, head: str,
+                          base: str, run_id: int, attempt: int, policy: dict) -> dict:
+    """Require authenticated Actions metadata, never identity copied from receipt."""
+    if not positive(run_id) or not positive(attempt) or not positive(number):
+        raise ValueError("invalid authenticated Actions identity")
+    if (run.get("id") != run_id or run.get("run_attempt") != attempt
+            or run.get("head_sha") != head or run.get("event") != "pull_request"
+            or run.get("status") != "completed" or run.get("conclusion") != "success"
+            or run.get("path") != policy["caller_path"]
+            or (run.get("repository") or {}).get("full_name") != repository):
+        raise ValueError("runner collection does not match authenticated Actions run")
+    links = run.get("pull_requests")
+    if not isinstance(links, list) or sum(
+            isinstance(pr, dict) and pr.get("number") == number
+            and (pr.get("base") or {}).get("sha") == base
+            and (pr.get("head") or {}).get("sha") == head for pr in links) != 1:
+        raise ValueError("runner collection does not match exact PR base and head")
+    pinned = policy["tooling_sha"]
+    expected = f"{policy['tooling_repository']}/{REUSABLE_WORKFLOW}@{pinned}"
+    workflows = run.get("referenced_workflows")
+    if not isinstance(workflows, list) or sum(
+            isinstance(workflow, dict) and workflow.get("path") == expected
+            and workflow.get("sha") == pinned for workflow in workflows) != 1:
+        raise ValueError("runner collection lacks authenticated immutable reusable workflow pin")
+    return {"repository": repository, "pull_request_number": number, "subject_sha": head,
+            "run_id": run_id, "run_attempt": attempt, "tooling_sha": pinned}
+
+
+def context_from_authenticated_receipt(policy: dict, identity: dict,
+                                       receipt_bytes: bytes) -> dict:
+    """The bytes must be exported by the trusted collector or verified artifact.
+
+    This helper is not an authentication transport; a caller that reads
+    arbitrary candidate-produced bytes does not satisfy this precondition.
+    """
+    if not isinstance(receipt_bytes, bytes) or not 0 < len(receipt_bytes) <= 16 * 1024 * 1024:
+        raise ValueError("invalid authenticated runner receipt size")
+    return {"identity": identity, "shards": policy["shards"],
+            "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest()}
