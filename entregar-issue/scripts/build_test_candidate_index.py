@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 HEX_SHA = re.compile(r"[0-9a-f]{40}\Z")
+NO_PYTEST = b'<testsuites name="solverit-no-pytest-lane"/>\n'
 
 
 def collect(junit: Path, head_sha: str) -> dict:
@@ -61,12 +63,27 @@ def collect_with_runner_execution(junit: Path, head_sha: str, *, root: Path,
     """
     from runner_grounding_execution import load_runner_execution
 
-    index = collect(junit, head_sha)
+    index = collect_original_pytest_lane(root, junit, head_sha, authenticated_runner_context)
     inventory, _ = load_runner_execution(
         root, junit.parent, head_sha, authenticated_runner_context)
-    validate_original_pytest_lane(root, junit, head_sha, index)
     return extend_runner_index(index, inventory, authenticated_runner_context)
 
+
+
+def collect_original_pytest_lane(root: Path, junit: Path, head: str, context: dict) -> dict:
+    if context.get("pytest_lane", "required") == "required":
+        index = collect(junit, head)
+        validate_original_pytest_lane(root, junit, head, index)
+        return index
+    if (context.get("pytest_lane") != "none" or not HEX_SHA.fullmatch(head)
+            or not junit.is_file() or junit.is_symlink() or junit.read_bytes() != NO_PYTEST):
+        raise ValueError("native-only execution requires explicit protected absence of pytest lane")
+    return {
+        "schema_version": 1, "subject_sha": head,
+        "source": {"name": junit.name, "sha256": hashlib.sha256(NO_PYTEST).hexdigest()},
+        "tests": [], "counts": {status: 0 for status in ("passed", "failure", "error", "skipped")},
+        "requirement_mapping": "UNKNOWN", "certification": "NOT_ASSERTED",
+    }
 
 
 def validate_original_pytest_lane(root: Path, junit: Path, head_sha: str, index: dict) -> None:
@@ -143,8 +160,21 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     try:
-        output = collect(args.junit, args.head_sha)
-    except (ValueError, ET.ParseError, OSError) as error:
+        directory = args.junit.parent
+        receipt = directory / "runner-execution-receipt.json"
+        if receipt.exists() or receipt.is_symlink():
+            from collect_runner_grounding_execution import actions_runner_context
+
+            root = Path.cwd()
+            context = actions_runner_context(root, directory, Path(os.environ["GITHUB_EVENT_PATH"]),
+                                             args.head_sha)
+            if context is None:
+                raise ValueError("missing protected native runner context")
+            output = collect_with_runner_execution(args.junit, args.head_sha, root=root,
+                                                   authenticated_runner_context=context)
+        else:
+            output = collect(args.junit, args.head_sha)
+    except (ValueError, ET.ParseError, OSError, KeyError) as error:
         print(f"BLOCK: no trustworthy JUnit candidate index: {error}")
         return 2
     args.out.parent.mkdir(parents=True, exist_ok=True)
