@@ -81,7 +81,7 @@ def collect_original_pytest_lane(root: Path, junit: Path, head: str, context: di
     return {
         "schema_version": 1, "subject_sha": head,
         "source": {"name": junit.name, "sha256": hashlib.sha256(NO_PYTEST).hexdigest()},
-        "tests": [], "counts": {status: 0 for status in ("passed", "failure", "error", "skipped")},
+        "tests": [], "counts": dict.fromkeys(("passed", "failure", "error", "skipped"), 0),
         "requirement_mapping": "UNKNOWN", "certification": "NOT_ASSERTED",
     }
 

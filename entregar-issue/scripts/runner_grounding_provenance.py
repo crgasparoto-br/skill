@@ -10,12 +10,15 @@ import hashlib
 import io
 import re
 import stat
-from pathlib import Path
+from typing import TYPE_CHECKING
 from zipfile import ZipFile
 
 from acceptance_publication_provenance import positive, strict_json
 from git_tree_snapshot import material_parent_blob
 from runner_grounding_execution import canonical_source
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 POLICY_PATH = ".github/runner-grounding-policy.json"
 REUSABLE_WORKFLOW = ".github/workflows/reusable-handoff.yml"
@@ -45,6 +48,19 @@ def validate_runtime_plan(runtime: object, shards: dict) -> None:
             "environment", "pytest_selectors", "invocations"}
     if not isinstance(runtime, dict) or set(runtime) != keys:
         raise ValueError("invalid protected runner runtime plan")
+    validate_runtime_installation(runtime)
+    validate_runtime_environment(runtime["environment"])
+    selectors = runtime["pytest_selectors"]
+    if not isinstance(selectors, list) or any(not valid_selector(value) for value in selectors):
+        raise ValueError("invalid protected pytest selectors")
+    invocations = runtime["invocations"]
+    if not isinstance(invocations, dict) or set(invocations) != set(shards):
+        raise ValueError("runner invocations must match the exact protected shard inventory")
+    for key, item in invocations.items():
+        validate_invocation(item, shards[key])
+
+
+def validate_runtime_installation(runtime: dict) -> None:
     image = runtime["node_image"]
     if not isinstance(image, str) or not re.fullmatch(
             r"[A-Za-z0-9_./:-]+@sha256:[0-9a-f]{64}", image):
@@ -55,7 +71,9 @@ def validate_runtime_plan(runtime: object, shards: dict) -> None:
             manager == "none" and version != "") or (
             manager != "none" and (not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version))):
         raise ValueError("runner package manager must be explicitly pinned")
-    environment = runtime["environment"]
+
+
+def validate_runtime_environment(environment: object) -> None:
     if not isinstance(environment, dict) or any(
             not re.fullmatch(r"[A-Z][A-Z0-9_]*", key)
             or key.startswith(("GITHUB_", "ACTIONS_", "RUNNER_", "LD_", "PYTHON", "NODE_OPTIONS"))
@@ -63,14 +81,7 @@ def validate_runtime_plan(runtime: object, shards: dict) -> None:
             or not isinstance(value, str) or any(ord(char) < 32 for char in value)
             for key, value in environment.items()):
         raise ValueError("unsafe protected runner environment")
-    selectors = runtime["pytest_selectors"]
-    if not isinstance(selectors, list) or any(not valid_selector(value) for value in selectors):
-        raise ValueError("invalid protected pytest selectors")
-    invocations = runtime["invocations"]
-    if not isinstance(invocations, dict) or set(invocations) != set(shards):
-        raise ValueError("runner invocations must match the exact protected shard inventory")
-    for key, item in invocations.items():
-        validate_invocation(item, shards[key])
+
 
 
 def validate_invocation(item: object, shard: dict) -> None:
@@ -120,11 +131,11 @@ def require_collector_caller(raw: bytes, policy: dict) -> None:
 
     document = yaml.safe_load(raw)
     jobs = document.get("jobs") if isinstance(document, dict) else None
-    if not isinstance(jobs, dict) or len(jobs) != 1:
+    if not isinstance(jobs, dict) or len(jobs) != 1 or "env" in document:
         raise ValueError("runner collection requires one protected reusable caller job")
     job = next(iter(jobs.values()))
     expected = f"{policy['tooling_repository']}/{REUSABLE_WORKFLOW}@{policy['tooling_sha']}"
-    if not isinstance(job, dict) or job.get("uses") != expected or "steps" in job or "secrets" in job:
+    if not isinstance(job, dict) or job.get("uses") != expected or any(key in job for key in ("steps", "secrets", "env")):
         raise ValueError("runner collection caller is not pinned to the trusted workflow")
     settings = job.get("with")
     if (not isinstance(settings, dict)

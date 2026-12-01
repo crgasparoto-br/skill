@@ -404,6 +404,7 @@
                 "$ref": "#/$defs/sha"
               },
               "reached_tests": {
+                "description": "Exact original runner case identities, never merged aliases. Passed native cases require authenticated runner evidence.",
                 "type": "array",
                 "minItems": 1,
                 "items": {
