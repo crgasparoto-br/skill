@@ -158,6 +158,24 @@ def safe_bundle_path(bundle: Path, relative: str) -> Path:
     return path
 
 
+def revalidate_native_grounding(source: Path, bundle: Path, head: str, item: dict,
+                                raw: bytes, context: dict | None,
+                                cache: tuple[dict, str] | None) -> tuple[dict, str] | None:
+    from runner_grounding_execution import is_runner_source, load_runner_execution, verify_runner_proof
+
+    paths = (item.get("replacement_tests") or []) if item["operation"] == "deleted" else [item["path"]]
+    if not any(is_runner_source(path) for path in paths) and not any(
+            line.startswith(b"RUNNER_EXECUTION:") for line in raw.splitlines()):
+        return cache
+    if context is None:
+        block("runner grounding proof lacks externally authenticated collection context")
+    if cache is None:
+        cache = load_runner_execution(source, bundle, head, context)
+    inventory, markers = cache
+    verify_runner_proof(inventory, markers, item, raw)
+    return cache
+
+
 def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
                                  grounded: Path, head: str, *,
                                  authenticated_runner_context: dict | None = None) -> None:
@@ -177,8 +195,7 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
     if not isinstance(decisions, list) or any(not isinstance(item, dict) for item in decisions):
         block("grounding test decision inventory is malformed")
     copies = {}
-    runner_inventory = None
-    runner_markers = None
+    runner_cache = None
     for item in decisions:
         proof = item.get("verification") or {}
         if not isinstance(proof, dict):
@@ -198,17 +215,8 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
         raw = artifact.read_bytes()
         if sha256(raw) != proof.get("evidence_sha256"):
             block("grounding execution proof changed after authentication")
-        from runner_grounding_execution import (is_runner_source, load_runner_execution,
-                                               verify_runner_proof)
-        expected_paths = (item.get("replacement_tests") or []) if item["operation"] == "deleted" else [item["path"]]
-        if any(is_runner_source(path) for path in expected_paths) or any(
-                line.startswith(b"RUNNER_EXECUTION:") for line in raw.splitlines()):
-            if authenticated_runner_context is None:
-                block("runner grounding proof lacks externally authenticated collection context")
-            if runner_inventory is None:
-                runner_inventory, runner_markers = load_runner_execution(
-                    source, bundle, head, authenticated_runner_context)
-            verify_runner_proof(runner_inventory, runner_markers, item, raw)
+        runner_cache = revalidate_native_grounding(
+            source, bundle, head, item, raw, authenticated_runner_context, runner_cache)
         destination = execution_path(source, relative)
         if destination.exists() and (not destination.is_file() or destination.read_bytes() != raw):
             block("grounding execution destination contains conflicting material")
