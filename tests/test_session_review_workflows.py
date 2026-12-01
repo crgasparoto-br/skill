@@ -20,6 +20,32 @@ def workflow(name):
     return yaml.load((ROOT / ".github/workflows" / name).read_text(), Loader=yaml.BaseLoader)
 
 
+def trusted_dispatch_step(job):
+    matches = [
+        step for step in job["steps"]
+        if "scripts/dispatch_session_review.py" in step.get("run", "")
+    ]
+    assert len(matches) == 1
+    return matches[0]
+
+
+@pytest.mark.parametrize("name", WORKFLOWS)
+def test_pinned_yaml_is_installed_before_dispatch_without_review_token(name):
+    job = next(iter(workflow(name)["jobs"].values()))
+    steps = job["steps"]
+    installers = [
+        step for step in steps
+        if "scripts/install_trusted_workflow_yaml.py" in step.get("run", "")
+    ]
+    assert len(installers) == 1
+    installer = installers[0]
+    assert installer["run"] == (
+        'python -IB "./scripts/install_trusted_workflow_yaml.py" "./requirements.lock.txt"'
+    )
+    assert "env" not in installer
+    assert steps.index(installer) < steps.index(trusted_dispatch_step(job))
+
+
 @pytest.mark.parametrize("name", WORKFLOWS)
 def test_candidate_selected_refs_cannot_start_review_workflows(name):
     config = workflow(name)
@@ -59,7 +85,7 @@ def test_pr_head_changes_start_immediately_and_workflow_run_resumes_readiness():
 def test_trusted_review_jobs_supply_same_authenticated_token_to_partial_handoff_reader(name):
     config = workflow(name)
     job = next(iter(config["jobs"].values()))
-    step = next(item for item in job["steps"] if "run" in item)
+    step = trusted_dispatch_step(job)
     # The trusted packet and session-review readers both call the partial
     # handoff validator, which requires GITHUB_TOKEN for a live parent read.
     # This is an alias of the existing job-scoped Actions token, not a new
@@ -105,7 +131,7 @@ def test_packet_shell_routes_live_targets_and_propagates_rejection(
     tmp_path, automatic, targets, codes, expected, state,
 ):
     job = workflow("prepare-neutral-audit-packet.yml")["jobs"]["packet"]
-    step = next(item for item in job["steps"] if "run" in item)
+    step = trusted_dispatch_step(job)
     assert "${{" not in step["run"]  # Event fields are data, never generated shell/code.
     upload = next(item for item in job["steps"] if item.get("id") == "neutral")
     assert upload["if"] == "${{ steps.collect.outputs.state == 'ready' }}"
