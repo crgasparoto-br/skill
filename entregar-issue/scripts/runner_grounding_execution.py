@@ -82,11 +82,14 @@ def is_runner_source(path: object) -> bool:
         (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"))
 
 
-def verify_test_file(root: Path, head: str, source: str) -> None:
+def verify_test_file(root: Path, head: str, source: str, *, verify_source=None) -> None:
     """Use the material Git object, not a similarly named file in an artifact."""
     source = canonical_source(source)
     if not is_runner_source(source):
         raise ValueError("runner result is not a JavaScript or TypeScript source")
+    if verify_source is not None:
+        verify_source(head, source)
+        return
     result = subprocess.run(["git", "--literal-pathspecs", "ls-tree", "-z",
                              "--full-tree", head, "--", source],
                             cwd=root, capture_output=True, check=True).stdout
@@ -147,7 +150,7 @@ def read_shard(directory: Path, shard: dict, expected_shards: dict,
 
 
 def reconcile_runner_shards(root: Path, directory: Path, receipt: dict, *,
-                            expected_identity: dict, expected_shards: dict) -> dict[str, dict]:
+                            expected_identity: dict, expected_shards: dict, verify_source=None) -> dict[str, dict]:
     """Reconcile every authorized shard; return unique original case identities.
 
     expected_shards is the trusted execution plan (shard -> runner/version/workspace).
@@ -187,7 +190,7 @@ def reconcile_runner_shards(root: Path, directory: Path, receipt: dict, *,
             if identity in observed:
                 raise ValueError("duplicate original runner case identity")
             if path not in checked_files:
-                verify_test_file(root, head, path)
+                verify_test_file(root, head, path, verify_source=verify_source)
                 checked_files.add(path)
             if status not in {"passed", "skipped"}:
                 raise ValueError("runner shard contains nonpassing execution")
@@ -236,7 +239,7 @@ def _strict_receipt_object(pairs: list[tuple[str, object]]) -> dict:
 
 
 def load_runner_execution(root: Path, directory: Path, head: str,
-                          authenticated_context: dict) -> tuple[dict[str, dict], str]:
+                          authenticated_context: dict, *, verify_source=None) -> tuple[dict[str, dict], str]:
     """Rebuild an inventory from original reports and external trust context.
 
     The caller must obtain the identity, plan and receipt digest from a
@@ -258,7 +261,7 @@ def load_runner_execution(root: Path, directory: Path, head: str,
     raw = read_source(directory, {"path": filename, "sha256": digest}, set())
     receipt = json.loads(raw.decode("utf-8"), object_pairs_hook=_strict_receipt_object)
     inventory = reconcile_runner_shards(root, directory, receipt,
-                                        expected_identity=identity, expected_shards=plan)
+                                        expected_identity=identity, expected_shards=plan, verify_source=verify_source)
     markers = f"RUNNER_EXECUTION: {identity['run_id']}:{identity['run_attempt']}:{identity['tooling_sha']}\n"
     markers += f"SOURCE_SHA256: {filename} {digest}\n"
     sources = {shard[field]["path"]: shard[field]["sha256"]

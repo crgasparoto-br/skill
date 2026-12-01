@@ -146,17 +146,20 @@ def require_collector_caller(raw: bytes, policy: dict) -> None:
         raise ValueError("runner collection caller permits an untrusted host command")
 
 
-def protected_runner_policy(root: Path, base: str, head: str) -> dict | None:
+def protected_runner_policy(root: Path, base: str, head: str, *, read_blob=None) -> dict | None:
     """Only an installed base policy can select the new evidence transport."""
-    original = material_parent_blob(root, base, POLICY_PATH)
+    if read_blob is None:
+        def read_blob(commit, path):
+            return material_parent_blob(root, commit, path)
+    original = read_blob(base, POLICY_PATH)
     if original is None:
         return None
-    if material_parent_blob(root, head, POLICY_PATH) != original:
+    if read_blob(head, POLICY_PATH) != original:
         raise ValueError("runner policy differs from protected base")
     policy = parse_policy(original)
     path = policy["caller_path"]
-    workflow = material_parent_blob(root, base, path)
-    if (workflow is None or material_parent_blob(root, head, path) != workflow
+    workflow = read_blob(base, path)
+    if (workflow is None or read_blob(head, path) != workflow
             or hashlib.sha256(workflow).hexdigest() != policy["caller_sha256"]):
         raise ValueError("runner collector caller differs from protected base")
     require_collector_caller(workflow, policy)
