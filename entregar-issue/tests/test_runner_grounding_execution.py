@@ -8,7 +8,6 @@ import subprocess
 from xml.etree import ElementTree as ET
 
 import pytest
-
 from bind_grounding_execution import PENDING_REASON, bind_grounding_execution
 from build_test_candidate_index import collect, collect_with_runner_execution, passed_case_ids
 from runner_grounding_execution import (
