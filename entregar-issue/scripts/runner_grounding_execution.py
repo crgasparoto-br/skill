@@ -160,7 +160,7 @@ def reconcile_runner_shards(root: Path, directory: Path, receipt: dict, *,
     shards = receipt["shards"]
     if not isinstance(shards, list) or not 0 < len(shards) <= 256:
         raise ValueError("missing or oversized shard inventory")
-    seen_shards, seen_sources, observed, checked_files = set(), set(), {}, set()
+    seen_shards, seen_sources, observed, checked_files = set(), {"runner-execution-receipt.json"}, {}, set()
     logical_shards = {}
     total_bytes = 0
     for shard in shards:
