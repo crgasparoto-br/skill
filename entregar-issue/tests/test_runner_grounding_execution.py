@@ -5,7 +5,6 @@ import copy
 import hashlib
 import json
 import subprocess
-from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import pytest
