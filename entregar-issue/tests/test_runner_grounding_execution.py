@@ -10,6 +10,8 @@ from xml.etree import ElementTree as ET
 import pytest
 from bind_grounding_execution import PENDING_REASON, bind_grounding_execution
 from build_test_candidate_index import collect, collect_with_runner_execution, passed_case_ids
+from produce_actions_handoff_evidence import collect_exact_tests
+from publish_actions_handoff import verify_published_runner_index
 from runner_grounding_execution import (
     canonical_case_id,
     load_runner_execution,
@@ -357,3 +359,32 @@ def test_binder_refuses_tampered_index_even_when_original_sources_pass(evidence)
         bind_grounding_execution(root, out, report, bindings, head, index,
                                  authenticated_runner_context=context)
     assert not (root / ".audit").exists()
+
+
+@pytest.mark.parametrize("mutation", ["none", "context-missing", "receipt-digest",
+                                      "index-eligible", "log-digest", "legacy-index"])
+def test_producer_and_publisher_use_the_same_authenticated_index(evidence, mutation):
+    root, out, _, _, head, index, context = binding_fixture(evidence)
+    if mutation == "context-missing":
+        context = None
+    elif mutation == "receipt-digest":
+        context["receipt_sha256"] = "b" * 64
+    elif mutation == "index-eligible":
+        next(row for row in index["tests"] if row.get("path") == "first.test.ts")["binding_eligible"] = True
+    elif mutation == "log-digest":
+        log = out / "pytest-exact-head.log"
+        log.write_bytes(log.read_bytes() + b"tampered\n")
+    elif mutation == "legacy-index":
+        index = collect(out / "pytest-exact-head.xml", head)
+    (out / "test-candidate-index.json").write_text(json.dumps(index), encoding="utf-8")
+    if mutation == "none":
+        passed, reconstructed = collect_exact_tests(out, head, root=root,
+                                                    authenticated_runner_context=context)
+        assert reconstructed == index
+        assert set(passed) == passed_case_ids(index)
+        verify_published_runner_index(root, out, head, context)
+    else:
+        with pytest.raises(ValueError):
+            collect_exact_tests(out, head, root=root, authenticated_runner_context=context)
+        with pytest.raises(ValueError):
+            verify_published_runner_index(root, out, head, context)
