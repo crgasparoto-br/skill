@@ -20,7 +20,7 @@ from runner_grounding_execution import canonical_source
 POLICY_PATH = ".github/runner-grounding-policy.json"
 REUSABLE_WORKFLOW = ".github/workflows/reusable-handoff.yml"
 POLICY_KEYS = {"schema_version", "tooling_repository", "tooling_sha", "caller_path",
-               "caller_sha256", "collector_contract", "shards"}
+               "caller_sha256", "collector_contract", "shards", "runtime"}
 COLLECTOR_CONTRACT = "isolated-native-runner-v1"
 COLLECTOR_COMMAND = ('python "$HANDOFF_TOOLING/entregar-issue/scripts/collect_runner_grounding_execution.py" '
                      '--root . --out "$EVIDENCE_DIR" --event "$GITHUB_EVENT_PATH"')
@@ -28,6 +28,63 @@ PRODUCER_COMMAND = ('python "$HANDOFF_TOOLING/entregar-issue/scripts/produce_act
                     '--root . --out "$EVIDENCE_DIR" --event "$GITHUB_EVENT_PATH" --base-ref "$BASE_REF"')
 HEX_SHA = re.compile(r"[0-9a-f]{40}\Z")
 HEX_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def valid_selector(value: object) -> bool:
+    if not isinstance(value, str) or value.startswith("-"):
+        return False
+    try:
+        canonical_source(value)
+    except ValueError:
+        return False
+    return re.fullmatch(r"[A-Za-z0-9_./+@-]+", value) is not None
+
+
+def validate_runtime_plan(runtime: object, shards: dict) -> None:
+    keys = {"node_image", "package_manager", "package_manager_version",
+            "environment", "pytest_selectors", "invocations"}
+    if not isinstance(runtime, dict) or set(runtime) != keys:
+        raise ValueError("invalid protected runner runtime plan")
+    image = runtime["node_image"]
+    if not isinstance(image, str) or not re.fullmatch(
+            r"[A-Za-z0-9_./:-]+@sha256:[0-9a-f]{64}", image):
+        raise ValueError("runner runtime requires immutable OCI image digest")
+    manager = runtime["package_manager"]
+    version = runtime["package_manager_version"]
+    if manager not in {"none", "npm", "pnpm"} or (
+            manager == "none" and version != "") or (
+            manager != "none" and (not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version))):
+        raise ValueError("runner package manager must be explicitly pinned")
+    environment = runtime["environment"]
+    if not isinstance(environment, dict) or any(
+            not re.fullmatch(r"[A-Z][A-Z0-9_]*", key)
+            or key.startswith(("GITHUB_", "ACTIONS_", "RUNNER_", "LD_", "PYTHON", "NODE_OPTIONS"))
+            or key in {"PATH", "HOME", "SHELL", "BASH_ENV", "ENV"}
+            or not isinstance(value, str) or any(ord(char) < 32 for char in value)
+            for key, value in environment.items()):
+        raise ValueError("unsafe protected runner environment")
+    selectors = runtime["pytest_selectors"]
+    if not isinstance(selectors, list) or any(not valid_selector(value) for value in selectors):
+        raise ValueError("invalid protected pytest selectors")
+    invocations = runtime["invocations"]
+    if not isinstance(invocations, dict) or set(invocations) != set(shards):
+        raise ValueError("runner invocations must match the exact protected shard inventory")
+    for key, item in invocations.items():
+        validate_invocation(item, shards[key])
+
+
+def validate_invocation(item: object, shard: dict) -> None:
+    if not isinstance(item, dict) or set(item) != {"selectors", "partition"}:
+        raise ValueError("invalid runner invocation")
+    selectors, partition = item["selectors"], item["partition"]
+    if not isinstance(selectors, list) or any(not valid_selector(value) for value in selectors):
+        raise ValueError("invalid runner selectors")
+    if shard["workspace"] != "/work/repo":
+        raise ValueError("runner workspace must be the isolated material workspace")
+    if partition is not None and (shard["runner"] != "vitest" or not isinstance(partition, list)
+            or len(partition) != 2 or not all(positive(value) for value in partition)
+            or not 1 <= partition[0] <= partition[1] <= 256):
+        raise ValueError("invalid Vitest shard partition")
 
 
 def parse_policy(raw: bytes) -> dict:
@@ -53,6 +110,7 @@ def parse_policy(raw: bytes) -> dict:
                 or not re.fullmatch(r"/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", item["workspace"])
                 or any(part in {".", ".."} for part in item["workspace"].split("/"))):
             raise ValueError("invalid protected runner shard")
+    validate_runtime_plan(policy["runtime"], shards)
     return policy
 
 
@@ -132,7 +190,8 @@ def context_from_authenticated_receipt(policy: dict, identity: dict,
     if not isinstance(receipt_bytes, bytes) or not 0 < len(receipt_bytes) <= 16 * 1024 * 1024:
         raise ValueError("invalid authenticated runner receipt size")
     return {"identity": identity, "shards": policy["shards"],
-            "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest()}
+            "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest(),
+            "pytest_lane": "required" if policy["runtime"]["pytest_selectors"] else "none"}
 
 
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
