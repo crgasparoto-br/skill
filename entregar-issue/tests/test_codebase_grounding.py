@@ -551,6 +551,36 @@ def test_test_only_cypress_outside_conventional_folder_triggers_gate(candidate):
     assert "src/payment.cy.ts" in result.stdout
 
 
+@pytest.mark.parametrize(("path", "runner"), [
+    ("scripts/report.test.mjs", "node:test"),
+    ("server/report.test.ts", "vitest"),
+])
+def test_changed_node_or_vitest_file_requires_exact_decision(candidate, path, runner):
+    repo = candidate["repo"]
+    base = candidate["head"]
+    write(repo, path, "// Original file under the candidate Git revision.\n")
+    git(repo, "add", "--", path)
+    git(repo, "commit", "-q", "-m", "add runner test")
+    head = git(repo, "rev-parse", "HEAD")
+    (repo / path).unlink()
+    scope = {**candidate, "base": base, "head": head}
+    report = {"schema_version": 2, "base_sha": base, "subject_sha": head,
+              "creations": [], "references": [], "replacements": [], "test_decisions": []}
+    missing = run(scope, report)
+    assert missing.returncode == 2, missing.stdout
+    assert f"test diff lacks decision: {path}" in missing.stdout
+
+    record = copy.deepcopy(candidate["report"]["test_decisions"][0])
+    record.update(path=path, operation="added",
+                  verification={"status": "unknown", "reason": "runner evidence unavailable"})
+    record["search"]["runner"] = runner
+    report["test_decisions"].append(record)
+    unresolved = run(scope, report)
+    assert unresolved.returncode == 3, unresolved.stdout
+    assert path in unresolved.stdout
+    assert "test diff lacks decision" not in unresolved.stdout
+
+
 @pytest.mark.parametrize("config_path,config_body", [
     ("pytest.ini", "[pytest]\\npython_files = smoke.py\\n"),
     ("pyproject.toml", '[tool.pytest.ini_options]\\npython_files = ["smoke.py"]\\n'),
