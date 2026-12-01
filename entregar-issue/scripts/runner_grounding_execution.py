@@ -119,6 +119,28 @@ def shard_cases(runner: str, workspace: str, junit: bytes, companion: bytes) -> 
     raise ValueError("unsupported exact-SHA runner")
 
 
+def read_shard(directory: Path, shard: dict, expected_shards: dict,
+               seen_shards: set[str], seen_sources: set[str]) -> tuple:
+    if not isinstance(shard, dict) or set(shard) != SHARD_KEYS:
+        raise ValueError("invalid runner shard")
+    key = shard["shard"]
+    if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", key)
+            or key in seen_shards or key not in expected_shards):
+        raise ValueError("unexpected or duplicate runner shard")
+    seen_shards.add(key)
+    if (expected_shards[key] != {field: shard[field]
+                                 for field in ("runner", "version", "workspace")}
+            or type(shard["exit_code"]) is not int or shard["exit_code"] != 0):
+        raise ValueError("runner version, workspace, plan or exit code mismatch")
+    runner = shard["runner"]
+    if ((runner == "node:test" and not re.fullmatch(r"24\.\d+\.\d+", str(shard["version"])))
+            or (runner == "vitest" and shard["version"] != "2.1.9")):
+        raise ValueError("runner version not supported by native report adapter")
+    junit, companion, log = (read_source(directory, shard[field], seen_sources)
+                             for field in ("junit", "companion", "log"))
+    return key, runner, junit, companion, log
+
+
 def reconcile_runner_shards(root: Path, directory: Path, receipt: dict, *,
                             expected_identity: dict, expected_shards: dict) -> dict[str, dict]:
     """Reconcile every authorized shard; return unique original case identities.
@@ -137,23 +159,8 @@ def reconcile_runner_shards(root: Path, directory: Path, receipt: dict, *,
     logical_shards = {}
     total_bytes = 0
     for shard in shards:
-        if not isinstance(shard, dict) or set(shard) != SHARD_KEYS:
-            raise ValueError("invalid runner shard")
-        key = shard["shard"]
-        if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", key)
-                or key in seen_shards or key not in expected_shards):
-            raise ValueError("unexpected or duplicate runner shard")
-        seen_shards.add(key)
-        if (expected_shards[key] != {field: shard[field]
-                                     for field in ("runner", "version", "workspace")}
-                or type(shard["exit_code"]) is not int or shard["exit_code"] != 0):
-            raise ValueError("runner version, workspace, plan or exit code mismatch")
-        runner = shard["runner"]
-        if ((runner == "node:test" and not re.fullmatch(r"24\.\d+\.\d+", str(shard["version"])))
-                or (runner == "vitest" and shard["version"] != "2.1.9")):
-            raise ValueError("runner version not supported by native report adapter")
-        junit, companion, log = (read_source(directory, shard[field], seen_sources)
-                                 for field in ("junit", "companion", "log"))
+        key, runner, junit, companion, log = read_shard(
+            directory, shard, expected_shards, seen_shards, seen_sources)
         total_bytes += len(junit) + len(companion) + len(log)
         if total_bytes > MAX_TOTAL_BYTES:
             raise ValueError("runner evidence inventory exceeds its size bound")
