@@ -18,12 +18,12 @@ class SnapshotTest(unittest.TestCase):
         self.path = '.github/test-policy.json'
         self.raw = b'{"fixture":true}\n'
         self.blob = hashlib.sha1(b'blob '+str(len(self.raw)).encode()+b'\0'+self.raw).hexdigest()
-        self.commit = dict(sha=self.base,tree=dict(sha=self.tree))
-        self.rows = [dict(path='.github',type='tree',mode='040000',sha='d'*40),
-                     dict(path=self.path,type='blob',mode='100644',sha=self.blob,size=len(self.raw))]
-        self.record = dict(sha=self.tree,truncated=False,tree=self.rows)
-        self.file = dict(sha=self.blob,size=len(self.raw),encoding='base64',
-                         content=base64.b64encode(self.raw).decode())
+        self.commit = {"sha": self.base, "tree": {"sha": self.tree}}
+        self.rows = [{"path": ".github", "type": "tree", "mode": "040000", "sha": "d" * 40},
+                     {"path": self.path, "type": "blob", "mode": "100644", "sha": self.blob, "size": len(self.raw)}]
+        self.record = {"sha": self.tree, "truncated": False, "tree": self.rows}
+        self.file = {"sha": self.blob, "size": len(self.raw), "encoding": "base64",
+                     "content": base64.b64encode(self.raw).decode()}
         self.calls=[]
     def api(self, path):
         self.calls.append(path)
