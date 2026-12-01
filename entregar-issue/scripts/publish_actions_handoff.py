@@ -442,6 +442,56 @@ def confirm_published_result(repo: str, number: int, head: str, base: str,
 
 
 
+def authenticated_runner_publication_context(source: Path, bundle: Path, *, repository: str,
+                                             number: int, head: str, base: str, event: dict,
+                                             artifact: dict, producer_path: str) -> dict | None:
+    from acceptance_publication_provenance import github_blob
+    from git_tree_snapshot import material_parent_blob
+    from runner_grounding_provenance import (
+        MAX_ARCHIVE_BYTES,
+        POLICY_PATH,
+        compare_archive_to_bundle,
+        context_from_authenticated_receipt,
+        protected_runner_policy,
+        validate_run_identity,
+        verify_artifact_metadata,
+    )
+
+    policy = protected_runner_policy(source, base, head)
+    receipt = bundle / "runner-execution-receipt.json"
+    if policy is None:
+        if receipt.exists() or receipt.is_symlink():
+            block("runner receipt has no protected collection policy")
+        return None
+    if policy["caller_path"] != producer_path:
+        block("runner policy selects a different evidence workflow")
+
+    def api(path: str) -> dict:
+        prefix = f"/repos/{repository}/"
+        if not path.startswith(prefix):
+            block("runner policy requested unrelated GitHub source")
+        return api_get(repository, path[len(prefix):])
+
+    for path in (POLICY_PATH, policy["caller_path"]):
+        for sha in (base, head):
+            if github_blob(api, repository, path, sha) != material_parent_blob(source, sha, path):
+                block("runner policy or workflow differs between authenticated API and Git")
+    run_id = event["workflow_run"]["id"]
+    attempt = event["workflow_run"].get("run_attempt")
+    run = api_get(repository, f"actions/runs/{run_id}")
+    identity = validate_run_identity(run, repository=repository, number=number, head=head,
+                                     base=base, run_id=run_id, attempt=attempt, policy=policy)
+    size = artifact.get("size_in_bytes")
+    identifier = artifact.get("id")
+    if type(identifier) is not int or identifier < 1 or type(size) is not int or not 0 < size <= MAX_ARCHIVE_BYTES:
+        block("runner artifact lacks bounded authenticated metadata")
+    raw = subprocess.run(["gh", "api", f"/repos/{repository}/actions/artifacts/{identifier}/zip"],
+                         capture_output=True, check=True, timeout=90).stdout
+    verify_artifact_metadata(artifact, run_id=run_id, head=head, raw=raw)
+    receipt_bytes = compare_archive_to_bundle(raw, bundle)
+    return context_from_authenticated_receipt(policy, identity, receipt_bytes)
+
+
 def publish(event_path: Path, *, base_ref: str | None = None,
             producer_path: str = ".github/workflows/handoff-evidence.yml",
             required_checks: set[str] | None = None,
@@ -486,7 +536,11 @@ def publish(event_path: Path, *, base_ref: str | None = None,
             block("downloaded material differs from the recorded SHA")
         pr = api_get(repo, f"pulls/{pr_number}")
         branch = pr["head"]["ref"]
-        validate_certificate(repo, pr_number, head, base, source, bundle, cert, branch, base_ref)
+        runner_context = authenticated_runner_publication_context(
+            source, bundle, repository=repo, number=pr_number, head=head, base=base,
+            event=event, artifact=matching[0], producer_path=producer_path)
+        validate_certificate(repo, pr_number, head, base, source, bundle, cert, branch, base_ref,
+                             authenticated_runner_context=runner_context)
         check_material_ci(repo, head, pr_number, required_checks)
 
         # Exact-SHA session review uses this certified material HEAD directly;
