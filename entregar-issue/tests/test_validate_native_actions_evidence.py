@@ -215,3 +215,51 @@ def test_main_native_workflow_validator_cli(proof, monkeypatch, capsys, passed):
         assert receipt["independent_review"] == receipt["semantic_certification"] == "NOT_ASSERTED"
     else:
         assert "technical preflight identity" in captured.err and not captured.out
+
+
+def mixed_probe(proof):
+    root, evidence, event, _ = proof
+    write(evidence / "test-candidate-index.json", {"schema_version": 2})
+    write(evidence / "runner-execution-receipt.json", {"schema_version": 1})
+    return root, evidence, event
+
+
+@pytest.mark.parametrize("case,error", [
+    ("missing-plan", "installed protected collection caller"),
+    ("wrong-caller", "was not downloaded in its protected same-run caller"),
+    ("main", "intact native develop collection"),
+    ("non-pr", "intact native develop collection"),
+    ("missing-context", "protected same-run runner execution context missing"),
+])
+def test_mixed_native_index_requires_authentic_collection_context(proof, monkeypatch, case, error):
+    root, evidence, event = mixed_probe(proof)
+    provenance = importlib.import_module("runner_grounding_provenance")
+    producer = importlib.import_module("collect_runner_grounding_execution")
+    repository, number = "owner/repository", 199
+    path = ".github/workflows/handoff.yml"
+    policy = None if case == "missing-plan" else {"caller_path": path}
+    workflow_ref = f"{repository}/{path}@refs/pull/{number}/merge"
+    if case == "wrong-caller":
+        workflow_ref = f"{repository}/.github/workflows/other.yml@refs/pull/{number}/merge"
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch" if case == "non-pr" else "pull_request")
+    monkeypatch.setenv("GITHUB_WORKFLOW_REF", workflow_ref)
+    monkeypatch.setattr(provenance, "protected_runner_policy", lambda *_: policy)
+    monkeypatch.setattr(producer, "actions_runner_context", lambda *_: None)
+
+    with pytest.raises(ValueError, match=error):
+        native.reconstruct_technical_index(
+            evidence, HEAD, root=root, event=event,
+            base_ref="main" if case == "main" else "develop",
+            repository=repository, number=number, base=BASE,
+        )
+
+
+def test_mixed_native_index_never_downgrades_unexpected_receipt(proof):
+    root, evidence, event, _ = proof
+    write(evidence / "runner-execution-receipt.json", {"schema_version": 1})
+    with pytest.raises(ValueError, match="intact native develop collection"):
+        native.reconstruct_technical_index(
+            evidence, HEAD, root=root, event=event, base_ref="develop",
+            repository="owner/repository", number=199, base=BASE,
+        )
+
