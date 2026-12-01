@@ -131,7 +131,7 @@ O certificado prova que o relatorio existe e pertence ao SHA; executar o validad
 
 O modulo `scripts/test_path_discovery.py` centraliza a deteccao de arquivos e runners usada no planejamento e no grounding; a interface legada e preservada. Para `CODE-GROWTH-001`, `--comparison-base-sha` compara o delta contra a base atual da PR, mas a politica permanece ancorada no inicio da issue. Exigir ancestralidade comprovada e justificativas por arquivo acima do limite brando, sem flexibilizar o limite rigido.
 
-#### Captura experimental Node 24 e Vitest 2.1.9 (não habilita o vínculo)
+#### Captura e vinculacao Node 24 e Vitest 2.1.9 (ativacao confiavel pendente)
 
 O [reporter auxiliar Node 24](../scripts/node_test_execution_reporter.mjs)
 registra JSONL dos resultados emitidos pelo runner nativo. Use-o como
@@ -157,12 +157,14 @@ A raiz do checkout é fornecida pelo controlador, não inferida das
 saídas. Nomes repetidos no mesmo arquivo são preservados, mas não
 servem como prova individual sem identidade inequívoca.
 
-Esta captura é insumo técnico. Não substitui o JUnit original, o log
-autenticado do processo, o código de saída nem a vinculação ao SHA do
-material. O binder atual continua aceitando apenas pytest. Node e
-Vitest só poderão produzir prova quando a coleta confiável, o binder
-e o publicador validarem o mesmo recibo e os digests dos originais,
-ligados ao run, shard, material e versão do runner.
+Esta captura e insumo tecnico. Nao substitui o JUnit original, o log
+autenticado do processo, o codigo de saida nem a vinculacao ao SHA do
+material. O caminho legado pytest permanece inalterado. O vinculo
+Node/Vitest exige contexto externo autenticado: identidade de
+repositorio/PR/run/tentativa/SHA material/pin do tooling, inventario
+esperado de shards e digest do recibo. O manifesto revisado nunca
+fornece essa autoridade. A coleta e a publicacao operacionais so podem
+ser habilitadas depois de comprovar essa origem confiavel.
 
 O [reconciliador de recibos](../scripts/runner_grounding_execution.py)
 verifica o inventario integral de shards contra o plano e a identidade
@@ -170,4 +172,14 @@ fornecidos pelo chamador confiavel, com os digests do JUnit original,
 relatorio auxiliar e log. Verifica cada arquivo no objeto Git material.
 A identidade factual preserva runner, arquivo, suite, nome e ocorrencia
 original, e rejeita reapresentacao do mesmo caso em shards distintos.
-O recibo nao se autentica sozinho, nem libera o binder ou a publicacao.
+Ocorrencias indistinguiveis permanecem no inventario com
+`binding_eligible=false`; nao podem formar controles distintos.
+O vinculo usa `test_case_id` igual ao ID canonico do inventario original
+e `case` igual a `<path>::<test_case_id>`. Nao usar o nome reescrito
+por um mesclador nem aceitar aliases.
+O binder verifica o recibo e os originais antes de gravar `execution/`.
+O publicador recusa prova de runner sem contexto externo e revalida
+cada identidade e os marcadores de fonte contra os originais.
+O recibo nao se autentica sozinho; a integracao do contexto de
+coleta/publicacao e da validacao do indice permanece obrigatoria
+antes de consumo.
