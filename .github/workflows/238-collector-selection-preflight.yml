@@ -1,0 +1,53 @@
+name: Skill 238 collector selection preflight
+on:
+  push:
+    branches: ['test/238-collector-selection-20261201']
+    paths: ['.github/workflows/238-collector-selection-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  selection:
+    name: Collector selection preflight (not a gate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: fixture
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8a18facf1528487977529711a3719eb8c4a20dc3
+          path: baseline
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Install pinned dependencies from authenticated baseline
+        working-directory: baseline
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 8a18facf1528487977529711a3719eb8c4a20dc3
+          python -m pip install --require-hashes -r requirements.lock.txt -r entregar-issue/requirements-dev.lock.txt -r auditar-issue/requirements-dev.lock.txt
+      - name: Compare selection, test negative fixtures and run exact selection
+        run: |
+          set -euo pipefail
+          python fixture/.github/238-preflight/qualify_selection.py baseline "$RUNNER_TEMP/skill238-selection"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          inventory = json.loads((Path(os.environ["RUNNER_TEMP"]) / "skill238-selection/inventory.json").read_text())
+          print(json.dumps({"original": len(inventory["previous"]), "candidate": len(inventory["candidate"]),
+                            "additions": len(inventory["added"]), "publisher": sum(
+                                x.startswith("entregar-issue/tests/test_publish_actions_handoff.py::") for x in inventory["added"]),
+                            "junit": inventory["junit_count"], "preflight_only": True}))
+          PY
+      - name: Archive selection and diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: 238-selection-preflight
+          path: ${{ runner.temp }}/skill238-selection
+          if-no-files-found: warn
+          retention-days: 7
