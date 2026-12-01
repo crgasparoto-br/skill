@@ -18,6 +18,10 @@ REUSABLE_WORKFLOW = ".github/workflows/reusable-handoff.yml"
 POLICY_KEYS = {"schema_version", "tooling_repository", "tooling_sha", "caller_path",
                "caller_sha256", "collector_contract", "shards"}
 COLLECTOR_CONTRACT = "isolated-native-runner-v1"
+COLLECTOR_COMMAND = ('python "$HANDOFF_TOOLING/entregar-issue/scripts/collect_runner_grounding_execution.py" '
+                     '--root . --out "$EVIDENCE_DIR" --event "$GITHUB_EVENT_PATH"')
+PRODUCER_COMMAND = ('python "$HANDOFF_TOOLING/entregar-issue/scripts/produce_actions_handoff_evidence.py" '
+                    '--root . --out "$EVIDENCE_DIR" --event "$GITHUB_EVENT_PATH" --base-ref "$BASE_REF"')
 HEX_SHA = re.compile(r"[0-9a-f]{40}\Z")
 HEX_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -48,6 +52,27 @@ def parse_policy(raw: bytes) -> dict:
     return policy
 
 
+def require_collector_caller(raw: bytes, policy: dict) -> None:
+    """Reject legacy caller commands and additional jobs that execute material on the host."""
+    import yaml
+
+    document = yaml.safe_load(raw)
+    jobs = document.get("jobs") if isinstance(document, dict) else None
+    if not isinstance(jobs, dict) or len(jobs) != 1:
+        raise ValueError("runner collection requires one protected reusable caller job")
+    job = next(iter(jobs.values()))
+    expected = f"{policy['tooling_repository']}/{REUSABLE_WORKFLOW}@{policy['tooling_sha']}"
+    if not isinstance(job, dict) or job.get("uses") != expected or "steps" in job or "secrets" in job:
+        raise ValueError("runner collection caller is not pinned to the trusted workflow")
+    settings = job.get("with")
+    if (not isinstance(settings, dict)
+            or settings.get("tooling-repository") != policy["tooling_repository"]
+            or settings.get("test-command") != COLLECTOR_COMMAND
+            or settings.get("evidence-command") != PRODUCER_COMMAND
+            or settings.get("install-command", "") != ""):
+        raise ValueError("runner collection caller permits an untrusted host command")
+
+
 def protected_runner_policy(root: Path, base: str, head: str) -> dict | None:
     """Only an installed base policy can select the new evidence transport."""
     original = material_parent_blob(root, base, POLICY_PATH)
@@ -61,6 +86,7 @@ def protected_runner_policy(root: Path, base: str, head: str) -> dict | None:
     if (workflow is None or material_parent_blob(root, head, path) != workflow
             or hashlib.sha256(workflow).hexdigest() != policy["caller_sha256"]):
         raise ValueError("runner collector caller differs from protected base")
+    require_collector_caller(workflow, policy)
     return policy
 
 
