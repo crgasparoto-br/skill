@@ -77,10 +77,15 @@ def verify_identity(receipt: dict, expected: dict) -> str:
     return expected["subject_sha"]
 
 
+def is_runner_source(path: object) -> bool:
+    return isinstance(path, str) and path.endswith(
+        (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"))
+
+
 def verify_test_file(root: Path, head: str, source: str) -> None:
     """Use the material Git object, not a similarly named file in an artifact."""
     source = canonical_source(source)
-    if not source.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")):
+    if not is_runner_source(source):
         raise ValueError("runner result is not a JavaScript or TypeScript source")
     result = subprocess.run(["git", "--literal-pathspecs", "ls-tree", "-z",
                              "--full-tree", head, "--", source],
@@ -259,3 +264,35 @@ def load_runner_execution(root: Path, directory: Path, head: str,
     markers += "".join(f"SOURCE_SHA256: {path} {value}\n"
                        for path, value in sorted(sources.items()))
     return inventory, markers
+
+
+def verify_runner_proof(inventory: dict[str, dict], markers: str,
+                        item: dict, raw: bytes) -> None:
+    """Revalidate original runner bindings before materializing a result proof."""
+    lines = raw.decode("utf-8").splitlines()
+    expected_markers = markers.splitlines()
+    if (any(lines.count(marker) != 1 for marker in expected_markers)
+            or sum(line.startswith("RUNNER_EXECUTION:") for line in lines) != 1):
+        raise ValueError("runner proof source markers differ from authenticated receipt")
+    expected = item.get("replacement_tests") if item["operation"] == "deleted" else [item["path"]]
+    paths = {canonical_source(path) for path in expected if is_runner_source(path)}
+    reached = item["verification"]["reached_tests"]
+    covered, identities = set(), set()
+    for case in reached:
+        matching = [path for path in paths if case.startswith(path + "::")]
+        if not matching:
+            continue  # The existing pytest proof validation remains mandatory.
+        if len(matching) != 1:
+            raise ValueError("ambiguous runner proof source path")
+        path = matching[0]
+        identity = case[len(path) + 2:]
+        require_runner_binding(inventory, case=case, test_case_id=identity,
+                               expected_paths={path})
+        block = [f"REACHED: {case}", f"JUNIT: {identity}", "RESULT: PASSED"]
+        if identity in identities or sum(lines[i:i + 3] == block
+                                         for i in range(len(lines))) != 1:
+            raise ValueError("runner proof case is duplicate or mismatched")
+        identities.add(identity)
+        covered.add(path)
+    if covered != paths:
+        raise ValueError("runner proof does not cover every required source path")
