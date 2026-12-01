@@ -10,7 +10,7 @@ from xml.etree import ElementTree as ET
 import pytest
 
 from bind_grounding_execution import PENDING_REASON, bind_grounding_execution
-from build_test_candidate_index import collect
+from build_test_candidate_index import collect, collect_with_runner_execution, passed_case_ids
 from runner_grounding_execution import (
     canonical_case_id,
     load_runner_execution,
@@ -35,6 +35,8 @@ def evidence(tmp_path):
     git(root, "config", "user.email", "test@example.invalid")
     for path in ("first.test.ts", "second.test.ts", "third.test.mjs"):
         (root / path).write_text("// fixture\n", encoding="utf-8")
+    (root / "tests").mkdir()
+    (root / "tests/test_example.py").write_text("def test_example(): pass\n", encoding="utf-8")
     git(root, "add", ".")
     git(root, "commit", "-m", "fixture")
     identity = {"repository": "example/consumer", "pull_request_number": 1,
@@ -232,13 +234,15 @@ def binding_fixture(evidence):
     ]}
     bindings = {path: [{"case": path + "::" + case, "test_case_id": case}]
                 for path, case in zip(paths, cases, strict=True)}
-    return root, out, report, bindings, head, collect(junit, head), context
+    index = collect_with_runner_execution(junit, head, root=root,
+                                          authenticated_runner_context=context)
+    return root, out, report, bindings, head, index, context
 
 
 def test_binder_requires_external_context_and_preserves_reviewed_fields(evidence):
     root, out, report, bindings, head, index, context = binding_fixture(evidence)
     before = copy.deepcopy(report)
-    with pytest.raises(ValueError, match="pytest test case"):
+    with pytest.raises(ValueError, match="externally authenticated collection context"):
         bind_grounding_execution(root, out, report, bindings, head, index)
     assert not (root / ".audit").exists()
     result = bind_grounding_execution(root, out, report, bindings, head, index,
@@ -320,3 +324,37 @@ def test_trusted_proof_revalidation_uses_original_runner_inventory(evidence, mut
     else:
         with pytest.raises(ValueError):
             verify_runner_proof(inventory, markers, item, raw)
+
+
+def test_mixed_index_preserves_raw_identity_without_promoting_ambiguous_occurrences(evidence):
+    _, _, _, _, _, index, _ = binding_fixture(evidence)
+    passed = passed_case_ids(index)
+    assert index["schema_version"] == 2
+    assert index["counts"]["passed"] == 5
+    assert len(passed) == 3
+    assert "tests.test_example::test_example" in passed
+    assert canonical_case_id("node:test", "third.test.mjs", "nested", "same", 1) in passed
+    assert canonical_case_id("vitest", "second.test.ts", "second.test.ts", "same", 1) in passed
+    assert not any("first.test.ts" in identity for identity in passed)
+
+
+def test_mixed_index_rejects_legacy_merged_alias(evidence):
+    root, out, _, _, head, _, context = binding_fixture(evidence)
+    junit = out / "pytest-exact-head.xml"
+    xml = ET.parse(junit)
+    ET.SubElement(xml.getroot(), "testcase", classname="first.test.ts", name="same")
+    xml.write(junit, encoding="utf-8")
+    assert collect(junit, head)["counts"]["passed"] == 2
+    with pytest.raises(ValueError, match="not rewritten runner aliases"):
+        collect_with_runner_execution(junit, head, root=root,
+                                      authenticated_runner_context=context)
+
+
+def test_binder_refuses_tampered_index_even_when_original_sources_pass(evidence):
+    root, out, report, bindings, head, index, context = binding_fixture(evidence)
+    row = next(row for row in index["tests"] if row.get("path") == "first.test.ts")
+    row["binding_eligible"] = True
+    with pytest.raises(ValueError, match="reconstructed original runner index"):
+        bind_grounding_execution(root, out, report, bindings, head, index,
+                                 authenticated_runner_context=context)
+    assert not (root / ".audit").exists()
