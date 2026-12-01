@@ -159,7 +159,8 @@ def safe_bundle_path(bundle: Path, relative: str) -> Path:
 
 
 def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
-                                 grounded: Path, head: str) -> None:
+                                 grounded: Path, head: str, *,
+                                 authenticated_runner_context: dict | None = None) -> None:
     """Install only authenticated execution data before the trusted grounding gate."""
     from audit_artifact_io import artifact_metadata, load_json_artifact
     from bind_grounding_execution import EXECUTION_PREFIX, execution_path, sha256
@@ -176,6 +177,8 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
     if not isinstance(decisions, list) or any(not isinstance(item, dict) for item in decisions):
         block("grounding test decision inventory is malformed")
     copies = {}
+    runner_inventory = None
+    runner_markers = None
     for item in decisions:
         proof = item.get("verification") or {}
         if not isinstance(proof, dict):
@@ -195,6 +198,17 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
         raw = artifact.read_bytes()
         if sha256(raw) != proof.get("evidence_sha256"):
             block("grounding execution proof changed after authentication")
+        from runner_grounding_execution import (is_runner_source, load_runner_execution,
+                                               verify_runner_proof)
+        expected_paths = (item.get("replacement_tests") or []) if item["operation"] == "deleted" else [item["path"]]
+        if any(is_runner_source(path) for path in expected_paths) or any(
+                line.startswith(b"RUNNER_EXECUTION:") for line in raw.splitlines()):
+            if authenticated_runner_context is None:
+                block("runner grounding proof lacks externally authenticated collection context")
+            if runner_inventory is None:
+                runner_inventory, runner_markers = load_runner_execution(
+                    source, bundle, head, authenticated_runner_context)
+            verify_runner_proof(runner_inventory, runner_markers, item, raw)
         destination = execution_path(source, relative)
         if destination.exists() and (not destination.is_file() or destination.read_bytes() != raw):
             block("grounding execution destination contains conflicting material")
