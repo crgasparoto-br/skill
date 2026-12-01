@@ -222,12 +222,13 @@ def collect_exact_tests(out: Path, head: str, *, root: Path | None = None,
     from build_test_candidate_index import collect, collect_with_runner_execution, passed_case_ids
 
     if authenticated_runner_context is None:
-        if (out / "runner-execution-receipt.json").exists() or index.get("schema_version") == 2:
+        receipt = out / "runner-execution-receipt.json"
+        if receipt.exists() or receipt.is_symlink() or index.get("schema_version") == 2:
             raise ValueError("runner execution lacks independently authenticated collection context")
         fresh = collect(junit, head)
     else:
-        if root is None:
-            raise ValueError("mixed runner index requires material Git checkout")
+        if root is None or log.is_symlink() or junit.is_symlink():
+            raise ValueError("mixed runner index requires safe sources and material Git checkout")
         fresh = collect_with_runner_execution(junit, head, root=root,
                                                authenticated_runner_context=authenticated_runner_context)
     if fresh != index:
@@ -494,7 +495,16 @@ def main() -> int:
     parser.add_argument("--base-ref", default="develop")
     args = parser.parse_args()
     try:
-        produce(args.root.resolve(), args.out.resolve(), args.event, args.base_ref)
+        root, out = args.root.resolve(), args.out.resolve()
+        context = None
+        receipt = out / "runner-execution-receipt.json"
+        if receipt.exists() or receipt.is_symlink():
+            from collect_runner_grounding_execution import actions_runner_context
+            from prepare_actions_handoff import read_event
+
+            _, _, _, head, _ = read_event(args.event, args.base_ref)
+            context = actions_runner_context(root, out, args.event, head)
+        produce(root, out, args.event, args.base_ref, authenticated_runner_context=context)
     except MissingReviewedEvidenceError as exc:
         write_json(args.out.resolve() / "handoff-producer-status.json", {
             "status": "awaiting-reviewed-evidence", "reason": str(exc),
