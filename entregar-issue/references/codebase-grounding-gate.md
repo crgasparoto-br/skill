@@ -163,3 +163,11 @@ material. O binder atual continua aceitando apenas pytest. Node e
 Vitest só poderão produzir prova quando a coleta confiável, o binder
 e o publicador validarem o mesmo recibo e os digests dos originais,
 ligados ao run, shard, material e versão do runner.
+
+O [reconciliador de recibos](../scripts/runner_grounding_execution.py)
+verifica o inventario integral de shards contra o plano e a identidade
+fornecidos pelo chamador confiavel, com os digests do JUnit original,
+relatorio auxiliar e log. Verifica cada arquivo no objeto Git material.
+A identidade factual preserva runner, arquivo, suite, nome e ocorrencia
+original, e rejeita reapresentacao do mesmo caso em shards distintos.
+O recibo nao se autentica sozinho, nem libera o binder ou a publicacao.
