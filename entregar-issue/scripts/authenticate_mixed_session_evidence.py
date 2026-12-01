@@ -7,7 +7,7 @@ authorize a result, or trust a candidate's runner IDs.
 from __future__ import annotations
 
 import re
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from authenticated_runner_git_snapshot import AuthenticatedRunnerGitSnapshot
 from runner_grounding_provenance import (
@@ -17,6 +17,9 @@ from runner_grounding_provenance import (
     validate_run_identity,
     verify_artifact_metadata,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 def _current_job(api, repo, run_id, attempt, job_id, name, head):
     jobs = api(f"/repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
