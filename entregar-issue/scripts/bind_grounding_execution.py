@@ -87,7 +87,8 @@ def execution_sources(out: Path, head: str, index: dict) -> tuple[dict, bytes, s
 
 
 def verified_reached_cases(root: Path, item: dict, entries: object,
-                           observed: dict, statuses: dict) -> list[str]:
+                           observed: dict, statuses: dict, *,
+                           runner_inventory: dict | None = None) -> dict[str, str]:
     """Confirm one reviewed decision and every required replacement path."""
     path = canonical_path(item["path"])
     if item.get("decision") in {"not-testable", "blocked", "not-testable/blocked"}:
@@ -98,28 +99,42 @@ def verified_reached_cases(root: Path, item: dict, entries: object,
     expected = {canonical_path(value) for value in expected}
     if not isinstance(entries, list) or not entries:
         raise ValueError("pending test decision lacks reviewed case bindings")
-    cases, covered_paths = set(), set()
+    cases, covered_paths = {}, set()
     for entry in entries:
         if not isinstance(entry, dict) or set(entry) != {"case", "test_case_id"}:
             raise ValueError("invalid reviewed grounding case binding")
         case, identity = entry["case"], entry["test_case_id"]
-        test_path, actual_identity = junit_identity(case)
-        if (test_path not in expected or identity != actual_identity or case in cases
-                or observed.get(case) != "PASSED" or statuses.get(identity) != "passed"):
-            raise ValueError("grounding binding is absent, ambiguous, skipped, nonpassing or mismatched")
+        if runner_inventory is not None and isinstance(identity, str) and identity in runner_inventory:
+            from runner_grounding_execution import require_runner_binding
+            row = require_runner_binding(runner_inventory, case=case, test_case_id=identity,
+                                         expected_paths=expected)
+            test_path, actual_identity = row["path"], row["id"]
+            if case in cases:
+                raise ValueError("duplicate reviewed runner case binding")
+        else:
+            test_path, actual_identity = junit_identity(case)
+            if (test_path not in expected or identity != actual_identity or case in cases
+                    or observed.get(case) != "PASSED" or statuses.get(identity) != "passed"):
+                raise ValueError("grounding binding is absent, ambiguous, skipped, nonpassing or mismatched")
         source = root / test_path
         if source.is_symlink() or not source.is_file() or source.resolve() != root.resolve() / test_path:
             raise ValueError("reviewed reached test path is missing or unsafe")
-        cases.add(case)
+        cases[case] = actual_identity
         covered_paths.add(test_path)
     if covered_paths != expected:
         raise ValueError("grounding binding does not reach every replacement test path")
-    return sorted(cases)
+    return dict(sorted(cases.items()))
 
 
 def bind_grounding_execution(root: Path, out: Path, report: dict,
-                             bindings: object, head: str, index: dict) -> dict:
-    """Fill only explicitly requested execution facts after source verification."""
+                             bindings: object, head: str, index: dict, *,
+                             authenticated_runner_context: dict | None = None) -> dict:
+    """Fill only explicitly requested execution facts after source verification.
+
+    The optional runner context is supplied by a trusted caller, never by the
+    reviewed manifest. The receipt and all original reports are revalidated
+    against that context before any decision can acquire passing evidence.
+    """
     bound = copy.deepcopy(report)
     pending = [item for item in bound.get("test_decisions", [])
                if item.get("verification") == {"status": "unknown", "reason": PENDING_REASON}]
@@ -138,11 +153,19 @@ def bind_grounding_execution(root: Path, out: Path, report: dict,
             if case in observed:
                 raise ValueError("ambiguous repeated pytest case in execution log")
             observed[case] = status
-    reached = {item["path"]: verified_reached_cases(root, item, bindings[item["path"]], observed, statuses)
-               for item in pending}
-    cases = sorted({case for values in reached.values() for case in values})
+    runner_inventory = None
+    if authenticated_runner_context is not None:
+        from runner_grounding_execution import load_runner_execution
+        runner_inventory, runner_markers = load_runner_execution(
+            root, out, head, authenticated_runner_context)
+        source_markers += runner_markers
+    reached = {item["path"]: verified_reached_cases(
+        root, item, bindings[item["path"]], observed, statuses,
+        runner_inventory=runner_inventory) for item in pending}
+    cases = {case: identity for values in reached.values() for case, identity in values.items()}
     raw = (f"HEAD: {head}\nCOMMAND: {execution['command']}\nEXIT_CODE: 0\n" + source_markers
-           + "".join(f"REACHED: {case}\nJUNIT: {junit_identity(case)[1]}\nRESULT: PASSED\n" for case in cases)).encode()
+           + "".join(f"REACHED: {case}\nJUNIT: {cases[case]}\nRESULT: PASSED\n"
+                     for case in sorted(cases))).encode()
     proof_hash = sha256(raw)
     relative = f"{EXECUTION_PREFIX}ground-tests-{head[:12]}-{proof_hash[:16]}.log"
     destinations = {execution_path(root, relative), execution_path(out, relative)}
@@ -156,7 +179,7 @@ def bind_grounding_execution(root: Path, out: Path, report: dict,
     for item in pending:
         item["verification"] = {
             "status": "passed", "command": execution["command"], "exit_code": 0,
-            "subject_sha": head, "reached_tests": reached[item["path"]],
+            "subject_sha": head, "reached_tests": list(reached[item["path"]]),
             "evidence_path": relative, "evidence_sha256": proof_hash,
         }
     return bound
