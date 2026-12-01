@@ -167,6 +167,13 @@ def reconcile_runner_shards(root: Path, directory: Path, receipt: dict, *,
         cases = shard_cases(runner, shard["workspace"], junit, companion)
         if not cases or not any(case[-1] == "passed" for case in cases):
             raise ValueError("runner shard has no passing original case")
+        # A reporter position is factual, not a discriminating test identity.
+        # Indistinguishable repeated labels remain inventory only, even when
+        # all occurrences passed. Different files/suites retain distinct IDs.
+        label_counts: dict[tuple[str, str, str], int] = {}
+        for path, suite, name, _, _ in cases:
+            label = (path, suite, name)
+            label_counts[label] = label_counts.get(label, 0) + 1
         for path, suite, name, occurrence, status in cases:
             logical = (runner, path, suite, name)
             if logical_shards.setdefault(logical, key) != key:
@@ -182,9 +189,33 @@ def reconcile_runner_shards(root: Path, directory: Path, receipt: dict, *,
             observed[identity] = {"id": identity, "status": status, "runner": runner,
                                   "path": path, "suite": suite, "name": name,
                                   "occurrence": occurrence, "shard": key,
+                                  "binding_eligible": (status == "passed"
+                                                       and label_counts[(path, suite, name)] == 1),
                                   "junit_sha256": shard["junit"]["sha256"],
                                   "companion_sha256": shard["companion"]["sha256"],
                                   "log_sha256": shard["log"]["sha256"]}
     if seen_shards != set(expected_shards):
         raise ValueError("runner receipt omitted a required shard")
     return dict(sorted(observed.items()))
+
+
+def require_runner_binding(inventory: dict[str, dict], *, case: str,
+                           test_case_id: str, expected_paths: set[str]) -> dict:
+    """Select a unique original passing case without granting semantic authority.
+
+    Inventory must come from reconcile_runner_shards with independently
+    authenticated inputs; an arbitrary manifest is not an execution inventory.
+    """
+    if not isinstance(case, str) or not isinstance(test_case_id, str):
+        raise ValueError("invalid runner grounding binding")
+    row = inventory.get(test_case_id)
+    if not isinstance(row, dict):
+        raise ValueError("runner grounding case is absent")
+    path = canonical_source(row["path"])
+    canonical = canonical_case_id(row["runner"], path, row["suite"], row["name"],
+                                  row["occurrence"])
+    if (row["id"] != canonical or test_case_id != canonical
+            or case != path + "::" + canonical or path not in expected_paths
+            or row["status"] != "passed" or row["binding_eligible"] is not True):
+        raise ValueError("runner grounding case is ambiguous, nonpassing or mismatched")
+    return row
