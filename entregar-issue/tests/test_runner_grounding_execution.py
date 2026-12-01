@@ -11,7 +11,8 @@ import pytest
 from bind_grounding_execution import PENDING_REASON, bind_grounding_execution
 from build_test_candidate_index import collect
 from runner_grounding_execution import (
-    canonical_case_id, reconcile_runner_shards, require_runner_binding,
+    canonical_case_id, load_runner_execution, reconcile_runner_shards,
+    require_runner_binding, verify_runner_proof,
 )
 
 
@@ -282,3 +283,36 @@ def test_binder_blocks_before_writing_any_proof_when_runner_context_fails(eviden
     assert not (root / ".audit").exists()
     assert not (out / ".audit").exists()
     assert all(item["verification"]["status"] == "unknown" for item in report["test_decisions"])
+
+
+@pytest.mark.parametrize("mutation", ["none", "source-marker", "runner-marker", "junit-id",
+                                      "duplicate-reached", "duplicate-block", "alias", "wrong-path"])
+def test_trusted_proof_revalidation_uses_original_runner_inventory(evidence, mutation):
+    root, out, report, bindings, head, index, context = binding_fixture(evidence)
+    result = bind_grounding_execution(root, out, report, bindings, head, index,
+                                      authenticated_runner_context=context)
+    item = result["test_decisions"][0]
+    proof = item["verification"]
+    raw = (out / proof["evidence_path"]).read_bytes()
+    inventory, markers = load_runner_execution(root, out, head, context)
+    identity = bindings[item["path"]][0]["test_case_id"]
+    reached = proof["reached_tests"][0]
+    if mutation == "source-marker":
+        raw = raw.replace(context["receipt_sha256"].encode(), b"a" * 64)
+    elif mutation == "runner-marker":
+        raw += b"RUNNER_EXECUTION: 17:2:fake\n"
+    elif mutation == "junit-id":
+        raw = raw.replace(("JUNIT: " + identity).encode(), b"JUNIT: unrelated")
+    elif mutation == "duplicate-reached":
+        proof["reached_tests"].append(reached)
+    elif mutation == "duplicate-block":
+        raw += (f"REACHED: {reached}\nJUNIT: {identity}\nRESULT: PASSED\n").encode()
+    elif mutation == "alias":
+        proof["reached_tests"][0] = item["path"] + "::same"
+    elif mutation == "wrong-path":
+        item["path"] = "first.test.ts"
+    if mutation == "none":
+        verify_runner_proof(inventory, markers, item, raw)
+    else:
+        with pytest.raises(ValueError):
+            verify_runner_proof(inventory, markers, item, raw)
