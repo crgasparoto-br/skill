@@ -219,3 +219,43 @@ def require_runner_binding(inventory: dict[str, dict], *, case: str,
             or row["status"] != "passed" or row["binding_eligible"] is not True):
         raise ValueError("runner grounding case is ambiguous, nonpassing or mismatched")
     return row
+
+
+def _strict_receipt_object(pairs: list[tuple[str, object]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate runner receipt field")
+        result[key] = value
+    return result
+
+
+def load_runner_execution(root: Path, directory: Path, head: str,
+                          authenticated_context: dict) -> tuple[dict[str, dict], str]:
+    """Rebuild an inventory from original reports and external trust context.
+
+    The caller must obtain the identity, plan and receipt digest from a
+    trusted collector or authenticated publication path, not PR metadata.
+    """
+    if (not isinstance(authenticated_context, dict)
+            or set(authenticated_context) != {"identity", "shards", "receipt_sha256"}):
+        raise ValueError("runner execution requires an authenticated context")
+    identity = authenticated_context["identity"]
+    plan = authenticated_context["shards"]
+    digest = authenticated_context["receipt_sha256"]
+    if (not isinstance(identity, dict) or identity.get("subject_sha") != head
+            or not isinstance(plan, dict) or not isinstance(digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+        raise ValueError("runner execution context differs from material SHA or receipt")
+    filename = "runner-execution-receipt.json"
+    raw = read_source(directory, {"path": filename, "sha256": digest}, set())
+    receipt = json.loads(raw.decode("utf-8"), object_pairs_hook=_strict_receipt_object)
+    inventory = reconcile_runner_shards(root, directory, receipt,
+                                        expected_identity=identity, expected_shards=plan)
+    markers = f"RUNNER_EXECUTION: {identity['run_id']}:{identity['run_attempt']}:{identity['tooling_sha']}\n"
+    markers += f"SOURCE_SHA256: {filename} {digest}\n"
+    sources = {shard[field]["path"]: shard[field]["sha256"]
+               for shard in receipt["shards"] for field in ("junit", "companion", "log")}
+    markers += "".join(f"SOURCE_SHA256: {path} {value}\n"
+                       for path, value in sorted(sources.items()))
+    return inventory, markers
