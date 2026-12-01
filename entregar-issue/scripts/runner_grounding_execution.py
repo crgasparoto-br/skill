@@ -242,8 +242,10 @@ def load_runner_execution(root: Path, directory: Path, head: str,
     The caller must obtain the identity, plan and receipt digest from a
     trusted collector or authenticated publication path, not PR metadata.
     """
+    required = {"identity", "shards", "receipt_sha256"}
     if (not isinstance(authenticated_context, dict)
-            or set(authenticated_context) != {"identity", "shards", "receipt_sha256"}):
+            or set(authenticated_context) not in (required, required | {"pytest_lane"})
+            or authenticated_context.get("pytest_lane", "required") not in {"required", "none"}):
         raise ValueError("runner execution requires an authenticated context")
     identity = authenticated_context["identity"]
     plan = authenticated_context["shards"]
