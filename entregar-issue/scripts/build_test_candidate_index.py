@@ -50,6 +50,54 @@ def collect(junit: Path, head_sha: str) -> dict:
     }
 
 
+
+def collect_with_runner_execution(junit: Path, head_sha: str, *, root: Path,
+                                  authenticated_runner_context: dict) -> dict:
+    """Extend the existing index with original, authenticated runner cases.
+
+    The legacy JUnit input must be the original pytest report, not a merged
+    report containing rewritten Node/Vitest names. The caller authenticates
+    that collection contract independently of the material PR.
+    """
+    from runner_grounding_execution import load_runner_execution
+
+    index = collect(junit, head_sha)
+    inventory, _ = load_runner_execution(
+        root, junit.parent, head_sha, authenticated_runner_context)
+    existing = {row["id"] for row in index["tests"]}
+    if existing & set(inventory):
+        raise ValueError("legacy JUnit overlaps authenticated original runner identities")
+    for row in index["tests"]:
+        row["binding_eligible"] = row["status"] == "passed"
+    index["tests"] = sorted([*index["tests"], *inventory.values()], key=lambda row: row["id"])
+    index["schema_version"] = 2
+    index["runner_execution"] = {
+        "identity": authenticated_runner_context["identity"],
+        "receipt_sha256": authenticated_runner_context["receipt_sha256"],
+    }
+    index["counts"] = {status: sum(row["status"] == status for row in index["tests"])
+                       for status in ("passed", "failure", "error", "skipped")}
+    return index
+
+
+def passed_case_ids(index: dict) -> set[str]:
+    """Return only unique, passed cases eligible for factual control binding."""
+    version = index.get("schema_version")
+    if type(version) is not int or version not in {1, 2}:
+        raise ValueError("unsupported test candidate index version")
+    result, seen = set(), set()
+    for row in index["tests"]:
+        identity = row["id"]
+        if identity in seen:
+            raise ValueError("duplicate candidate identity")
+        seen.add(identity)
+        if version == 2 and type(row.get("binding_eligible")) is not bool:
+            raise ValueError("runner candidate lacks an explicit eligibility decision")
+        if row["status"] == "passed" and (version == 1 or row["binding_eligible"]):
+            result.add(identity)
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--junit", type=Path, required=True)
