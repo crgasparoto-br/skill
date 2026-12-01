@@ -30,7 +30,6 @@ TOOLING = Path(__file__).resolve().parents[2]
 REPORTER = Path(__file__).resolve().with_name("node_test_execution_reporter.mjs")
 LOCKS = ("requirements.lock.txt", "entregar-issue/requirements-dev.lock.txt",
          "auditar-issue/requirements-dev.lock.txt")
-WORKSPACE = "/work/repo"
 MAX_SOURCE_TAR = 512 * 1024 * 1024
 
 
@@ -94,7 +93,7 @@ def verify_material_archive(root: Path, head: str, directory: Path) -> None:
         if kind != "blob" or mode not in {"100644", "100755", "120000"}:
             raise ValueError("material archive contains unsupported Git entry")
         if mode == "120000" and source.is_symlink():
-            data = os.fsencode(os.readlink(source))
+            data = os.fsencode(source.readlink())
         elif mode != "120000" and source.is_file() and not source.is_symlink():
             data = source.read_bytes()
             if bool(source.stat().st_mode & 0o111) != (mode == "100755"):

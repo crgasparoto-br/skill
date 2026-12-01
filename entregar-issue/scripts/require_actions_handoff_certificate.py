@@ -69,6 +69,12 @@ def verify_partial_completion(evidence: Path, cert: dict, identity: dict) -> Non
 
 
 def verify(evidence: Path, event_path: Path, base_ref: str) -> None:
+    runner_receipt = evidence / "runner-execution-receipt.json"
+    runner_index = evidence / "test-candidate-index.json"
+    if runner_receipt.exists() or runner_receipt.is_symlink() or (
+            (runner_index.exists() or runner_index.is_symlink())
+            and load(evidence, runner_index.name).get("schema_version") == 2):
+        raise ValueError("mixed runner certification requires authenticated gate integration")
     event = json.loads(event_path.read_text(encoding="utf-8"))
     pr = event.get("pull_request") or {}
     head = (pr.get("head") or {}).get("sha")

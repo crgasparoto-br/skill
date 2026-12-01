@@ -180,6 +180,23 @@ por um mesclador nem aceitar aliases.
 O binder verifica o recibo e os originais antes de gravar `execution/`.
 O publicador recusa prova de runner sem contexto externo e revalida
 cada identidade e os marcadores de fonte contra os originais.
-O recibo nao se autentica sozinho; a integracao do contexto de
-coleta/publicacao e da validacao do indice permanece obrigatoria
-antes de consumo.
+O recibo nao se autentica sozinho. O [coletor isolado](../scripts/collect_runner_grounding_execution.py)
+usa o plano instalado na base protegida e materializa os bytes do Git
+exato, conferindo arquivos e modos. O processo de teste nao recebe token,
+rede ou socket Docker. JUnit, log e relatorio auxiliar sao retidos por
+shard; a instalacao de dependencias usa o runtime e lock autorizados.
+O [verificador de proveniencia](../scripts/runner_grounding_provenance.py)
+confere a politica `.github/runner-grounding-policy.json`, o caller
+imutavel e a origem Actions. O publicador compara os bytes do ZIP com
+o digest autenticado antes de reconstruir o indice.
+
+O [indice factual](../scripts/build_test_candidate_index.py) v2 preserva
+os IDs originais, a elegibilidade e os casos nao aprovados; o indice v1
+continua reservado ao caminho legado. O plano protegido declara o pin
+oficial, caminho e SHA-256 do caller, inventario de shards, imagem OCI
+por digest, gerenciador/versao, ambiente e seletores/particoes. Ausencia
+de pytest deve ser explicita; nao se inventa um caso pytest. A ativacao
+em consumidor exige validacao do gate de certificacao e sessao, auditoria
+independente e homologacao real. Enquanto estas etapas estiverem pendentes,
+os gates de certificacao/sessao recusam evidencia mista, sem fallback.
+
