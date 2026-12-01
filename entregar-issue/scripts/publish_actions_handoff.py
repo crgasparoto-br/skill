@@ -158,13 +158,19 @@ def safe_bundle_path(bundle: Path, relative: str) -> Path:
     return path
 
 
+def requires_native_grounding(item: dict) -> bool:
+    from runner_grounding_execution import is_runner_source
+
+    paths = (item.get("replacement_tests") or []) if item["operation"] == "deleted" else [item["path"]]
+    return any(is_runner_source(path) for path in paths)
+
+
 def revalidate_native_grounding(source: Path, bundle: Path, head: str, item: dict,
                                 raw: bytes, context: dict | None,
                                 cache: tuple[dict, str] | None) -> tuple[dict, str] | None:
-    from runner_grounding_execution import is_runner_source, load_runner_execution, verify_runner_proof
+    from runner_grounding_execution import load_runner_execution, verify_runner_proof
 
-    paths = (item.get("replacement_tests") or []) if item["operation"] == "deleted" else [item["path"]]
-    if not any(is_runner_source(path) for path in paths) and not any(
+    if not requires_native_grounding(item) and not any(
             line.startswith(b"RUNNER_EXECUTION:") for line in raw.splitlines()):
         return cache
     if context is None:
@@ -202,7 +208,9 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
             block("grounding execution proof is malformed")
         relative = proof.get("evidence_path")
         if not isinstance(relative, str) or not relative.startswith(EXECUTION_PREFIX):
-            continue  # Existing attested evidence outside the producer stays in the material tree.
+            if proof.get("status") == "passed" and requires_native_grounding(item):
+                block("runner grounding proof must be authorized under the execution prefix")
+            continue  # Existing non-runner attested evidence stays in the material tree.
         if proof.get("status") != "passed" or relative not in authorized:
             block("grounding execution proof is not explicitly authorized by the certificate")
         artifact = execution_path(bundle, relative)
@@ -239,7 +247,9 @@ def verify_published_runner_index(source: Path, bundle: Path, head: str,
             return  # Legacy certificate artifacts preserve their existing contract.
         if index_path.is_symlink() or not index_path.is_file():
             block("unsafe test candidate index")
-        record = json.loads(index_path.read_text(encoding="utf-8"))
+        from produce_actions_handoff_evidence import read_json
+
+        record = read_json(index_path)
         if record.get("schema_version") != 2:
             return
     if authenticated_runner_context is None:
