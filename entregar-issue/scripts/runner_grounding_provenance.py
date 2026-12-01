@@ -7,11 +7,15 @@ the receipt that is subsequently bound to the authenticated artifact.
 from __future__ import annotations
 
 import hashlib
+import io
 import re
+import stat
 from pathlib import Path
+from zipfile import ZipFile
 
 from acceptance_publication_provenance import positive, strict_json
 from git_tree_snapshot import material_parent_blob
+from runner_grounding_execution import canonical_source
 
 POLICY_PATH = ".github/runner-grounding-policy.json"
 REUSABLE_WORKFLOW = ".github/workflows/reusable-handoff.yml"
@@ -129,3 +133,54 @@ def context_from_authenticated_receipt(policy: dict, identity: dict,
         raise ValueError("invalid authenticated runner receipt size")
     return {"identity": identity, "shards": policy["shards"],
             "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest()}
+
+
+MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
+MAX_EXPANDED_BYTES = 128 * 1024 * 1024
+RECEIPT = "runner-execution-receipt.json"
+
+
+def verify_artifact_metadata(artifact: dict, *, run_id: int, head: str, raw: bytes) -> None:
+    run = artifact.get("workflow_run") or {}
+    digest = artifact.get("digest")
+    if (not positive(artifact.get("id")) or artifact.get("expired") is not False
+            or run.get("id") != run_id or run.get("head_sha") != head
+            or not isinstance(digest, str) or not digest.startswith("sha256:")
+            or not HEX_DIGEST.fullmatch(digest[7:]) or type(artifact.get("size_in_bytes")) is not int
+            or artifact["size_in_bytes"] != len(raw) or not 0 < len(raw) <= MAX_ARCHIVE_BYTES
+            or hashlib.sha256(raw).hexdigest() != digest[7:]):
+        raise ValueError("runner artifact identity or authenticated binary digest mismatch")
+
+
+def compare_archive_to_bundle(raw: bytes, bundle: Path) -> bytes:
+    """Compare the extracted data to the exact authenticated archive before using it."""
+    seen, files = set(), set()
+    total = 0
+    with ZipFile(io.BytesIO(raw)) as archive:
+        for info in archive.infolist():
+            name = canonical_source(info.filename.rstrip("/") if info.is_dir() else info.filename)
+            mode = stat.S_IFMT(info.external_attr >> 16)
+            if name in seen or mode not in {0, stat.S_IFREG, stat.S_IFDIR}:
+                raise ValueError("unsafe or duplicate runner artifact member")
+            seen.add(name)
+            if info.is_dir():
+                continue
+            total += info.file_size
+            if total > MAX_EXPANDED_BYTES or len(seen) > 4096:
+                raise ValueError("runner artifact expanded size exceeds limit")
+            location = bundle
+            for part in name.split("/"):
+                location /= part
+                if location.is_symlink():
+                    raise ValueError("runner artifact contains symlink")
+            if (not location.is_file() or location.stat().st_size != info.file_size
+                    or archive.read(info) != location.read_bytes()):
+                raise ValueError("runner artifact extraction differs from authenticated bytes")
+            files.add(name)
+    if RECEIPT not in files:
+        raise ValueError("authenticated archive lacks original runner receipt")
+    observed = {path.relative_to(bundle).as_posix() for path in bundle.rglob("*")
+                if path.is_file() or path.is_symlink()}
+    if observed != files:
+        raise ValueError("runner artifact extraction has unexpected members")
+    return (bundle / RECEIPT).read_bytes()
