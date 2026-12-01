@@ -281,6 +281,17 @@ def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, un
     require(digest((directory / "pytest-exact-head.log").read_bytes()) == facts["execution"]["log_sha256"], "test log digest mismatch")
     junit = directory / "pytest-exact-head.xml"
     require(not any(marker in junit.read_bytes().upper() for marker in (b"<!DOCTYPE", b"<!ENTITY")), "unsafe JUnit XML")
+    # The legacy session reader must not promote normalized aliases from a
+    # mixed runner bundle before protected collection provenance is integrated.
+    receipt = directory / "runner-execution-receipt.json"
+    index_path = directory / "test-candidate-index.json"
+    require(not receipt.exists() and not receipt.is_symlink(),
+            "runner evidence requires authenticated original-runner session validation")
+    if index_path.is_file():
+        require(not index_path.is_symlink(), "unsafe test candidate index")
+        declared = parse_test_candidate_index(index_path.read_text(encoding="utf-8"))
+        require(declared.get("schema_version") != 2,
+                "mixed runner index requires authenticated original-runner session validation")
     index = collect(junit, head)
     require(index["counts"]["failure"] == 0 and index["counts"]["error"] == 0, "JUnit contains failing tests")
     if mode == "native-github-audit":
