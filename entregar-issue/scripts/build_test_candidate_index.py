@@ -54,7 +54,7 @@ def collect(junit: Path, head_sha: str) -> dict:
 
 
 def collect_with_runner_execution(junit: Path, head_sha: str, *, root: Path,
-                                  authenticated_runner_context: dict) -> dict:
+                                  authenticated_runner_context: dict, verify_source=None) -> dict:
     """Extend the existing index with original, authenticated runner cases.
 
     The legacy JUnit input must be the original pytest report, not a merged
@@ -63,17 +63,18 @@ def collect_with_runner_execution(junit: Path, head_sha: str, *, root: Path,
     """
     from runner_grounding_execution import load_runner_execution
 
-    index = collect_original_pytest_lane(root, junit, head_sha, authenticated_runner_context)
+    index = collect_original_pytest_lane(
+        root, junit, head_sha, authenticated_runner_context, verify_source=verify_source)
     inventory, _ = load_runner_execution(
-        root, junit.parent, head_sha, authenticated_runner_context)
+        root, junit.parent, head_sha, authenticated_runner_context, verify_source=verify_source)
     return extend_runner_index(index, inventory, authenticated_runner_context)
 
 
 
-def collect_original_pytest_lane(root: Path, junit: Path, head: str, context: dict) -> dict:
+def collect_original_pytest_lane(root: Path, junit: Path, head: str, context: dict, *, verify_source=None) -> dict:
     if context.get("pytest_lane", "required") == "required":
         index = collect(junit, head)
-        validate_original_pytest_lane(root, junit, head, index)
+        validate_original_pytest_lane(root, junit, head, index, verify_source=verify_source)
         return index
     if (context.get("pytest_lane") != "none" or not HEX_SHA.fullmatch(head)
             or not junit.is_file() or junit.is_symlink() or junit.read_bytes() != NO_PYTEST):
@@ -86,7 +87,7 @@ def collect_original_pytest_lane(root: Path, junit: Path, head: str, context: di
     }
 
 
-def validate_original_pytest_lane(root: Path, junit: Path, head_sha: str, index: dict) -> None:
+def validate_original_pytest_lane(root: Path, junit: Path, head_sha: str, index: dict, *, verify_source=None) -> None:
     """Exclude normalized JS aliases from the legacy lane of a mixed index."""
     import subprocess
 
@@ -105,6 +106,10 @@ def validate_original_pytest_lane(root: Path, junit: Path, head_sha: str, index:
             raise ValueError("duplicate passed pytest identity in mixed runner execution")
         observed.add(identity)
         if path in checked:
+            continue
+        if verify_source is not None:
+            verify_source(head_sha, path)
+            checked.add(path)
             continue
         result = subprocess.run(
             ["git", "--literal-pathspecs", "ls-tree", "-z", "--full-tree", head_sha, "--", path],

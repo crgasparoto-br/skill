@@ -197,6 +197,12 @@ oficial, caminho e SHA-256 do caller, inventario de shards, imagem OCI
 por digest, gerenciador/versao, ambiente e seletores/particoes. Ausencia
 de pytest deve ser explicita; nao se inventa um caso pytest. A ativacao
 em consumidor exige validacao do gate de certificacao e sessao, auditoria
-independente e homologacao real. Enquanto estas etapas estiverem pendentes,
-os gates de certificacao/sessao recusam evidencia mista, sem fallback.
+independente e homologacao real. A revisao de sessao no transporte nativo de `develop` so admite indice misto
+quando o plano e o caller estao instalados na base protegida, sem divergencia
+no HEAD. O leitor autentica o run, a tentativa e o job selecionado e confere
+os bytes do ZIP antes de reconstruir o indice pelos relatorios originais e
+pelo objeto Git material. Ids inelegiveis nao sao controles de revisao.
+Sem esta cadeia, nenhuma evidência mista e admitida; `main` e a certificacao
+legada continuam recusando esse formato. O codigo nao instala politica,
+homologa consumidor nem substitui a revisao independente.
 
