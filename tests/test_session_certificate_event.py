@@ -176,7 +176,8 @@ def test_certified_evidence_checks_pretest_event_before_verifier(
                         lambda evidence, event, branch: checked.append(
                             (json.loads(event.read_bytes()), branch)))
     monkeypatch.setattr(build_test_candidate_index, "collect",
-                        lambda *_: {"counts": {"failure": 0, "error": 0},
+                        lambda *_: {"schema_version": 1,
+                                    "counts": {"failure": 0, "error": 0},
                                     "tests": [{"id": "passed-case", "status": "passed"}]})
     checks = {"check_runs": [dict(check_metadata, id=17, name=verify_independent_pr_audit.HANDOFF,
                                   completed_at="2026-10-28T00:00:00Z")]}
