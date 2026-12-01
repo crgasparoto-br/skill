@@ -201,7 +201,8 @@ independente e homologacao real. A revisao de sessao no transporte nativo de `de
 quando o plano e o caller estao instalados na base protegida, sem divergencia
 no HEAD. O leitor autentica o run, a tentativa e o job selecionado e confere
 os bytes do ZIP antes de reconstruir o indice pelos relatorios originais e
-pelo objeto Git material. Ids inelegiveis nao sao controles de revisao.
+pelos [objetos Git materiais](../scripts/authenticated_runner_git_snapshot.py).
+Ids inelegiveis nao sao controles de revisao.
 Sem esta cadeia, nenhuma evidência mista e admitida; `main` e a certificacao
 legada continuam recusando esse formato. O codigo nao instala politica,
 homologa consumidor nem substitui a revisao independente.

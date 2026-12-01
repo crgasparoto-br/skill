@@ -381,7 +381,7 @@ def reconstruct_session_index(directory: Path, identity: dict, chosen: dict, art
             "mixed runner index requires authenticated original-runner session validation")
     require(receipt.is_file() and not receipt.is_symlink() and declared is not None
             and declared.get("schema_version") == 2, "mixed runner evidence is incomplete")
-    from authenticate_mixed_session_evidence import authenticate_mixed_session_evidence
+    from runner_grounding_provenance import authenticate_mixed_session_evidence
 
     context, snapshot = authenticate_mixed_session_evidence(
         identity, chosen, artifact, raw, directory, api=api, root=root)
