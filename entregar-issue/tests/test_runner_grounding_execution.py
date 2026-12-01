@@ -8,7 +8,9 @@ import subprocess
 from xml.etree import ElementTree as ET
 
 import pytest
-from runner_grounding_execution import canonical_case_id, reconcile_runner_shards
+from runner_grounding_execution import (
+    canonical_case_id, reconcile_runner_shards, require_runner_binding,
+)
 
 
 def git(root, *args):
@@ -84,6 +86,9 @@ def test_original_occurrences_and_same_labels_across_files_remain_distinct(evide
     assert {row["occurrence"] for row in first} == {1, 2}
     assert all(row["id"] in rows and row["status"] == "passed" for row in rows.values())
     assert len({row["id"] for row in rows.values()}) == 4
+    assert all(row["binding_eligible"] is False for row in first)
+    assert all(row["binding_eligible"] is True for row in rows.values()
+               if row["path"] != "first.test.ts")
     assert canonical_case_id("node:test", "third.test.mjs", "nested", "same", 1) in rows
     assert canonical_case_id("vitest", "second.test.ts", "second.test.ts", "same", 1) in rows
 
@@ -144,3 +149,47 @@ def test_original_identity_serialization_does_not_collapse_delimiters():
     first = canonical_case_id("node:test", "a.test.mjs", "x::y", "z", 1)
     second = canonical_case_id("node:test", "a.test.mjs", "x", "y::z", 1)
     assert first != second
+
+
+@pytest.mark.parametrize("runner,path,suite", [
+    ("node:test", "third.test.mjs", "nested"),
+    ("vitest", "second.test.ts", "second.test.ts"),
+])
+def test_runner_binding_selects_original_case_with_exact_path(evidence, runner, path, suite):
+    rows = reconcile(evidence)
+    identity = canonical_case_id(runner, path, suite, "same", 1)
+    selected = require_runner_binding(rows, case=path + "::" + identity,
+                                      test_case_id=identity, expected_paths={path})
+    assert selected == rows[identity]
+
+
+@pytest.mark.parametrize("mutation", ["alias", "file", "absent", "skipped",
+                                      "wrong-runner", "repeated-first", "repeated-second"])
+def test_runner_binding_refuses_ineligible_or_mismatched_controls(evidence, mutation):
+    rows = reconcile(evidence)
+    path = "second.test.ts"
+    identity = canonical_case_id("vitest", path, path, "same", 1)
+    case = path + "::" + identity
+    expected = {path}
+    if mutation == "alias":
+        case = path + "::same"
+    elif mutation == "file":
+        expected = {"first.test.ts"}
+    elif mutation == "absent":
+        identity = canonical_case_id("vitest", path, path, "absent", 1)
+        case = path + "::" + identity
+    elif mutation == "skipped":
+        # A skipped status cannot be promoted by an inconsistent eligibility flag.
+        rows[identity]["status"] = "skipped"
+    elif mutation == "wrong-runner":
+        identity = canonical_case_id("node:test", path, path, "same", 1)
+        case = path + "::" + identity
+    else:
+        path = "first.test.ts"
+        occurrence = 1 if mutation == "repeated-first" else 2
+        identity = canonical_case_id("vitest", path, path, "same", occurrence)
+        case = path + "::" + identity
+        expected = {path}
+    with pytest.raises(ValueError, match="runner grounding case"):
+        require_runner_binding(rows, case=case, test_case_id=identity,
+                               expected_paths=expected)
