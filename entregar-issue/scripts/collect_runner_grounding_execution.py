@@ -21,13 +21,13 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from build_test_candidate_index import NO_PYTEST
 from prepare_actions_handoff import check_checkout, read_event
-from runner_grounding_execution import reconcile_runner_shards
-from runner_grounding_provenance import protected_runner_policy
+from runner_grounding_execution import canonical_source, reconcile_runner_shards
+from runner_grounding_provenance import context_from_authenticated_receipt, protected_runner_policy
 
 TOOLING = Path(__file__).resolve().parents[2]
 REPORTER = Path(__file__).resolve().with_name("node_test_execution_reporter.mjs")
-NO_PYTEST = b'<testsuites name="solverit-no-pytest-lane"/>\n'
 LOCKS = ("requirements.lock.txt", "entregar-issue/requirements-dev.lock.txt",
          "auditar-issue/requirements-dev.lock.txt")
 WORKSPACE = "/work/repo"
@@ -78,6 +78,37 @@ def material_context(root: Path, head: str, destination: Path, archive: Path) ->
         raise ValueError("material Git archive exceeds collector bound")
     with tarfile.open(archive, "r:") as source:
         source.extractall(destination, filter="data")
+    verify_material_archive(root, head, destination)
+
+
+def verify_material_archive(root: Path, head: str, directory: Path) -> None:
+    """git archive attributes must not omit or rewrite material files."""
+    raw = subprocess.check_output(["git", "--no-replace-objects", "-C", str(root),
+                                   "ls-tree", "-rz", "--full-tree", head], timeout=90)
+    expected = set()
+    for record in raw.rstrip(b"\0").split(b"\0"):
+        metadata, name = record.split(b"\t", 1)
+        mode, kind, oid = metadata.decode("ascii").split()
+        path = canonical_source(name.decode("utf-8"))
+        source = directory / path
+        if kind != "blob" or mode not in {"100644", "100755", "120000"}:
+            raise ValueError("material archive contains unsupported Git entry")
+        if mode == "120000" and source.is_symlink():
+            data = os.fsencode(os.readlink(source))
+        elif mode != "120000" and source.is_file() and not source.is_symlink():
+            data = source.read_bytes()
+            if bool(source.stat().st_mode & 0o111) != (mode == "100755"):
+                raise ValueError("material archive executable mode differs")
+        else:
+            raise ValueError("material archive omits or changes Git file type")
+        actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+        if actual != oid:
+            raise ValueError("material archive bytes differ from exact Git tree")
+        expected.add(path)
+    observed = {path.relative_to(directory).as_posix() for path in directory.rglob("*")
+                if path.is_file() or path.is_symlink()}
+    if observed != expected:
+        raise ValueError("material archive contains extra or missing files")
 
 
 def node_dockerfile(runtime: dict) -> str:
@@ -85,11 +116,11 @@ def node_dockerfile(runtime: dict) -> str:
     lines = [f"FROM {runtime['node_image']}", "USER 0", "WORKDIR /source"]
     if manager == "pnpm":
         lines.append(f"RUN npm install --global pnpm@{version} --ignore-scripts --no-audit --no-fund")
-    lines += ["COPY --chown=65534:65534 . /source/", "USER 65534:65534", "ENV HOME=/tmp"]
+    lines += ["COPY --chown=65534:65534 source /source/", "USER 65534:65534", "ENV HOME=/tmp"]
     if manager == "npm":
         lines.append(f'RUN test "$(npm --version)" = "{version}" && npm ci --ignore-scripts --no-audit --no-fund')
     elif manager == "pnpm":
-        lines.append(f'RUN test "$(pnpm --version)" = "{version}" && pnpm install --frozen-lockfile --ignore-scripts')
+        lines.append(f'RUN test "$(pnpm --version)" = "{version}" && pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile')
     return "\n".join(lines) + "\n"
 
 
@@ -244,9 +275,11 @@ def collect(root: Path, out: Path, event: Path) -> None:
     host = containment()
     with tempfile.TemporaryDirectory(prefix="solverit-native-runner-") as temporary:
         temp = Path(temporary)
-        source = temp / "material"
+        context = temp / "node-context"
+        context.mkdir()
+        source = context / "source"
         material_context(root, identity["subject_sha"], source, temp / "material.tar")
-        image = build_image(host, temp, source, node_dockerfile(policy["runtime"]), "native")
+        image = build_image(host, temp, context, node_dockerfile(policy["runtime"]), "native")
         try:
             collect_pytest(host, policy, temp, source, out)
             shards = collect_shards(host, policy, image, temp, out)
@@ -257,6 +290,19 @@ def collect(root: Path, out: Path, event: Path) -> None:
     with (out / "runner-execution-receipt.json").open("x", encoding="utf-8") as stream:
         json.dump(receipt, stream, sort_keys=True)
     print(f"Captured {len(shards)} original runner shards at exact material SHA.", flush=True)
+
+
+def actions_runner_context(root: Path, out: Path, event: Path, head: str) -> dict | None:
+    """Consume host-created receipt only in an explicitly protected caller."""
+    receipt = out / "runner-execution-receipt.json"
+    if not receipt.exists() and not receipt.is_symlink():
+        return None
+    identity, policy = action_target(root, event)
+    if policy is None or identity["subject_sha"] != head:
+        raise ValueError("runner receipt has no matching protected Actions plan")
+    if receipt.is_symlink() or not receipt.is_file() or not 0 < receipt.stat().st_size <= 16 * 1024 * 1024:
+        raise ValueError("unsafe host runner receipt")
+    return context_from_authenticated_receipt(policy, identity, receipt.read_bytes())
 
 
 def main() -> int:
