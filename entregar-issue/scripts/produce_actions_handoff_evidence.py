@@ -208,7 +208,8 @@ def stage_draft_code_growth(root: Path, out: Path, source: Path, head: str,
             "report": ".audit/entregar-issue/code-growth.json" if report else None}
 
 
-def collect_exact_tests(out: Path, head: str) -> tuple[dict, dict]:
+def collect_exact_tests(out: Path, head: str, *, root: Path | None = None,
+                        authenticated_runner_context: dict | None = None) -> tuple[dict, dict]:
     facts = read_json(out / "test-execution-facts.json")
     index = read_json(out / "test-candidate-index.json")
     log = out / "pytest-exact-head.log"
@@ -218,10 +219,22 @@ def collect_exact_tests(out: Path, head: str) -> tuple[dict, dict]:
             or not log.is_file() or digest(log.read_bytes()) != facts["execution"].get("log_sha256")
             or not junit.is_file() or digest(junit.read_bytes()) != index.get("source", {}).get("sha256")):
         raise ValueError("exact-head test log/JUnit attestation failed")
-    from build_test_candidate_index import collect
-    if collect(junit, head) != index:
+    from build_test_candidate_index import collect, collect_with_runner_execution, passed_case_ids
+
+    if authenticated_runner_context is None:
+        if (out / "runner-execution-receipt.json").exists() or index.get("schema_version") == 2:
+            raise ValueError("runner execution lacks independently authenticated collection context")
+        fresh = collect(junit, head)
+    else:
+        if root is None:
+            raise ValueError("mixed runner index requires material Git checkout")
+        fresh = collect_with_runner_execution(junit, head, root=root,
+                                               authenticated_runner_context=authenticated_runner_context)
+    if fresh != index:
         raise ValueError("test candidate index differs from exact-head JUnit")
-    tests = {entry["id"]: entry["status"] for entry in index["tests"]}
+    eligible = passed_case_ids(fresh)
+    tests = {entry["id"]: entry["status"] for entry in fresh["tests"]
+             if entry["status"] != "passed" or entry["id"] in eligible}
     if not tests or index.get("requirement_mapping") != "UNKNOWN":
         raise ValueError("test index must be factual and unclassified")
     return tests, index
@@ -359,7 +372,8 @@ def stage_draft_review(root: Path, out: Path, source: Path, starter: dict,
         write_json(out / "reviewed-dossier-inventory.json", draft_check)
 
 
-def produce(root: Path, out: Path, event: Path, base_ref: str) -> None:
+def produce(root: Path, out: Path, event: Path, base_ref: str, *,
+            authenticated_runner_context: dict | None = None) -> None:
     from prepare_actions_handoff import check_checkout, read_event
 
     repository, pr, issue, head, base = read_event(event, base_ref)
@@ -369,7 +383,8 @@ def produce(root: Path, out: Path, event: Path, base_ref: str) -> None:
                 "pull_request_number": pr, "material_head_sha": head, "base_sha": base}
     if any(identity.get(key) != val for key, val in expected.items()):
         raise ValueError("preflight identity differs from the exact PR material")
-    tests, exact_index = collect_exact_tests(out, head)
+    tests, exact_index = collect_exact_tests(
+        out, head, root=root, authenticated_runner_context=authenticated_runner_context)
     # Factual candidate grouping does not assert an oracle or semantic coverage.
     modules = candidate_module_inventory(exact_index)
     write_json(out / "semantic-test-review-candidates.json", {
@@ -445,7 +460,8 @@ def produce(root: Path, out: Path, event: Path, base_ref: str) -> None:
         from bind_grounding_execution import bind_grounding_execution
         staged["codebase-grounding.json"] = bind_grounding_execution(
             root, out, staged["codebase-grounding.json"],
-            manifest.get("grounding_test_bindings"), head, exact_index)
+            manifest.get("grounding_test_bindings"), head, exact_index,
+            authenticated_runner_context=authenticated_runner_context)
     write_json(audit / "requirement-closure.json", closure)
     for name, report in staged.items():
         write_json(audit / name, report)
