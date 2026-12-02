@@ -54,7 +54,7 @@ jobs:
           base_ref = pr["base"].get("ref")
           preview = pr.get("merge_commit_sha")
           def eligible(current):
-              return (current.get("state") == "open" and not current.get("draft")
+              return (current.get("state") == "open"
                       and matches(current, number, head, base)
                       and current["base"].get("ref") == base_ref
                       and current.get("merge_commit_sha") == preview
