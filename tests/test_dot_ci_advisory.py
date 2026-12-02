@@ -98,37 +98,8 @@ def _check_advisory(tmp_path, monkeypatch, mode, selected_result, alternate_resu
             jobs.append(dict(job, check_run_url=f"https://example.com/repos/{REPO}/check-runs/{jid}"))
             responses[f"check-runs/{jid}"] = dict(job, head_sha=preview, app={"id": 15368})
         responses[f"actions/runs/{rid}/attempts/1/jobs?per_page=100"] = [{"jobs": jobs}]
-    active = run.copy()
-    if case == "no_association":
-        active["pull_requests"] = []
-    if case == "multiple_associations":
-        active["pull_requests"] = [context, dict(context, number=43)]
-    primary_path = f"actions/workflows/{config[0][0]}/runs?head_sha={head}&event=pull_request&per_page=100"
-    primary = responses[primary_path][0]["workflow_runs"][0]
-    base_jobs = responses["actions/runs/10/attempts/1/jobs?per_page=100"][0]["jobs"]
-    if case in {"cancelled", "skipped"}:
-        primary["conclusion"] = case
-        base_jobs[0]["conclusion"] = case
-        responses["check-runs/100"]["conclusion"] = case
-    if case == "partial":
-        primary.update(status="in_progress", conclusion=None)
-    if case == "duplicate_job":
-        base_jobs.append(base_jobs[0].copy())
-    if case == "duplicate_run":
-        responses[primary_path][0]["workflow_runs"].append(dict(primary, id=99))
-    if case == "old":
-        primary["run_attempt"] = 2
-        active = dict(primary, run_attempt=1)
-    if case == "fork":
-        pr["head"] = dict(pr["head"], repo={"full_name": "other/skill"})
-    if case == "head_changed":
-        pr["head"] = dict(pr["head"], sha="7" * 40)
-    if case == "base_changed":
-        pr["base"] = dict(pr["base"], sha="8" * 40)
-    if case == "preview_changed":
-        responses[f"git/commits/{preview}"]["parents"].reverse()
-    if case == "closed":
-        pr["state"] = "closed"
+    active, primary_path, primary = _apply_run_case(case, config, responses, run, context)
+    _apply_pr_case(case, pr, head, base, preview, responses)
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"action": "completed", "workflow_run": active}), encoding="utf-8")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
@@ -188,6 +159,44 @@ def _check_advisory(tmp_path, monkeypatch, mode, selected_result, alternate_resu
             with pytest.raises(SystemExit, match="0"):
                 runpy.run_path(str(source))
             assert len(posts) == 1
+
+
+def _apply_run_case(case, config, responses, run, context):
+    active = run.copy()
+    if case == "no_association":
+        active["pull_requests"] = []
+    if case == "multiple_associations":
+        active["pull_requests"] = [context, dict(context, number=43)]
+    primary_path = f"actions/workflows/{config[0][0]}/runs?head_sha={head}&event=pull_request&per_page=100"
+    primary = responses[primary_path][0]["workflow_runs"][0]
+    base_jobs = responses["actions/runs/10/attempts/1/jobs?per_page=100"][0]["jobs"]
+    if case in {"cancelled", "skipped"}:
+        primary["conclusion"] = case
+        base_jobs[0]["conclusion"] = case
+        responses["check-runs/100"]["conclusion"] = case
+    if case == "partial":
+        primary.update(status="in_progress", conclusion=None)
+    if case == "duplicate_job":
+        base_jobs.append(base_jobs[0].copy())
+    if case == "duplicate_run":
+        responses[primary_path][0]["workflow_runs"].append(dict(primary, id=99))
+    if case == "old":
+        primary["run_attempt"] = 2
+        active = dict(primary, run_attempt=1)
+    return active, primary_path, primary
+
+
+def _apply_pr_case(case, pr, head, base, preview, responses):
+    if case == "fork":
+        pr["head"] = dict(pr["head"], repo={"full_name": "other/skill"})
+    if case == "head_changed":
+        pr["head"] = dict(pr["head"], sha="7" * 40)
+    if case == "base_changed":
+        pr["base"] = dict(pr["base"], sha="8" * 40)
+    if case == "preview_changed":
+        responses[f"git/commits/{preview}"]["parents"].reverse()
+    if case == "closed":
+        pr["state"] = "closed"
 
 
 @pytest.mark.parametrize(("case", "expected"), [
