@@ -167,7 +167,7 @@ def _apply_run_case(case, config, responses, run, context):
         active["pull_requests"] = []
     if case == "multiple_associations":
         active["pull_requests"] = [context, dict(context, number=43)]
-    primary_path = f"actions/workflows/{config[0][0]}/runs?head_sha={head}&event=pull_request&per_page=100"
+    primary_path = f"actions/workflows/{config[0][0]}/runs?head_sha={context['head']['sha']}&event=pull_request&per_page=100"
     primary = responses[primary_path][0]["workflow_runs"][0]
     base_jobs = responses["actions/runs/10/attempts/1/jobs?per_page=100"][0]["jobs"]
     if case in {"cancelled", "skipped"}:
