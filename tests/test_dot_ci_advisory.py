@@ -72,6 +72,9 @@ def _check_advisory(tmp_path, monkeypatch, mode, selected_result, alternate_resu
         f"git/blobs/{blob}": {"sha": blob, "encoding": "base64", "size": len(payload),
                               "content": base64.b64encode(payload).decode()},
         "issues/42/comments?per_page=100": [[]],
+        # The separate protected review is pending even when technical CI is green.
+        "check-runs/900": {"id": 900, "name": "Verify session review (exact SHA)",
+                           "head_sha": preview, "status": "in_progress", "conclusion": None},
     }
     selected, other = (LEGACY, NATIVE) if mode == "legacy" else (NATIVE, LEGACY)
     config = (
@@ -143,6 +146,8 @@ def _check_advisory(tmp_path, monkeypatch, mode, selected_result, alternate_resu
         assert (selected in posts[0]) == (case != "main")
         assert other not in posts[0]
         assert "Auditoria independente: não aferida" in posts[0]
+        assert "check-runs/900" not in calls
+        assert "Verify session review (exact SHA)" not in posts[0]
         if case == "main":
             semantic = "não aferido neste fluxo"
         elif mode == "native":
@@ -197,6 +202,11 @@ def _apply_pr_case(case, pr, head, base, preview, responses):
         responses[f"git/commits/{preview}"]["parents"].reverse()
     if case == "closed":
         pr["state"] = "closed"
+
+
+def test_pending_session_review_does_not_block_technical_advisory(tmp_path, monkeypatch):
+    _check_advisory(tmp_path, monkeypatch, "native", "success", "skipped",
+                    "sucesso técnico", False, ["dot-ci-notify"])
 
 
 @pytest.mark.parametrize(("case", "expected"), [
