@@ -22,10 +22,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY'
-          import hashlib, json, os, re, subprocess, sys
+          import base64, hashlib, json, os, re, subprocess, sys
           repo = "crgasparoto-br/skill"
           projects = {"develop":[364667575,380184465,393517739],"main":[364667575]}
-          jobs_by_workflow = {"364667575":["Structure and tests"],"380184465":["Offline authorization tests"],"393517739":["collect / Collect exact-SHA technical evidence","collect / Require certified semantic handoff (exact SHA)"]}
+          jobs_by_workflow = {"364667575":["Structure and tests"],"380184465":["Offline authorization tests"],"393517739":["collect / Collect exact-SHA technical evidence"]}
           label = "dot-ci-notify"
           actions_app = 15368
           def get(path, *, paginate=False):
@@ -67,6 +67,55 @@ jobs:
               stop("Workflow or commit context does not match current PR.")
           if [p["sha"] for p in get(f"git/commits/{preview}").get("parents", [])] != [base, head]:
               stop("Preview does not represent current base and HEAD.")
+          # Resolve the mutually exclusive validator from the immutable base, never the PR tree.
+          validator_names = {
+              "native": "collect / Require native GitHub audit evidence (exact SHA)",
+              "legacy": "collect / Require certified semantic handoff (exact SHA)",
+          }
+          def base_policy_entry():
+              tree_id = get(f"git/commits/{base}")["tree"]["sha"]
+              parts = ("docs", "audit", "github-native-contract.json")
+              for i, part in enumerate(parts):
+                  tree = get(f"git/trees/{tree_id}")
+                  if tree.get("sha") != tree_id or tree.get("truncated") is not False:
+                      stop("Trusted contract tree is not exact and complete.")
+                  hits = [item for item in tree["tree"] if item.get("path") == part]
+                  if not hits:
+                      return None
+                  want = ("blob", "100644") if i == len(parts) - 1 else ("tree", "040000")
+                  if len(hits) != 1 or (hits[0].get("type"), hits[0].get("mode")) != want or not sha(hits[0].get("sha")):
+                      stop("Trusted contract path is not a regular Git tree/blob.")
+                  tree_id = hits[0]["sha"]
+              return tree_id
+          def unique_fields(pairs):
+              value = {}
+              for key, item in pairs:
+                  if key in value:
+                      stop("Trusted contract contains duplicate JSON keys.")
+                  value[key] = item
+              return value
+          handoff_mode = None
+          if 393517739 in projects[base_ref]:
+              entry = base_policy_entry()
+              handoff_mode = "legacy"
+              if entry is not None:
+                  blob = get(f"git/blobs/{entry}")
+                  if blob.get("encoding") != "base64" or blob.get("sha") != entry or not 0 < blob.get("size", 0) <= 16384:
+                      stop("Trusted contract blob envelope is invalid.")
+                  raw = base64.b64decode("".join(blob["content"].split()), validate=True)
+                  git_blob = f"blob {len(raw)}\0".encode() + raw
+                  if len(raw) != blob["size"] or hashlib.sha1(git_blob, usedforsecurity=False).hexdigest() != entry:
+                      stop("Trusted contract blob bytes do not match its Git identity.")
+                  policy = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+                  flags = ("canonical", "github_native_identity", "exact_sha_evidence", "independent_review", "remote_ci_evidence")
+                  fields = set(flags) | {"schema_version", "repository", "base_ref", "audit_mode", "legacy_handoff_policy"}
+                  if (type(policy) is not dict or set(policy) != fields or type(policy["schema_version"]) is not int
+                          or policy["schema_version"] != 1 or policy["repository"] != repo or policy["base_ref"] != base_ref
+                          or policy["audit_mode"] != "native-github" or policy["legacy_handoff_policy"] not in ("not-required", "forbidden")
+                          or not all(policy[k] is True for k in flags)):
+                      stop("Trusted native contract is invalid.")
+                  handoff_mode = "native"
+              jobs_by_workflow["393517739"].append(validator_names[handoff_mode])
           results = []
           terminal = {"success", "failure", "cancelled", "skipped", "timed_out", "neutral", "action_required", "stale", "startup_failure"}
           for wid in projects[base_ref]:
@@ -85,8 +134,14 @@ jobs:
                   stop("Trigger belongs to an older attempt.")
               rid, attempt = latest["id"], latest["run_attempt"]
               pages = get(f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100", paginate=True)
+              run_jobs = [j for page in pages for j in page["jobs"]]
+              if wid == 393517739:
+                  inactive = validator_names["legacy" if handoff_mode == "native" else "native"]
+                  observed = [j for j in run_jobs if j.get("name") == inactive]
+                  if len(observed) != 1 or (observed[0].get("status"), observed[0].get("conclusion")) != ("completed", "skipped"):
+                      stop("Unexpected status for the inapplicable handoff validator.")
               for name in jobs_by_workflow[str(wid)]:
-                  hits = [j for page in pages for j in page["jobs"] if j.get("name") == name]
+                  hits = [j for j in run_jobs if j.get("name") == name]
                   if len(hits) != 1 or hits[0].get("status") != "completed" or hits[0].get("conclusion") not in terminal:
                       stop("A required job is missing, ambiguous or non-terminal.")
                   job = hits[0]
@@ -110,6 +165,8 @@ jobs:
               stop("PR changed during reconciliation.")
           overall = "sucesso técnico" if all(r[1] == r[2] == "success" for r in results) else "terminou com ressalva ou falha"
           body = [marker, f"CI técnica: {overall} • HEAD {head} • base {base}", "", "Aviso informativo. Não certifica handoff, auditoria ou merge."]
+          if handoff_mode is not None:
+              body.append(f"- Validador aplicável na base: **{handoff_mode}**; alternativa ignorada por política.")
           for name, workflow_state, job_state, rid, attempt, jid in results:
               body.append(f"- {name}: **{job_state}** (workflow: {workflow_state}, tentativa {attempt}) — https://github.com/{repo}/actions/runs/{rid}/job/{jid}")
           subprocess.run(["gh", "api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "-f", "body=" + "\n".join(body), "--jq", ".html_url"], check=True, timeout=20)
