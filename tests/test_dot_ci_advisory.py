@@ -24,6 +24,8 @@ COLLECT = "collect / Collect exact-SHA technical evidence"
         ("native", "success", "skipped", "sucesso técnico"),
         ("native", "failure", "skipped", "terminou com ressalva ou falha"),
         ("legacy", "success", "skipped", "sucesso técnico"),
+        ("legacy", "failure", "skipped", "terminou com ressalva ou falha"),
+        ("legacy", "skipped", "skipped", "terminou com ressalva ou falha"),
         ("native", "success", "success", None),
         ("native", None, "skipped", None),
         ("ambiguous", "success", "skipped", None),
@@ -164,6 +166,15 @@ def _check_advisory(tmp_path, monkeypatch, mode, selected_result, alternate_resu
         assert (selected in posts[0]) == (case != "main")
         assert other not in posts[0]
         assert "Auditoria independente: não aferida" in posts[0]
+        if case == "main":
+            semantic = "não aferido neste fluxo"
+        elif mode == "native":
+            semantic = "não atestado; a política usa evidência nativa do GitHub"
+        elif selected_result == "success":
+            semantic = "certificado pelo verificador semântico deste commit"
+        else:
+            semantic = "não certificado neste commit"
+        assert f"Handoff semântico: {semantic}." in posts[0]
         if case == "repeated":
             responses["issues/42/comments?per_page=100"] = [[{
                 "user": {"login": "github-actions[bot]"}, "body": posts[0],
