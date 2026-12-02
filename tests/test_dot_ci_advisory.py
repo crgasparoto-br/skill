@@ -165,6 +165,43 @@ def _check_advisory(tmp_path, monkeypatch, mode, selected_result, alternate_resu
                 runpy.run_path(str(source))
             assert len(posts) == 1
 
+        if case == "new_attempt":
+            _verify_new_attempt(source, event, primary_path, responses, posts)
+
+
+def _verify_new_attempt(source, event, primary_path, responses, posts):
+    first = posts[0]
+    responses["issues/42/comments?per_page=100"] = [[{
+        "user": {"login": "github-actions[bot]"}, "body": first,
+    }]]
+    rerun = dict(responses[primary_path][0]["workflow_runs"][0], run_attempt=2)
+    rid = rerun["id"]
+    responses[primary_path] = [{"workflow_runs": [rerun]}]
+    old_job = responses[f"actions/runs/{rid}/attempts/1/jobs?per_page=100"][0]["jobs"][0]
+    new_id = old_job["id"] + 1000
+    new_job = dict(old_job, id=new_id, check_run_url=f"https://example.com/repos/{REPO}/check-runs/{new_id}")
+    responses[f"actions/runs/{rid}/attempts/2/jobs?per_page=100"] = [{"jobs": [new_job]}]
+    responses[f"check-runs/{new_id}"] = dict(responses[f"check-runs/{old_job['id']}"], id=new_id)
+    event.write_text(json.dumps({"action": "completed", "workflow_run": rerun}), encoding="utf-8")
+    runpy.run_path(str(source))
+    assert len(posts) == 2
+    second = posts[1]
+    first_marker, second_marker = (post.splitlines()[0] for post in posts)
+    assert first_marker.startswith("body=<!-- dot-ci-advisory:v1:")
+    assert second_marker.startswith("body=<!-- dot-ci-advisory:v1:")
+    assert first_marker != second_marker
+    old_url = f"https://github.com/{REPO}/actions/runs/{rid}/job/{old_job['id']}"
+    new_url = f"https://github.com/{REPO}/actions/runs/{rid}/job/{new_id}"
+    assert f"tentativa 1) — {old_url}" in first
+    assert f"tentativa 2) — {new_url}" in second
+    assert old_url not in second
+    responses["issues/42/comments?per_page=100"][0].append({
+        "user": {"login": "github-actions[bot]"}, "body": second,
+    })
+    with pytest.raises(SystemExit, match="0"):
+        runpy.run_path(str(source))
+    assert len(posts) == 2
+
 
 def _apply_run_case(case, config, responses, run, context):
     active = run.copy()
@@ -216,7 +253,7 @@ def test_pending_session_review_does_not_block_technical_advisory(tmp_path, monk
     ("partial", None), ("duplicate_job", None), ("duplicate_run", None),
     ("old", None), ("fork", None), ("head_changed", None), ("base_changed", None),
     ("preview_changed", None), ("closed", None), ("ci_changed", None), ("pr_changed", None),
-    ("repeated", "sucesso técnico"), ("no_association", None),
+    ("repeated", "sucesso técnico"), ("new_attempt", "sucesso técnico"), ("no_association", None),
     ("multiple_associations", None),
 ])
 def test_advisory_terminal_identity_and_repeat(tmp_path, monkeypatch, case, expected):
