@@ -112,7 +112,10 @@ def verify_material_archive(root: Path, head: str, directory: Path) -> None:
 
 def node_dockerfile(runtime: dict) -> str:
     manager, version = runtime["package_manager"], runtime["package_manager_version"]
-    lines = [f"FROM {runtime['node_image']}", "USER 0", "WORKDIR /source"]
+    # COPY --chown can leave the preexisting WORKDIR itself owned by root.
+    # The dependency installer needs to create node_modules as the sandbox user.
+    lines = [f"FROM {runtime['node_image']}", "USER 0", "WORKDIR /source",
+             "RUN chown 65534:65534 /source"]
     if manager == "pnpm":
         lines.append(f"RUN npm install --global pnpm@{version} --ignore-scripts --no-audit --no-fund")
     lines += ["COPY --chown=65534:65534 source /source/", "USER 65534:65534", "ENV HOME=/tmp"]
