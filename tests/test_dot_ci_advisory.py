@@ -17,6 +17,7 @@ LEGACY = "collect / Require certified semantic handoff (exact SHA)"
 COLLECT = "collect / Collect exact-SHA technical evidence"
 
 
+@pytest.mark.parametrize(("draft", "labels"), [(False, ["dot-ci-notify"]), (True, ["dot-ci-notify"]), (True, ["other-label"])])
 @pytest.mark.parametrize(
     ("mode", "selected_result", "alternate_result", "expected"),
     [
@@ -30,6 +31,7 @@ COLLECT = "collect / Collect exact-SHA technical evidence"
 )
 def test_official_handoff_selector_controls_notice(
     tmp_path, monkeypatch, mode, selected_result, alternate_result, expected,
+    draft, labels,
 ):
     head, base, preview = "1" * 40, "2" * 40, "3" * 40
     trees = ("4" * 40, "5" * 40, "6" * 40)
@@ -38,8 +40,10 @@ def test_official_handoff_selector_controls_notice(
         "head": {"sha": head, "repo": {"full_name": REPO}},
         "base": {"sha": base, "ref": "develop", "repo": {"full_name": REPO}},
     }
-    pr = dict(context, state="open", draft=False, merge_commit_sha=preview,
-              labels=[{"name": "dot-ci-notify"}])
+    pr = dict(context, state="open", draft=draft, merge_commit_sha=preview,
+              labels=[{"name": name} for name in labels])
+    if "dot-ci-notify" not in labels:
+        expected = None
     contract = {
         "schema_version": 1, "repository": REPO, "base_ref": "develop",
         "canonical": True, "audit_mode": "native-github",
