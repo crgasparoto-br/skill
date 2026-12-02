@@ -1,4 +1,5 @@
 """Exercise the actual inlined publisher with read-only fixture responses."""
+
 import base64
 import hashlib
 import json
@@ -8,7 +9,6 @@ import textwrap
 from pathlib import Path
 
 import pytest
-
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "crgasparoto-br/skill"
