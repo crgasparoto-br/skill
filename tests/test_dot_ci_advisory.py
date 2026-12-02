@@ -33,12 +33,16 @@ def test_official_handoff_selector_controls_notice(
     tmp_path, monkeypatch, mode, selected_result, alternate_result, expected,
     draft, labels,
 ):
+    _check_advisory(tmp_path, monkeypatch, mode, selected_result, alternate_result, expected, draft, labels)
+
+
+def _check_advisory(tmp_path, monkeypatch, mode, selected_result, alternate_result, expected, draft, labels, case='baseline'):
     head, base, preview = "1" * 40, "2" * 40, "3" * 40
     trees = ("4" * 40, "5" * 40, "6" * 40)
     context = {
         "number": 42,
         "head": {"sha": head, "repo": {"full_name": REPO}},
-        "base": {"sha": base, "ref": "develop", "repo": {"full_name": REPO}},
+        "base": {"sha": base, "ref": "main" if case == "main" else "develop", "repo": {"full_name": REPO}},
     }
     pr = dict(context, state="open", draft=draft, merge_commit_sha=preview,
               labels=[{"name": name} for name in labels])
@@ -73,6 +77,8 @@ def test_official_handoff_selector_controls_notice(
         (380184465, [("Offline authorization tests", "success")]),
         (393517739, [(COLLECT, "success"), (selected, selected_result), (other, alternate_result)]),
     )
+    if case == "main":
+        config = config[:1]
     for rid, (wid, outcomes) in enumerate(config, 10):
         run = {
             "workflow_id": wid, "head_sha": head, "head_repository": {"full_name": REPO},
@@ -90,8 +96,35 @@ def test_official_handoff_selector_controls_notice(
             jobs.append(dict(job, check_run_url=f"https://example.com/repos/{REPO}/check-runs/{jid}"))
             responses[f"check-runs/{jid}"] = dict(job, head_sha=preview, app={"id": 15368})
         responses[f"actions/runs/{rid}/attempts/1/jobs?per_page=100"] = [{"jobs": jobs}]
+    active = run.copy()
+    primary_path = f"actions/workflows/{config[0][0]}/runs?head_sha={head}&event=pull_request&per_page=100"
+    primary = responses[primary_path][0]["workflow_runs"][0]
+    base_jobs = responses["actions/runs/10/attempts/1/jobs?per_page=100"][0]["jobs"]
+    if case in {"cancelled", "skipped"}:
+        primary["conclusion"] = case
+        base_jobs[0]["conclusion"] = case
+        responses["check-runs/100"]["conclusion"] = case
+    if case == "partial":
+        primary.update(status="in_progress", conclusion=None)
+    if case == "duplicate_job":
+        base_jobs.append(base_jobs[0].copy())
+    if case == "duplicate_run":
+        responses[primary_path][0]["workflow_runs"].append(dict(primary, id=99))
+    if case == "old":
+        primary["run_attempt"] = 2
+        active = dict(primary, run_attempt=1)
+    if case == "fork":
+        pr["head"] = dict(pr["head"], repo={"full_name": "other/skill"})
+    if case == "head_changed":
+        pr["head"] = dict(pr["head"], sha="7" * 40)
+    if case == "base_changed":
+        pr["base"] = dict(pr["base"], sha="8" * 40)
+    if case == "preview_changed":
+        responses[f"git/commits/{preview}"]["parents"].reverse()
+    if case == "closed":
+        pr["state"] = "closed"
     event = tmp_path / "event.json"
-    event.write_text(json.dumps({"action": "completed", "workflow_run": run}), encoding="utf-8")
+    event.write_text(json.dumps({"action": "completed", "workflow_run": active}), encoding="utf-8")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     workflow = (ROOT / ".github/workflows/dot-ci-advisory.yml").read_text(encoding="utf-8")
     _, _, suite = workflow.partition("python3 - <<'PY'\n")
@@ -101,9 +134,17 @@ def test_official_handoff_selector_controls_notice(
     source.write_text(textwrap.dedent(code) + "\n", encoding="utf-8")
     posts = []
 
+    calls = {}
+
     def get_fixture(args, **_options):
         assert args[:2] == ["gh", "api"]
-        return json.dumps(responses[args[-1].removeprefix(f"repos/{REPO}/")])
+        path = args[-1].removeprefix(f"repos/{REPO}/")
+        calls[path] = calls.get(path, 0) + 1
+        if case == "ci_changed" and path == primary_path and calls[path] == 2:
+            return json.dumps([{"workflow_runs": [dict(primary, run_attempt=2, status="queued", conclusion=None)]}])
+        if case == "pr_changed" and path == "pulls/42" and calls[path] == 2:
+            return json.dumps(dict(pr, labels=[]))
+        return json.dumps(responses[path])
 
     def capture(args, **_options):
         assert args[:4] == ["gh", "api", "--method", "POST"]
@@ -120,5 +161,26 @@ def test_official_handoff_selector_controls_notice(
         runpy.run_path(str(source))
         assert len(posts) == 1
         assert expected in posts[0]
-        assert selected in posts[0]
+        assert (selected in posts[0]) == (case != "main")
         assert other not in posts[0]
+        assert "Auditoria independente: não aferida" in posts[0]
+        if case == "repeated":
+            responses["issues/42/comments?per_page=100"] = [[{
+                "user": {"login": "github-actions[bot]"}, "body": posts[0],
+            }]]
+            with pytest.raises(SystemExit, match="0"):
+                runpy.run_path(str(source))
+            assert len(posts) == 1
+
+
+@pytest.mark.parametrize(("case", "expected"), [
+    ("main", "sucesso técnico"),
+    ("cancelled", "terminou com ressalva ou falha"),
+    ("skipped", "terminou com ressalva ou falha"),
+    ("partial", None), ("duplicate_job", None), ("duplicate_run", None),
+    ("old", None), ("fork", None), ("head_changed", None), ("base_changed", None),
+    ("preview_changed", None), ("closed", None), ("ci_changed", None), ("pr_changed", None),
+    ("repeated", "sucesso técnico"),
+])
+def test_advisory_terminal_identity_and_repeat(tmp_path, monkeypatch, case, expected):
+    _check_advisory(tmp_path, monkeypatch, "native", "success", "skipped", expected, True, ["dot-ci-notify"], case)
