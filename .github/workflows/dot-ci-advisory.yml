@@ -176,6 +176,15 @@ jobs:
           body.append("- Auditoria independente: não aferida por este aviso; consulte os checks da PR.")
           if handoff_mode is not None:
               body.append(f"- Validador aplicável na base: **{handoff_mode}**; alternativa ignorada por política.")
+          if handoff_mode is None:
+              semantic_handoff = "não aferido neste fluxo"
+          elif handoff_mode == "native":
+              semantic_handoff = "não atestado; a política usa evidência nativa do GitHub"
+          else:
+              gate = next(r for r in results if r[0] == validator_names["legacy"])
+              semantic_handoff = ("certificado pelo verificador semântico deste commit"
+                                  if gate[1] == gate[2] == "success" else "não certificado neste commit")
+          body.append(f"- Handoff semântico: {semantic_handoff}.")
           for name, workflow_state, job_state, rid, attempt, jid in results:
               body.append(f"- {name}: **{job_state}** (workflow: {workflow_state}, tentativa {attempt}) — https://github.com/{repo}/actions/runs/{rid}/job/{jid}")
           subprocess.run(["gh", "api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "-f", "body=" + "\n".join(body), "--jq", ".html_url"], check=True, timeout=20)
