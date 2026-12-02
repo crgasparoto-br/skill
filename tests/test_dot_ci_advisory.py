@@ -99,6 +99,10 @@ def _check_advisory(tmp_path, monkeypatch, mode, selected_result, alternate_resu
             responses[f"check-runs/{jid}"] = dict(job, head_sha=preview, app={"id": 15368})
         responses[f"actions/runs/{rid}/attempts/1/jobs?per_page=100"] = [{"jobs": jobs}]
     active = run.copy()
+    if case == "no_association":
+        active["pull_requests"] = []
+    if case == "multiple_associations":
+        active["pull_requests"] = [context, dict(context, number=43)]
     primary_path = f"actions/workflows/{config[0][0]}/runs?head_sha={head}&event=pull_request&per_page=100"
     primary = responses[primary_path][0]["workflow_runs"][0]
     base_jobs = responses["actions/runs/10/attempts/1/jobs?per_page=100"][0]["jobs"]
@@ -156,8 +160,10 @@ def _check_advisory(tmp_path, monkeypatch, mode, selected_result, alternate_resu
     monkeypatch.setattr(subprocess, "check_output", get_fixture)
     monkeypatch.setattr(subprocess, "run", capture)
     if expected is None:
-        with pytest.raises(SystemExit, match="0"):
+        with pytest.raises(SystemExit) as refused:
             runpy.run_path(str(source))
+        benign = "dot-ci-notify" not in labels or case in {"fork", "closed"}
+        assert refused.value.code == (0 if benign else 1)
         assert posts == []
     else:
         runpy.run_path(str(source))
@@ -191,7 +197,8 @@ def _check_advisory(tmp_path, monkeypatch, mode, selected_result, alternate_resu
     ("partial", None), ("duplicate_job", None), ("duplicate_run", None),
     ("old", None), ("fork", None), ("head_changed", None), ("base_changed", None),
     ("preview_changed", None), ("closed", None), ("ci_changed", None), ("pr_changed", None),
-    ("repeated", "sucesso técnico"),
+    ("repeated", "sucesso técnico"), ("no_association", None),
+    ("multiple_associations", None),
 ])
 def test_advisory_terminal_identity_and_repeat(tmp_path, monkeypatch, case, expected):
     _check_advisory(tmp_path, monkeypatch, "native", "success", "skipped", expected, True, ["dot-ci-notify"], case)
