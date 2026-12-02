@@ -2,10 +2,10 @@
 import base64
 import hashlib
 import json
-from pathlib import Path
 import runpy
 import subprocess
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -83,7 +83,7 @@ def test_official_handoff_selector_controls_notice(
             if conclusion is None:
                 continue
             job = {"id": jid, "name": name, "status": "completed", "conclusion": conclusion}
-            jobs.append(dict(job, check_run_url=f"https://api.github.com/repos/{REPO}/check-runs/{jid}"))
+            jobs.append(dict(job, check_run_url=f"https://api.example.com/repos/{REPO}/check-runs/{jid}"))
             responses[f"check-runs/{jid}"] = dict(job, head_sha=preview, app={"id": 15368})
         responses[f"actions/runs/{rid}/attempts/1/jobs?per_page=100"] = [{"jobs": jobs}]
     event = tmp_path / "event.json"
