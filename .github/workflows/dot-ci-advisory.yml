@@ -32,7 +32,10 @@ jobs:
               cmd = ["gh", "api", *(["--paginate", "--slurp"] if paginate else []), f"repos/{repo}/{path}"]
               return json.loads(subprocess.check_output(cmd, text=True, timeout=20))
           def stop(reason):
-              print(reason)
+              print(f"::error::{reason}")
+              sys.exit(1)
+          def skip(reason):
+              print(f"Not applicable: {reason}")
               sys.exit(0)
           def sha(v):
               return isinstance(v, str) and re.fullmatch(r"[0-9a-f]{40}", v)
@@ -53,6 +56,8 @@ jobs:
           base = pr["base"].get("sha")
           base_ref = pr["base"].get("ref")
           preview = pr.get("merge_commit_sha")
+          def opted_in(current):
+              return any(x.get("name") == label for x in current.get("labels", []))
           def eligible(current):
               return (current.get("state") == "open"
                       and matches(current, number, head, base)
@@ -60,9 +65,13 @@ jobs:
                       and current.get("merge_commit_sha") == preview
                       and (current["head"].get("repo") or {}).get("full_name") == repo
                       and (current["base"].get("repo") or {}).get("full_name") == repo
-                      and any(x.get("name") == label for x in current.get("labels", [])))
-          if base_ref not in projects or not sha(base) or not sha(preview) or not eligible(pr):
-              stop("PR not currently opted-in or its identity is unsettled.")
+                      and opted_in(current))
+          if pr.get("state") == "closed" or base_ref not in projects or not opted_in(pr):
+              skip("PR is closed, out of scope, or not opted in.")
+          if (pr["head"].get("repo") or {}).get("full_name") not in (None, repo):
+              skip("Foreign head repository; own PRs only.")
+          if not sha(base) or not sha(preview) or not eligible(pr):
+              stop("Opted-in PR identity is unsettled.")
           if trigger.get("workflow_id") not in projects[base_ref] or not matches(linked[0], number, head, base):
               stop("Workflow or commit context does not match current PR.")
           if [p["sha"] for p in get(f"git/commits/{preview}").get("parents", [])] != [base, head]:
@@ -166,7 +175,7 @@ jobs:
           marker = f"<!-- dot-ci-advisory:v1:{receipt} -->"
           comments = get(f"issues/{number}/comments?per_page=100", paginate=True)
           if any((c.get("user") or {}).get("login") == "github-actions[bot]" and marker in c.get("body", "") for page in comments for c in page):
-              stop("Already published.")
+              skip("Already published.")
           if collect_current_results() != results:
               stop("CI changed during reconciliation.")
           if not eligible(get(f"pulls/{number}")):
