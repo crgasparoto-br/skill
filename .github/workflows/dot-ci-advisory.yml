@@ -116,44 +116,50 @@ jobs:
                       stop("Trusted native contract is invalid.")
                   handoff_mode = "native"
               jobs_by_workflow["393517739"].append(validator_names[handoff_mode])
-          results = []
-          terminal = {"success", "failure", "cancelled", "skipped", "timed_out", "neutral", "action_required", "stale", "startup_failure"}
-          for wid in projects[base_ref]:
-              pages = get(f"actions/workflows/{wid}/runs?head_sha={head}&event=pull_request&per_page=100", paginate=True)
-              runs = [r for page in pages for r in page["workflow_runs"]
-                      if r.get("workflow_id") == wid and r.get("head_sha") == head
-                      and (r.get("head_repository") or {}).get("full_name") == repo
-                      and len(r.get("pull_requests") or []) == 1
-                      and matches(r["pull_requests"][0], number, head, base)]
-              if not runs:
-                  stop("A technical workflow has not appeared for this exact context.")
-              latest = max(runs, key=lambda r: (r["run_number"], r["run_attempt"]))
-              if latest.get("status") != "completed" or latest.get("conclusion") not in terminal:
-                  stop("Latest workflow attempt is not terminal.")
-              if latest["id"] == trigger.get("id") and latest["run_attempt"] != trigger.get("run_attempt"):
-                  stop("Trigger belongs to an older attempt.")
-              rid, attempt = latest["id"], latest["run_attempt"]
-              pages = get(f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100", paginate=True)
-              run_jobs = [j for page in pages for j in page["jobs"]]
-              if wid == 393517739:
-                  inactive = validator_names["legacy" if handoff_mode == "native" else "native"]
-                  observed = [j for j in run_jobs if j.get("name") == inactive]
-                  if len(observed) != 1 or (observed[0].get("status"), observed[0].get("conclusion")) != ("completed", "skipped"):
-                      stop("Unexpected status for the inapplicable handoff validator.")
-              for name in jobs_by_workflow[str(wid)]:
-                  hits = [j for j in run_jobs if j.get("name") == name]
-                  if len(hits) != 1 or hits[0].get("status") != "completed" or hits[0].get("conclusion") not in terminal:
-                      stop("A required job is missing, ambiguous or non-terminal.")
-                  job = hits[0]
-                  check_id = (job.get("check_run_url") or "").rsplit("/", 1)[-1]
-                  if not check_id.isdigit():
-                      stop("No authenticated check-run identity.")
-                  check = get(f"check-runs/{check_id}")
-                  if ((check.get("app") or {}).get("id") != actions_app or check.get("name") != name
-                          or check.get("conclusion") != job["conclusion"] or check.get("status") != "completed"
-                          or check.get("head_sha") not in (head, preview)):
-                      stop("Job does not match authenticated check-run.")
-                  results.append([name, latest["conclusion"], job["conclusion"], rid, attempt, job["id"]])
+          def collect_current_results():
+              results = []
+              terminal = {"success", "failure", "cancelled", "skipped", "timed_out", "neutral", "action_required", "stale", "startup_failure"}
+              for wid in projects[base_ref]:
+                  pages = get(f"actions/workflows/{wid}/runs?head_sha={head}&event=pull_request&per_page=100", paginate=True)
+                  runs = [r for page in pages for r in page["workflow_runs"]
+                          if r.get("workflow_id") == wid and r.get("head_sha") == head
+                          and (r.get("head_repository") or {}).get("full_name") == repo
+                          and len(r.get("pull_requests") or []) == 1
+                          and matches(r["pull_requests"][0], number, head, base)]
+                  if not runs:
+                      stop("A technical workflow has not appeared for this exact context.")
+                  latest = max(runs, key=lambda r: (r["run_number"], r["run_attempt"]))
+                  order = (latest["run_number"], latest["run_attempt"])
+                  if sum((r["run_number"], r["run_attempt"]) == order for r in runs) != 1:
+                      stop("Latest workflow attempt is ambiguous.")
+                  if latest.get("status") != "completed" or latest.get("conclusion") not in terminal:
+                      stop("Latest workflow attempt is not terminal.")
+                  if latest["id"] == trigger.get("id") and latest["run_attempt"] != trigger.get("run_attempt"):
+                      stop("Trigger belongs to an older attempt.")
+                  rid, attempt = latest["id"], latest["run_attempt"]
+                  pages = get(f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100", paginate=True)
+                  run_jobs = [j for page in pages for j in page["jobs"]]
+                  if wid == 393517739:
+                      inactive = validator_names["legacy" if handoff_mode == "native" else "native"]
+                      observed = [j for j in run_jobs if j.get("name") == inactive]
+                      if len(observed) != 1 or (observed[0].get("status"), observed[0].get("conclusion")) != ("completed", "skipped"):
+                          stop("Unexpected status for the inapplicable handoff validator.")
+                  for name in jobs_by_workflow[str(wid)]:
+                      hits = [j for j in run_jobs if j.get("name") == name]
+                      if len(hits) != 1 or hits[0].get("status") != "completed" or hits[0].get("conclusion") not in terminal:
+                          stop("A required job is missing, ambiguous or non-terminal.")
+                      job = hits[0]
+                      check_id = (job.get("check_run_url") or "").rsplit("/", 1)[-1]
+                      if not check_id.isdigit():
+                          stop("No authenticated check-run identity.")
+                      check = get(f"check-runs/{check_id}")
+                      if ((check.get("app") or {}).get("id") != actions_app or check.get("name") != name
+                              or check.get("conclusion") != job["conclusion"] or check.get("status") != "completed"
+                              or check.get("head_sha") not in (head, preview)):
+                          stop("Job does not match authenticated check-run.")
+                      results.append([name, latest["conclusion"], job["conclusion"], rid, attempt, job["id"]])
+              return results
+          results = collect_current_results()
           if not any(r[3] == trigger.get("id") and r[4] == trigger.get("run_attempt") for r in results):
               stop("Wake-up event is not from the selected current CI set.")
           receipt = hashlib.sha256(json.dumps([repo, number, head, base, preview, results], separators=(",", ":")).encode()).hexdigest()
@@ -161,10 +167,13 @@ jobs:
           comments = get(f"issues/{number}/comments?per_page=100", paginate=True)
           if any((c.get("user") or {}).get("login") == "github-actions[bot]" and marker in c.get("body", "") for page in comments for c in page):
               stop("Already published.")
+          if collect_current_results() != results:
+              stop("CI changed during reconciliation.")
           if not eligible(get(f"pulls/{number}")):
               stop("PR changed during reconciliation.")
           overall = "sucesso técnico" if all(r[1] == r[2] == "success" for r in results) else "terminou com ressalva ou falha"
           body = [marker, f"CI técnica: {overall} • HEAD {head} • base {base}", "", "Aviso informativo. Não certifica handoff, auditoria ou merge."]
+          body.append("- Auditoria independente: não aferida por este aviso; consulte os checks da PR.")
           if handoff_mode is not None:
               body.append(f"- Validador aplicável na base: **{handoff_mode}**; alternativa ignorada por política.")
           for name, workflow_state, job_state, rid, attempt, jid in results:
