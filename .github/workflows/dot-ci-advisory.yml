@@ -1,0 +1,116 @@
+name: Dot CI advisory notification
+on:
+  workflow_run:
+    workflows: ["Validate skills","Validate GitHub Audit MCP","Collect and certify exact-SHA handoff"]
+    types: [completed]
+permissions:
+  actions: read
+  checks: read
+  contents: read
+  pull-requests: write
+concurrency:
+  group: dot-ci-pr-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+jobs:
+  advisory:
+    if: github.repository == 'crgasparoto-br/skill' && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Notify only a proven terminal CI set
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, sys
+          repo = "crgasparoto-br/skill"
+          projects = {"develop":[364667575,380184465,393517739],"main":[364667575]}
+          jobs_by_workflow = {"364667575":["Structure and tests"],"380184465":["Offline authorization tests"],"393517739":["collect / Collect exact-SHA technical evidence","collect / Require certified semantic handoff (exact SHA)"]}
+          label = "dot-ci-notify"
+          actions_app = 15368
+          def get(path, *, paginate=False):
+              cmd = ["gh", "api", *(["--paginate", "--slurp"] if paginate else []), f"repos/{repo}/{path}"]
+              return json.loads(subprocess.check_output(cmd, text=True, timeout=20))
+          def stop(reason):
+              print(reason)
+              sys.exit(0)
+          def sha(v):
+              return isinstance(v, str) and re.fullmatch(r"[0-9a-f]{40}", v)
+          def matches(pr, number, head, base):
+              return (pr.get("number") == number and (pr.get("head") or {}).get("sha") == head
+                      and (pr.get("base") or {}).get("sha") == base)
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+              event = json.load(f)
+          trigger = event["workflow_run"]
+          linked = trigger.get("pull_requests") or []
+          if event.get("action") != "completed" or len(linked) != 1:
+              stop("No unique PR association.")
+          number = linked[0]["number"]
+          head = trigger.get("head_sha")
+          if not isinstance(number, int) or number < 1 or not sha(head):
+              stop("Invalid PR or commit identity.")
+          pr = get(f"pulls/{number}")
+          base = pr["base"].get("sha")
+          base_ref = pr["base"].get("ref")
+          preview = pr.get("merge_commit_sha")
+          def eligible(current):
+              return (current.get("state") == "open" and not current.get("draft")
+                      and matches(current, number, head, base)
+                      and current["base"].get("ref") == base_ref
+                      and current.get("merge_commit_sha") == preview
+                      and (current["head"].get("repo") or {}).get("full_name") == repo
+                      and (current["base"].get("repo") or {}).get("full_name") == repo
+                      and any(x.get("name") == label for x in current.get("labels", [])))
+          if base_ref not in projects or not sha(base) or not sha(preview) or not eligible(pr):
+              stop("PR not currently opted-in or its identity is unsettled.")
+          if trigger.get("workflow_id") not in projects[base_ref] or not matches(linked[0], number, head, base):
+              stop("Workflow or commit context does not match current PR.")
+          if [p["sha"] for p in get(f"git/commits/{preview}").get("parents", [])] != [base, head]:
+              stop("Preview does not represent current base and HEAD.")
+          results = []
+          terminal = {"success", "failure", "cancelled", "skipped", "timed_out", "neutral", "action_required", "stale", "startup_failure"}
+          for wid in projects[base_ref]:
+              pages = get(f"actions/workflows/{wid}/runs?head_sha={head}&event=pull_request&per_page=100", paginate=True)
+              runs = [r for page in pages for r in page["workflow_runs"]
+                      if r.get("workflow_id") == wid and r.get("head_sha") == head
+                      and (r.get("head_repository") or {}).get("full_name") == repo
+                      and len(r.get("pull_requests") or []) == 1
+                      and matches(r["pull_requests"][0], number, head, base)]
+              if not runs:
+                  stop("A technical workflow has not appeared for this exact context.")
+              latest = max(runs, key=lambda r: (r["run_number"], r["run_attempt"]))
+              if latest.get("status") != "completed" or latest.get("conclusion") not in terminal:
+                  stop("Latest workflow attempt is not terminal.")
+              if latest["id"] == trigger.get("id") and latest["run_attempt"] != trigger.get("run_attempt"):
+                  stop("Trigger belongs to an older attempt.")
+              rid, attempt = latest["id"], latest["run_attempt"]
+              pages = get(f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100", paginate=True)
+              for name in jobs_by_workflow[str(wid)]:
+                  hits = [j for page in pages for j in page["jobs"] if j.get("name") == name]
+                  if len(hits) != 1 or hits[0].get("status") != "completed" or hits[0].get("conclusion") not in terminal:
+                      stop("A required job is missing, ambiguous or non-terminal.")
+                  job = hits[0]
+                  check_id = (job.get("check_run_url") or "").rsplit("/", 1)[-1]
+                  if not check_id.isdigit():
+                      stop("No authenticated check-run identity.")
+                  check = get(f"check-runs/{check_id}")
+                  if ((check.get("app") or {}).get("id") != actions_app or check.get("name") != name
+                          or check.get("conclusion") != job["conclusion"] or check.get("status") != "completed"
+                          or check.get("head_sha") not in (head, preview)):
+                      stop("Job does not match authenticated check-run.")
+                  results.append([name, latest["conclusion"], job["conclusion"], rid, attempt, job["id"]])
+          if not any(r[3] == trigger.get("id") and r[4] == trigger.get("run_attempt") for r in results):
+              stop("Wake-up event is not from the selected current CI set.")
+          receipt = hashlib.sha256(json.dumps([repo, number, head, base, preview, results], separators=(",", ":")).encode()).hexdigest()
+          marker = f"<!-- dot-ci-advisory:v1:{receipt} -->"
+          comments = get(f"issues/{number}/comments?per_page=100", paginate=True)
+          if any((c.get("user") or {}).get("login") == "github-actions[bot]" and marker in c.get("body", "") for page in comments for c in page):
+              stop("Already published.")
+          if not eligible(get(f"pulls/{number}")):
+              stop("PR changed during reconciliation.")
+          overall = "sucesso técnico" if all(r[1] == r[2] == "success" for r in results) else "terminou com ressalva ou falha"
+          body = [marker, f"CI técnica: {overall} • HEAD {head} • base {base}", "", "Aviso informativo. Não certifica handoff, auditoria ou merge."]
+          for name, workflow_state, job_state, rid, attempt, jid in results:
+              body.append(f"- {name}: **{job_state}** (workflow: {workflow_state}, tentativa {attempt}) — https://github.com/{repo}/actions/runs/{rid}/job/{jid}")
+          subprocess.run(["gh", "api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "-f", "body=" + "\n".join(body), "--jq", ".html_url"], check=True, timeout=20)
+          PY
