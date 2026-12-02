@@ -10,6 +10,7 @@ from xml.etree import ElementTree as ET
 import pytest
 from bind_grounding_execution import PENDING_REASON, bind_grounding_execution
 from build_test_candidate_index import collect, collect_with_runner_execution, passed_case_ids
+from collect_runner_grounding_execution import node_dockerfile
 from produce_actions_handoff_evidence import collect_exact_tests
 from publish_actions_handoff import verify_published_runner_index
 from runner_grounding_execution import (
@@ -19,6 +20,25 @@ from runner_grounding_execution import (
     require_runner_binding,
     verify_runner_proof,
 )
+
+
+@pytest.mark.parametrize(("manager", "version", "install"), [
+    ("npm", "10.9.2", "npm ci --ignore-scripts"),
+    ("pnpm", "10.0.0", "pnpm install --frozen-lockfile --ignore-scripts"),
+])
+def test_node_dockerfile_grants_sandbox_user_writable_dependency_workspace(manager, version, install):
+    recipe = node_dockerfile({
+        "node_image": "node@sha256:" + "a" * 64,
+        "package_manager": manager,
+        "package_manager_version": version,
+    }).splitlines()
+    workspace = recipe.index("WORKDIR /source")
+    owner = recipe.index("RUN chown 65534:65534 /source")
+    copy = recipe.index("COPY --chown=65534:65534 source /source/")
+    sandbox = recipe.index("USER 65534:65534")
+    dependency_install = next(index for index, line in enumerate(recipe) if install in line)
+    assert workspace < owner < copy < sandbox < dependency_install
+    assert [line for line in recipe[sandbox:] if line.startswith("USER ")] == ["USER 65534:65534"]
 
 
 def git(root, *args):
