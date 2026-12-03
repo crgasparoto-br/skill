@@ -63,12 +63,21 @@ jobs:
             python -IB scripts/dispatch_session_review.py --repo "$REPOSITORY" \
               --event "$GITHUB_EVENT_PATH" --pinned "$GITHUB_WORKSPACE/.trusted-develop-parity" --packet-root "$PACKET_ROOT"
           }
+          capture_collection() {
+            if [[ -n "${COLLECTION_LOG:-}" ]]; then
+              collect_packet 2>&1 | tee "$COLLECTION_LOG"
+            else
+              collect_packet
+            fi
+          }
           set -o pipefail
-          if collect_packet 2>&1 | tee "$COLLECTION_LOG"; then
-            printf 'state=ready\n' >> "$GITHUB_OUTPUT"
+          if capture_collection; then
+            if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+              printf 'state=ready\n' >> "$GITHUB_OUTPUT"
+            fi
           else
             code=$?
-            if [[ "$GITHUB_EVENT_NAME" == workflow_run && "$code" == 75 ]]; then
+            if [[ "${GITHUB_EVENT_NAME:-}" == workflow_run && "$code" == 75 ]]; then
               printf 'state=deferred\n' >> "$GITHUB_OUTPUT"
               printf '%s\n' '## Advisory audit packet preflight' '' \
                 'Required exact-SHA evidence is not ready. No neutral packet was uploaded.' \
