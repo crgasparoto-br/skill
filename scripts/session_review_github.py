@@ -239,9 +239,10 @@ def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, un
     sys.path.insert(0, str(root / "entregar-issue/scripts"))
     from build_test_candidate_index import collect
     if base_ref == "main":
-        from run_main_evidence_tests import require_receipt
+        from run_main_evidence_tests import authenticated_test_targets, require_receipt, require_recorded_lane
 
-        require_receipt(directory, head)
+        main_targets = authenticated_test_targets(repo, head, api)
+        require_receipt(directory, head, targets=main_targets)
     event = authenticated_certificate_event(identity)
     recorded_raw = (directory / "certification-event.json").read_bytes()
     recorded = strict_json(recorded_raw.decode())
@@ -275,13 +276,16 @@ def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, un
     require(preflight["identity"]["issue_number"] == identity["issue"]
             and preflight["identity"]["base_sha"] == base, "certificate issue/base mismatch")
     require(preflight["source"]["issue_body_sha256"] == identity["issue_sha256"], "canonical issue changed since certification")
-    facts = json.loads((directory / "test-execution-facts.json").read_bytes())
+    facts_raw = (directory / "test-execution-facts.json").read_bytes()
+    facts = strict_json(facts_raw.decode()) if base_ref == "main" else json.loads(facts_raw)
     require(facts.get("subject_sha") == head and facts.get("verification") == "passed"
             and facts.get("execution", {}).get("exit_code") == 0, "test execution not proven")
     require(digest((directory / "pytest-exact-head.log").read_bytes()) == facts["execution"]["log_sha256"], "test log digest mismatch")
     junit = directory / "pytest-exact-head.xml"
     require(not any(marker in junit.read_bytes().upper() for marker in (b"<!DOCTYPE", b"<!ENTITY")), "unsafe JUnit XML")
     index = collect(junit, head)
+    if base_ref == "main":
+        require_recorded_lane(facts, index, head, main_targets)
     require(index["counts"]["failure"] == 0 and index["counts"]["error"] == 0, "JUnit contains failing tests")
     if mode == "native-github-audit":
         require(index["counts"]["skipped"] == 0, "native JUnit contains skipped controls")
