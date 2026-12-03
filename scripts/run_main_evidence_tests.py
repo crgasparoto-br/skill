@@ -46,6 +46,12 @@ M1_TEST_TARGETS = (
     "tests/test_external_homologation_documentation.py",
 )
 EXTENDED_TEST_TARGETS = TEST_TARGETS + M1_TEST_TARGETS
+# Pytest uses a class-qualified JUnit classname for the documentation unittest suite.
+_M1_JUNIT_CLASSNAMES = {
+    "tests/test_external_homologation_documentation.py": frozenset({
+        "tests.test_external_homologation_documentation.TestExternalHomologationDocumentation",
+    }),
+}
 
 
 def test_command(targets: tuple[str, ...]) -> str:
@@ -367,7 +373,8 @@ def require_recorded_lane(facts: dict, index: dict, head: str, targets: tuple[st
                     suites.add(suite)
         for name in M1_TEST_TARGETS:
             suite = Path(name).stem
-            if suite not in suites and f"tests.{suite}" not in suites:
+            accepted = {suite, f"tests.{suite}"} | _M1_JUNIT_CLASSNAMES.get(name, frozenset())
+            if suites.isdisjoint(accepted):
                 raise ValueError("protected M1 control inventory omits a required suite")
 
 
