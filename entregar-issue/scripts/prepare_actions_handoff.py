@@ -412,6 +412,10 @@ def certify(args: argparse.Namespace) -> None:
             builder.extend(["--previous-audit-escape-closure", str(resolved["previous_audit_escape_closure"])])
         else:
             audit_report = _load_record(resolved["audit_source_result"])
+            if "head_sha" not in audit_report:
+                raise ValueError(
+                    "first-escape proof requires exact previous audited SHA; audit-source envelope missing: head_sha"
+                )
             audited_sha = audit_report.get("head_sha")
             if not isinstance(audited_sha, str) or len(audited_sha) != 40:
                 fail("first-escape proof requires exact previous audited SHA")
