@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import subprocess
 import sys
 from contextlib import nullcontext
@@ -41,6 +42,63 @@ def test_forced_network_privilege_and_mount_boundary(tmp_path):
     assert "test_semantic_mutation_saturation_gate.py" not in runner.TEST_COMMAND
 
 
+@pytest.mark.parametrize("layout", [
+    "absent", "both", "first-only", "second-only", "symlink", "directory", "hardlink", "parent-symlink",
+])
+def test_main_m1_lane_admits_only_exact_ordinary_pair(tmp_path, layout):
+    if layout == "parent-symlink":
+        other = tmp_path / "other"
+        other.mkdir()
+        (tmp_path / "tests").symlink_to(other, target_is_directory=True)
+    else:
+        (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_external_homologation_other.py").write_text("unrelated fixture")
+    first, second = (tmp_path / target for target in runner.M1_TEST_TARGETS)
+    if layout in {"both", "first-only", "symlink", "directory", "hardlink"}:
+        first.write_text("fixture")
+    if layout in {"both", "second-only"}:
+        second.write_text("fixture")
+    elif layout == "symlink":
+        second.symlink_to(first)
+    elif layout == "directory":
+        second.mkdir()
+    elif layout == "hardlink":
+        second.hardlink_to(first)
+
+    if layout in {"absent", "both"}:
+        targets = runner.select_test_targets(tmp_path)
+        expected = runner.EXTENDED_TEST_TARGETS if layout == "both" else runner.TEST_TARGETS
+        assert targets == expected
+        args = runner.docker_args(*(tmp_path,) * 4, HEAD, targets=targets)
+        assert args[-1].endswith("exec " + runner.test_command(targets))
+        assert "test_external_homologation_other.py" not in args[-1]
+        assert all((name in args[-1]) == (layout == "both") for name in runner.M1_TEST_TARGETS)
+    else:
+        with pytest.raises(ValueError, match=r"protected (?:main|M1) test"):
+            runner.select_test_targets(tmp_path)
+
+
+def test_main_m1_receipt_must_match_the_independently_selected_lane(tmp_path):
+    (tmp_path / runner.LOG).write_bytes(b"test fixture")
+    (tmp_path / runner.XML).write_bytes(b"<testsuite/>")
+    receipt_file = tmp_path / "main-test-containment.json"
+    lane = runner.EXTENDED_TEST_TARGETS
+    extended = runner.receipt(tmp_path, HEAD, targets=lane)
+    assert extended["schema_version"] == 2
+    assert extended["command"] == runner.test_command(lane)
+    receipt_file.write_text(json.dumps(extended, sort_keys=True))
+    runner.require_receipt(tmp_path, HEAD, targets=lane)
+    with pytest.raises(ValueError, match="receipt differs"):
+        runner.require_receipt(tmp_path, HEAD)
+
+    legacy = runner.receipt(tmp_path, HEAD)
+    assert legacy["schema_version"] == 1 and "command" not in legacy
+    for invalid in (legacy, {**extended, "command": runner.TEST_COMMAND}, {**extended, "lane": list(lane[:-1])}):
+        receipt_file.write_text(json.dumps(invalid, sort_keys=True))
+        with pytest.raises(ValueError, match="receipt differs"):
+            runner.require_receipt(tmp_path, HEAD, targets=lane)
+
+
 @pytest.mark.parametrize("kind", ["ordinary", "symlink", "large"])
 def test_only_bounded_ordinary_result_crosses_boundary(tmp_path, monkeypatch, kind):
     source, destination = tmp_path / "result.xml", tmp_path / "host.xml"
@@ -60,24 +118,110 @@ def test_only_bounded_ordinary_result_crosses_boundary(tmp_path, monkeypatch, ki
         assert not destination.exists()
 
 
-@pytest.mark.parametrize("change", [None, "log", "lane", "number", "head", "missing"])
+@pytest.mark.parametrize("change", [None, "log", "lane", "number", "head", "missing",
+                                    "facts-command", "verify-head", "workflow-head", "wrong-workspace",
+                                    "M1-valid", "M1-downgrade", "M1-controls"])
 def test_host_receipt_validation_through_workflow_cli(tmp_path, change):
-    (tmp_path / runner.LOG).write_bytes(b"pytest fixture, not independent evidence")
-    (tmp_path / runner.XML).write_bytes(b"<testsuite/>")
-    metadata = runner.receipt(tmp_path, HEAD)
+    material = tmp_path / "material"
+    material.mkdir()
+    subprocess.run(["git", "init", "-q", str(material)], check=True)
+    wanted = runner.EXTENDED_TEST_TARGETS if str(change).startswith("M1-") else runner.TEST_TARGETS
+    if wanted == runner.EXTENDED_TEST_TARGETS:
+        (material / "tests").mkdir()
+        for target in runner.M1_TEST_TARGETS:
+            (material / target).write_text("fixture")
+        subprocess.run(["git", "-C", str(material), "add", "--", *runner.M1_TEST_TARGETS], check=True)
+    subprocess.run(["git", "-C", str(material), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "commit", "-q", "--allow-empty", "-m", "fixture"], check=True)
+    head = subprocess.check_output(["git", "-C", str(material), "rev-parse", "HEAD"], text=True).strip()
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    (evidence / runner.LOG).write_bytes(b"pytest fixture, not independent evidence")
+    (evidence / runner.XML).write_bytes(b"<testsuite/>")
+    metadata = runner.receipt(evidence, head, targets=wanted)
     if change == "log":
-        (tmp_path / runner.LOG).write_bytes(b"different")
+        (evidence / runner.LOG).write_bytes(b"different")
     elif change == "lane":
         metadata["lane"] = ["different"]
     elif change == "number":
         metadata["exit_code"] = 0.0
     elif change == "head":
         metadata["material_head_sha"] = "3" * 40
+    elif change == "M1-downgrade":
+        metadata = runner.receipt(evidence, head)
     if change != "missing":
-        (tmp_path / "main-test-containment.json").write_text(json.dumps(metadata, sort_keys=True), encoding="utf-8")
-    command = [sys.executable, "-I", str(SCRIPT), "--head", HEAD, "--evidence", str(tmp_path), "--verify"]
-    observed = subprocess.run(command, capture_output=True, text=True, check=False)
-    assert observed.returncode == (0 if change is None else 2)
+        (evidence / "main-test-containment.json").write_text(json.dumps(metadata, sort_keys=True), encoding="utf-8")
+
+    observed_head = "4" * 40 if change == "verify-head" else head
+    workspace = tmp_path / "missing" if change == "wrong-workspace" else tmp_path
+    workflow_head = "5" * 40 if change == "workflow-head" else head
+    env = {**os.environ, "GITHUB_WORKSPACE": str(workspace), "MATERIAL_SHA": workflow_head}
+    # Keep the exact runpy and verify entrypoints of installed main-native-evidence.yml.
+    exported = 'import runpy,sys; print(runpy.run_path(sys.argv[1])["TEST_COMMAND"])'
+    record = subprocess.run([sys.executable, "-I", "-c", exported, str(SCRIPT)],
+                            env=env, capture_output=True, text=True, check=False)
+    if change in {"workflow-head", "wrong-workspace"}:
+        assert record.returncode != 0
+    else:
+        assert record.returncode == 0 and record.stdout.strip() == runner.test_command(wanted)
+    command = "different" if change == "facts-command" else record.stdout.strip()
+    (evidence / "test-execution-facts.json").write_text(json.dumps({
+        "subject_sha": head, "execution": {"command": command},
+    }))
+    accepted = runner.M1_TEST_TARGETS if wanted == runner.EXTENDED_TEST_TARGETS else ()
+    if change == "M1-controls":
+        accepted = accepted[:1]
+    (evidence / "test-candidate-index.json").write_text(json.dumps({
+        "subject_sha": head,
+        "tests": [{"id": f"tests.{Path(item).stem}::test_fixture", "status": "passed"} for item in accepted],
+    }))
+    common = [sys.executable, "-I", str(SCRIPT), "--head", observed_head, "--evidence", str(evidence)]
+    observed = subprocess.run([*common, "--verify"], env=env, capture_output=True, text=True, check=False)
+    assert observed.returncode == (0 if change in {None, "M1-valid"} else 2)
+
+
+@pytest.mark.parametrize("case", ["absent", "both", "partial", "duplicate", "truncated", "wrong-tree",
+                                  "wrong-commit", "symlink", "gitlink", "unsafe-tests", "not-a-list"])
+def test_authenticated_main_m1_lane_uses_only_complete_exact_git_inventory(case):
+    root_sha, tests_sha, blob_sha = "2" * 40, "3" * 40, "4" * 40
+    names = [Path(name).name for name in runner.M1_TEST_TARGETS]
+    suite_entries = [{"path": name, "type": "blob", "mode": "100644", "sha": blob_sha} for name in names]
+    if case == "absent":
+        suite_entries = [{"path": "test_external_homologation_extra.py", "type": "blob",
+                          "mode": "100644", "sha": blob_sha}]
+    elif case == "partial":
+        suite_entries.pop()
+    elif case == "duplicate":
+        suite_entries.append(suite_entries[0])
+    elif case == "symlink":
+        suite_entries[0]["mode"] = "120000"
+    elif case == "gitlink":
+        suite_entries[0].update(type="commit", mode="160000")
+    tests = {"path": "tests", "type": "tree", "mode": "040000", "sha": tests_sha}
+    if case == "unsafe-tests":
+        tests.update(type="blob", mode="120000")
+    repo = "/repos/team/skill"
+    answers = {
+        f"{repo}/git/commits/{HEAD}": {"sha": "5" * 40 if case == "wrong-commit" else HEAD,
+                                      "tree": {"sha": root_sha}},
+        f"{repo}/git/trees/{root_sha}": {"sha": root_sha, "truncated": False, "tree": [tests]},
+        f"{repo}/git/trees/{tests_sha}": {"sha": "5" * 40 if case == "wrong-tree" else tests_sha,
+                                        "truncated": case == "truncated",
+                                        "tree": None if case == "not-a-list" else suite_entries},
+    }
+    paths = []
+
+    def api(path):
+        paths.append(path)
+        return answers[path]
+
+    if case in {"absent", "both"}:
+        selected = runner.authenticated_test_targets("team/skill", HEAD, api)
+        assert selected == (runner.EXTENDED_TEST_TARGETS if case == "both" else runner.TEST_TARGETS)
+        assert paths == list(answers)
+    else:
+        with pytest.raises(ValueError, match=r"protected (?:main|M1)"):
+            runner.authenticated_test_targets("team/skill", HEAD, api)
 
 
 @pytest.mark.parametrize("state", ["exact", "failed", "oom", "launcher"])

@@ -146,6 +146,13 @@ def test_main_workflow_isolated_and_never_a_release_or_review_issuer():
     assert verify["needs"] == "collect"
     assert all("python -m pytest" not in step.get("run", "") for step in verify["steps"])
     assert any("--verify --head" in step.get("run", "") for step in verify["steps"])
+    collect = current["jobs"]["collect"]
+    assert collect["env"]["MATERIAL_SHA"] == "${{ github.event.pull_request.head.sha }}"
+    assert any('runpy.run_path(sys.argv[1])["TEST_COMMAND"]' in step.get("run", "")
+               and '--test-command "$command"' in step.get("run", "") for step in collect["steps"])
+    assert any(step.get("with", {}).get("path") == "material"
+               and step["with"].get("ref") == "${{ github.event.pull_request.head.sha }}"
+               for step in verify["steps"])
     for key, prefix in (("verify", "trusted-main-validator"), ("collect", "trusted-main-tooling")):
         steps = current["jobs"][key]["steps"]
         trusted = next(step["with"] for step in steps if step.get("with", {}).get("path") == prefix)
@@ -157,7 +164,8 @@ def test_main_workflow_isolated_and_never_a_release_or_review_issuer():
     assert load("handoff-evidence.yml")["on"]["pull_request"]["branches"] == ["develop"]
 
 
-@pytest.mark.parametrize("field", [None, "base_ref", "legacy_handoff_required", "contract.path"])
+@pytest.mark.parametrize("field", [None, "base_ref", "legacy_handoff_required", "contract.path",
+                                   "m1-valid", "m1-downgrade", "m1-missing-control", "m1-wrong-command"])
 def test_main_revalidates_artifact_policy_independently(tmp_path, monkeypatch, field):
     sys.path.insert(0, str(TOOL.parent))
     candidate_index = importlib.import_module("build_test_candidate_index")
@@ -171,15 +179,23 @@ def test_main_revalidates_artifact_policy_independently(tmp_path, monkeypatch, f
                   "observed_at_sha": base, "legacy_handoff_policy": "forbidden"}}
     if field == "contract.path":
         record["contract"]["path"] = DEVELOP
-    elif field:
+    elif field in {"base_ref", "legacy_handoff_required"}:
         record[field] = "develop"
     event = {"repository": {"full_name": REPOSITORY},
              "pull_request": {"merge_commit_sha": preview}}
     log = b"one control passed"
     junit = tmp_path / "pytest-exact-head.xml"
-    junit.write_bytes(b'<testsuite><testcase classname="module" name="test_control"/></testsuite>')
-    (tmp_path / "pytest-exact-head.log").write_bytes(log)
     isolation = importlib.import_module("run_main_evidence_tests")
+    m1 = str(field).startswith("m1-")
+    lane = isolation.EXTENDED_TEST_TARGETS if m1 else isolation.TEST_TARGETS
+    suites = [Path(name).stem for name in isolation.M1_TEST_TARGETS]
+    reported = suites[:1] if field == "m1-missing-control" else suites if m1 else []
+    xml = '<testsuite><testcase classname="module" name="test_control"/>'
+    xml += "".join(f'<testcase classname="tests.{suite}" name="test_control"/>' for suite in reported)
+    junit.write_bytes((xml + "</testsuite>").encode())
+    (tmp_path / "pytest-exact-head.log").write_bytes(log)
+    receipt_lane = isolation.TEST_TARGETS if field == "m1-downgrade" else lane
+    recorded_command = isolation.TEST_COMMAND if field == "m1-wrong-command" else isolation.test_command(lane)
     blob = io.BytesIO()
     with zipfile.ZipFile(blob, "w") as package:
         payload = {
@@ -189,9 +205,10 @@ def test_main_revalidates_artifact_policy_independently(tmp_path, monkeypatch, f
                 "source": {"issue_body_sha256": issue_hash}},
             "test-execution-facts.json": {
                 "subject_sha": head, "verification": "passed",
-                "execution": {"exit_code": 0, "log_sha256": hashlib.sha256(log).hexdigest()}},
+                "execution": {"exit_code": 0, "log_sha256": hashlib.sha256(log).hexdigest(),
+                              "command": recorded_command}},
             "test-candidate-index.json": candidate_index.collect(junit, head),
-            "main-test-containment.json": isolation.receipt(tmp_path, head),
+            "main-test-containment.json": isolation.receipt(tmp_path, head, targets=receipt_lane),
         }
         for name, data in payload.items():
             package.writestr(name, json.dumps(data, sort_keys=True))
@@ -209,6 +226,17 @@ def test_main_revalidates_artifact_policy_independently(tmp_path, monkeypatch, f
     def api(path, *, binary=False):
         if path == f"/repos/{REPOSITORY}/actions/artifacts/71/zip" and binary:
             return raw
+        root_tree, tests_tree, blob_sha = "3" * 40, "4" * 40, "5" * 40
+        if path == f"/repos/{REPOSITORY}/git/commits/{head}":
+            return {"sha": head, "tree": {"sha": root_tree}}
+        if path == f"/repos/{REPOSITORY}/git/trees/{root_tree}":
+            return {"sha": root_tree, "truncated": False,
+                    "tree": [{"path": "tests", "type": "tree", "mode": "040000", "sha": tests_tree}]}
+        if path == f"/repos/{REPOSITORY}/git/trees/{tests_tree}":
+            return {"sha": tests_tree, "truncated": False, "tree": [
+                {"path": f"{suite}.py", "type": "blob", "mode": "100644", "sha": blob_sha}
+                for suite in suites if m1
+            ]}
         assert path == f"/repos/{REPOSITORY}/actions/runs/25/artifacts?per_page=100"
         return {"artifacts": [artifact], "total_count": 1}
 
@@ -222,14 +250,22 @@ def test_main_revalidates_artifact_policy_independently(tmp_path, monkeypatch, f
             authenticated_preview_reconciliation=lambda *_: {"certified_sha": preview},
             root=ROOT, audit_transport={"mode": "native-github-audit", "contract_sha256": contract_hash})
 
-    if field:
-        with pytest.raises(ValueError, match="does not bind its protected main policy"):
+    rejected = {
+        "base_ref": "does not bind its protected main policy",
+        "legacy_handoff_required": "does not bind its protected main policy",
+        "contract.path": "does not bind its protected main policy",
+        "m1-downgrade": "receipt differs",
+        "m1-missing-control": "control inventory omits a required suite",
+        "m1-wrong-command": "recorded main command",
+    }
+    if field in rejected:
+        with pytest.raises(ValueError, match=rejected[field]):
             verify()
     else:
         metadata, tests = verify()
         assert metadata["artifact_id"] == 71
         assert metadata["audit_transport"] == "native-github-audit"
-        assert len(tests) == 1
+        assert len(tests) == (3 if m1 else 1)
 
 
 @pytest.mark.parametrize("base,linear", [("main", True), ("main", False), ("develop", False)])
