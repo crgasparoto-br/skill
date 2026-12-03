@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.technical_artifact_fixtures import legacy_run_records
 from tests.test_session_review_runner import runner
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "entregar-issue" / "scripts"))
@@ -138,9 +139,13 @@ def test_certified_evidence_checks_pretest_event_before_verifier(
         ]:
             out.writestr(name, data)
     raw = archive.getvalue()
-    runs = {"total_count": 1, "artifacts": [{
-        "id": 42, "expired": False, "name": f"handoff-evidence-10-{HEAD}",
-        "digest": "sha256:" + runner.digest(raw)}]}
+    artifact = {"id": 42, "expired": False, "name": f"handoff-evidence-10-{HEAD}",
+                "digest": "sha256:" + runner.digest(raw)}
+    check_metadata, origin, records = legacy_run_records(
+        identity, artifact, run=19, producer_id=22, verifier_id=21, check_id=17,
+        evidence_check=verify_independent_pr_audit.HANDOFF,
+    )
+
     def read(path, *, binary=False):
         if path.endswith("/pulls/10"):
             return pr
@@ -154,8 +159,8 @@ def test_certified_evidence_checks_pretest_event_before_verifier(
                                   "certificate-preview-reversed-parent"}
             return {"sha": "d" * 40, "parents": parents,
                     "tree": {"sha": ("1" if accepted else "f") * 40}}
-        if path.endswith("/actions/runs/19/artifacts?per_page=100"):
-            return runs
+        if path in records and not binary:
+            return records[path]
         if path.endswith("/actions/artifacts/42/zip") and binary:
             return raw
         raise AssertionError(f"unexpected GitHub read: {path}")
@@ -173,10 +178,8 @@ def test_certified_evidence_checks_pretest_event_before_verifier(
     monkeypatch.setattr(build_test_candidate_index, "collect",
                         lambda *_: {"counts": {"failure": 0, "error": 0},
                                     "tests": [{"id": "passed-case", "status": "passed"}]})
-    checks = {"check_runs": [{
-        "id": 17, "name": verify_independent_pr_audit.HANDOFF, "head_sha": HEAD,
-        "details_url": f"https://github.com/{REPO}/actions/runs/19/job/21",
-        "completed_at": "2026-10-28T00:00:00Z"}]}
+    checks = {"check_runs": [dict(check_metadata, id=17, name=verify_independent_pr_audit.HANDOFF,
+                                  completed_at="2026-10-28T00:00:00Z")]}
     success_cases = {None, "equivalent-preview", "certificate-preview-equivalent"}
     if tamper not in success_cases:
         with pytest.raises(ValueError, match="merge preview" if tamper in {
@@ -190,6 +193,7 @@ def test_certified_evidence_checks_pretest_event_before_verifier(
         expected["pull_request"]["merge_commit_sha"] = certificate_preview
         assert checked == [(expected, "develop")]
         assert metadata["artifact_id"] == 42
+        assert metadata["technical_evidence_origin"] == origin
         assert metadata["certified_handoff_preview_reconciliation"]["mode"] == (
             "equivalent-ordered-parents-and-tree" if tamper == "certificate-preview-equivalent" else "exact")
         assert metadata["certification_event_sha256"] == runner.digest(json.dumps(recorded).encode())
@@ -429,19 +433,19 @@ def test_native_session_review_uses_real_exact_sha_evidence_without_legacy_certi
                 "digest": "sha256:" + runner.digest(blob)}
     check_names = ["Structure and tests", "Offline authorization tests",
                    verify_independent_pr_audit.NATIVE_EVIDENCE]
+    check_metadata, origin, records = legacy_run_records(
+        identity, artifact, run=19, producer_id=22, verifier_id=21, check_id=3,
+        evidence_check=verify_independent_pr_audit.NATIVE_EVIDENCE,
+    )
     checks = {"total_count": 3, "check_runs": [
-        {"id": i + 1, "name": check_name, "head_sha": HEAD,
-         "status": "completed", "conclusion": (
-             "failure" if attack == "native-check-failed" and i == 2 else "success"),
-         "completed_at": "2026-11-19T00:00:00Z",
-         "details_url": f"https://github.com/{REPO}/actions/runs/19/job/21",
-         "app": {"id": 15368}}
+        dict(check_metadata, id=i + 1, name=check_name, completed_at="2026-11-19T00:00:00Z",
+             conclusion="failure" if attack == "native-check-failed" and i == 2 else "success")
         for i, check_name in enumerate(check_names)
     ]}
 
     def api(path, *, binary=False):
-        if path == f"/repos/{REPO}/actions/runs/19/artifacts?per_page=100":
-            return {"total_count": 1, "artifacts": [artifact]}
+        if path in records and not binary:
+            return records[path]
         if path == f"/repos/{REPO}/actions/artifacts/42/zip" and binary:
             return blob
         raise AssertionError(path)
@@ -459,6 +463,7 @@ def test_native_session_review_uses_real_exact_sha_evidence_without_legacy_certi
         assert metadata["audit_transport"] == "native-github-audit"
         assert metadata["native_contract_sha256"] == canonical_contract_sha
         assert metadata["technical_check_ids"] == [1, 2, 3]
+        assert metadata["technical_evidence_origin"] == origin
         assert "certified_handoff_preview_reconciliation" not in metadata
         assert len(passed) == (40000 if attack == "oversized-test-index" else 1)
     else:

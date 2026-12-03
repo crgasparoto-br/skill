@@ -198,6 +198,169 @@ def check_session_transport(base_ref: str, transport: dict) -> str:
     return name
 
 
+def _complete_inventory(response: dict, name: str) -> list[dict]:
+    require(isinstance(response, dict), f"{name} inventory must be an object")
+    rows = response.get(name)
+    count = response.get("total_count")
+    require(isinstance(rows, list) and type(count) is int and 0 <= count <= 100
+            and count == len(rows) and all(isinstance(row, dict) for row in rows),
+            f"{name} inventory unavailable or truncated")
+    ids = [row.get("id") for row in rows]
+    require(all(type(item) is int and item > 0 for item in ids) and len(ids) == len(set(ids)),
+            f"{name} inventory has invalid or duplicate identities")
+    return rows
+
+
+def _positive_integer(value: object) -> bool:
+    return type(value) is int and value > 0
+
+
+def technical_web_root() -> str:
+    return (os.environ.get("GITHUB_SERVER_URL") or "https://github.com").rstrip("/")
+
+
+def technical_api_root() -> str:
+    return (os.environ.get("GITHUB_API_URL") or "https://" + "api." + "github.com").rstrip("/")
+
+
+def _technical_run(repo, head, check, api):
+    url = check.get("details_url")
+    match = re.fullmatch(rf"{re.escape(technical_web_root())}/{re.escape(repo)}/actions/runs/([1-9][0-9]*)/job/([1-9][0-9]*)",
+                         url) if isinstance(url, str) else None
+    suite = check.get("check_suite")
+    app = check.get("app")
+    require(match is not None and _positive_integer(check.get("id")) and check.get("head_sha") == head
+            and isinstance(suite, dict) and _positive_integer(suite.get("id"))
+            and isinstance(app, dict) and app.get("id") == 15368
+            and check.get("status") == "completed" and check.get("conclusion") == "success",
+            "trusted technical check is missing or not successful")
+    run_id, verifier_id = (int(value) for value in match.groups())
+    endpoint = f"/repos/{repo}/actions/runs/{run_id}"
+    run = api(endpoint)
+    require(isinstance(run, dict), "trusted technical run must be an object")
+    repository = run.get("repository")
+    head_repository = run.get("head_repository")
+    attempt = run.get("run_attempt")
+    require(run.get("id") == run_id and run.get("check_suite_id") == suite["id"]
+            and run.get("event") == "pull_request" and run.get("head_sha") == head
+            and run.get("status") == "completed" and run.get("conclusion") == "success"
+            and _positive_integer(attempt)
+            and isinstance(repository, dict) and repository.get("full_name") == repo
+            and isinstance(head_repository, dict) and head_repository.get("full_name") == repo
+            and _positive_integer(repository.get("id")) and head_repository.get("id") == repository["id"],
+            "trusted technical run identity is unavailable")
+    repo_id = repository["id"]
+    return endpoint, run_id, attempt, verifier_id, repo_id
+
+
+def _producer_attempt(protected_origin, run_id, attempt, verifier_id):
+    if protected_origin is None:
+        require(attempt == 1, "legacy technical evidence has no authenticated producer attempt; rerun all technical jobs in a new workflow run")
+        producer_attempt = attempt
+    else:
+        require(isinstance(protected_origin, dict) and set(protected_origin) == {
+            "run_id", "run_attempt", "producer_attempt", "producer_job_id", "verifier_job_id", "artifact_id", "artifact_digest",
+        } and all(_positive_integer(protected_origin[k]) for k in protected_origin if k != "artifact_digest")
+            and protected_origin["run_id"] == run_id and protected_origin["run_attempt"] == attempt
+            and protected_origin["verifier_job_id"] == verifier_id and protected_origin["producer_attempt"] <= attempt,
+            "protected technical origin identifies another run, attempt or check job")
+
+        producer_attempt = protected_origin["producer_attempt"]
+    return producer_attempt
+
+
+def _exact_technical_jobs(api, endpoint, run_id, head, job_attempt):
+    jobs = _complete_inventory(api(f"{endpoint}/attempts/{job_attempt}/jobs?per_page=100"), "jobs")
+    require(all(job.get("run_id") == run_id and type(job.get("run_attempt")) is int
+                and job["run_attempt"] == job_attempt and job.get("head_sha") == head for job in jobs),
+            "technical job inventory has a foreign run, attempt or head")
+    return jobs
+
+
+def _technical_producer(api, endpoint, run_id, head, attempt, producer_attempt, verifier_id,
+                        repo, check, producer_name, upload_step, protected_origin):
+    jobs = _exact_technical_jobs(api, endpoint, run_id, head, attempt)
+    producer_jobs = jobs if producer_attempt == attempt else _exact_technical_jobs(api, endpoint, run_id, head, producer_attempt)
+    api_root = technical_api_root()
+    check_url = f"{api_root}/repos/{repo}/check-runs/{check['id']}"
+    validators = [job for job in jobs if job["id"] == verifier_id and job.get("name") == check.get("name")
+                  and job.get("check_run_url") == check_url
+                  and job.get("status") == "completed" and job.get("conclusion") == "success"]
+    producers = [job for job in producer_jobs if job.get("name") == producer_name]
+    require(len(validators) == 1 and len(producers) == 1 and verifier_id != producers[0]["id"],
+            "no unique verifier and producer in the exact technical attempt")
+    producer = producers[0]
+    steps = producer.get("steps")
+    uploads = ([step for step in steps if isinstance(step, dict) and step.get("name") == upload_step]
+               if isinstance(steps, list) else [])
+    require(producer.get("status") == "completed" and producer.get("conclusion") == "success"
+            and len(uploads) == 1 and uploads[0].get("status") == "completed"
+            and uploads[0].get("conclusion") == "success",
+            "trusted technical producer did not prove a successful upload")
+    if protected_origin is not None:
+        require(protected_origin["producer_job_id"] == producer["id"], "protected origin names another producer job")
+    return producer["id"]
+
+
+def _technical_zip(api, endpoint, repo, repo_id, run_id, head, number, producer_attempt, protected_origin):
+    name = f"handoff-evidence-{number}-{head}"
+    if protected_origin is not None:
+        name += f"-attempt-{producer_attempt}"
+    inventory = _complete_inventory(api(f"{endpoint}/artifacts?per_page=100"), "artifacts")
+    matches = [row for row in inventory if row.get("name") == name]
+    require(len(matches) == 1, "exact-SHA evidence artifact missing or ambiguous")
+    artifact = matches[0]
+    if protected_origin is not None:
+        require(artifact["id"] == protected_origin["artifact_id"]
+                and artifact.get("digest") == protected_origin["artifact_digest"],
+                "protected origin names another artifact or digest")
+
+    def exact_record(row: dict) -> dict:
+        require(isinstance(row, dict), "technical artifact record must be an object")
+        digest_value, producer_run = row.get("digest"), row.get("workflow_run")
+        require(type(row.get("id")) is int and row["id"] == artifact["id"] and row.get("name") == name
+                and row.get("expired") is False and isinstance(digest_value, str)
+                and re.fullmatch(r"sha256:[0-9a-f]{64}", digest_value)
+                and isinstance(producer_run, dict) and producer_run.get("id") == run_id
+                and producer_run.get("repository_id") == repo_id and producer_run.get("head_repository_id") == repo_id
+                and producer_run.get("head_sha") == head,
+                "technical artifact record does not match its protected identity")
+        return {key: row[key] for key in ("id", "name", "expired", "digest")}
+
+    readback = api(f"/repos/{repo}/actions/artifacts/{artifact['id']}")
+    require(exact_record(readback) == exact_record(artifact), "technical artifact changed between inventory and direct read")
+    return artifact
+
+
+def bind_technical_artifact(identity: dict, check: dict, api, *, protected_origin: dict | None = None) -> tuple[dict, dict]:
+    """Bind the already-authenticated exact technical check to its one upload.
+
+    For a legacy name the GitHub artifact record does not prove which retry
+    uploaded it. Refuse all multi-attempt legacy runs, even if only one ZIP
+    remains. The optional locator is for an independently authenticated,
+    protected uploader receipt; never supply it from a packet, PR, or reviewer.
+    No deployed caller supplies this locator until that receipt is installed.
+    """
+    repo = identity["repository"]
+    number, head, base_ref = identity["pull_request"], identity["head_sha"], identity["base_ref"]
+    route = {
+        "develop": ("collect / Collect exact-SHA technical evidence", "Upload evidence and blocking diagnostics"),
+        "main": ("Collect main technical tests", "Upload exact opaque technical evidence"),
+    }
+    require(base_ref in route, "unsupported technical evidence base")
+    producer_name, upload_step = route[base_ref]
+    endpoint, run_id, attempt, verifier_id, repo_id = _technical_run(repo, head, check, api)
+    producer_attempt = _producer_attempt(protected_origin, run_id, attempt, verifier_id)
+    producer_job_id = _technical_producer(
+        api, endpoint, run_id, head, attempt, producer_attempt, verifier_id,
+        repo, check, producer_name, upload_step, protected_origin,
+    )
+    artifact = _technical_zip(api, endpoint, repo, repo_id, run_id, head, number, producer_attempt, protected_origin)
+    locator = {"run_id": run_id, "run_attempt": attempt, "producer_attempt": producer_attempt, "producer_job_id": producer_job_id,
+               "verifier_job_id": verifier_id, "artifact_id": artifact["id"], "artifact_digest": artifact["digest"]}
+    return artifact, locator
+
+
 def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, unpack,
                        authenticated_certificate_event, authenticated_preview_reconciliation,
                        root: Path, audit_transport: dict | None = None) -> tuple[dict, set[str]]:
@@ -226,13 +389,7 @@ def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, un
                   and (base_ref != "main" or (c.get("app") or {}).get("id") == APP_ID)
                   and trust(evidence_check, c)]
     chosen = max(candidates, key=lambda c: c["id"])
-    run_id = int(re.search(r"/actions/runs/(\d+)/", chosen["details_url"])[1])
-    artifacts = api(f"/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100")
-    require(artifacts.get("total_count") == len(artifacts.get("artifacts", [])), "artifact inventory truncated")
-    name = f"handoff-evidence-{number}-{head}"
-    matches = [a for a in artifacts["artifacts"] if a.get("name") == name and not a.get("expired")]
-    require(len(matches) == 1, "exact-SHA evidence artifact missing or ambiguous")
-    artifact = matches[0]
+    artifact, technical_origin = bind_technical_artifact(identity, chosen, api)
     raw = api(f"/repos/{repo}/actions/artifacts/{artifact['id']}/zip", binary=True)
     require(artifact.get("digest") == "sha256:" + digest(raw), "artifact transport digest mismatch")
     unpack(raw, directory)
@@ -294,6 +451,7 @@ def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, un
                 "native_contract_sha256": audit_transport.get("contract_sha256"),
                 "technical_check_ids": sorted(c["id"] for c in checks["check_runs"] if c.get("name") in
                                              {"Structure and tests", "Offline authorization tests", evidence_check})}
+    metadata["technical_evidence_origin"] = technical_origin
     metadata["merge_preview_reconciliation"] = proof
     if certificate_reconciliation is not None:
         metadata["certified_handoff_preview_reconciliation"] = certificate_reconciliation
