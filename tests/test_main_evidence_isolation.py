@@ -149,3 +149,61 @@ def test_result_mount_cleanup_survives_rejected_probe(tmp_path, monkeypatch):
         pytest.fail("must not run material on an unbounded result filesystem")
     assert calls[0][0:5] == ["/usr/bin/sudo", "-n", "/usr/bin/mount", "-t", "tmpfs"]
     assert calls[1] == ["/usr/bin/sudo", "-n", "/usr/bin/umount", str(tmp_path)]
+
+
+AUDITOR_MANIFEST_NAMES = ("requirements.txt", "requirements-dev.txt")
+
+
+def _prepare_auditor_lock_case(tmp_path):
+    tool = importlib.import_module("validate_dependency_locks")
+    directory = tmp_path / "auditar-issue"
+    directory.mkdir()
+    for name in AUDITOR_MANIFEST_NAMES:
+        for filename in (name, name.replace(".txt", ".lock.txt")):
+            path = ROOT / "auditar-issue" / filename
+            (directory / filename).write_bytes(path.read_bytes())
+    return tool, directory
+
+
+def test_candidate_auditor_locks_validate_and_share_cryptography_wheel(tmp_path):
+    tool, directory = _prepare_auditor_lock_case(tmp_path)
+    results = []
+    for name in AUDITOR_MANIFEST_NAMES:
+        assert tool.validate_manifest(tmp_path, directory / name) == []
+        lock = directory / name.replace(".txt", ".lock.txt")
+        entries, faults = tool.parse_lock(lock.read_text(encoding="utf-8"))
+        assert faults == []
+        pin = entries["cryptography"]
+        results.append((pin["version"], pin["artifact"], pin["hashes"]))
+    assert results[0] == results[1]
+    assert len(results[0][2]) == 1
+
+
+def test_candidate_auditor_lock_validation_rejects_mismatched_wheel(tmp_path):
+    tool, directory = _prepare_auditor_lock_case(tmp_path)
+    lock = directory / "requirements-dev.lock.txt"
+    prior = lock.read_text(encoding="utf-8")
+    pin = tool.parse_lock(prior)[0]["cryptography"]
+    wrong_name = pin["artifact"].replace("cryptography-" + pin["version"],
+                                         "cryptography-0.0.0", 1)
+    assert wrong_name != pin["artifact"]
+    lock.write_text(prior.replace(pin["artifact"], wrong_name, 1), encoding="utf-8")
+    issues = tool.validate_manifest(tmp_path, directory / "requirements-dev.txt")
+    assert any("cryptography" in e and "artefato incompativel" in e for e in issues)
+    assert tool.validate_manifest(tmp_path, directory / "requirements.txt") == []
+
+
+def test_candidate_auditor_lock_validation_preserves_rejection_without_digest(tmp_path):
+    tool, directory = _prepare_auditor_lock_case(tmp_path)
+    lock = directory / "requirements.lock.txt"
+    prior = lock.read_text(encoding="utf-8")
+    pin = tool.parse_lock(prior)[0]["cryptography"]
+    release_line = "cryptography==" + pin["version"]
+    rows = prior.splitlines(keepends=True)
+    i = next(i for i, line in enumerate(rows) if line.startswith(release_line + " "))
+    assert "--hash=sha256:" in rows[i + 1]
+    rows[i:i + 2] = [release_line + "\n"]
+    lock.write_text("".join(rows), encoding="utf-8")
+    issues = tool.validate_manifest(tmp_path, directory / "requirements.txt")
+    assert any("cryptography sem hash sha256" in e for e in issues)
+    assert tool.validate_manifest(tmp_path, directory / "requirements-dev.txt") == []
