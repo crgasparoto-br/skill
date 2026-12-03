@@ -215,9 +215,17 @@ def _positive_integer(value: object) -> bool:
     return type(value) is int and value > 0
 
 
+def technical_web_root() -> str:
+    return (os.environ.get("GITHUB_SERVER_URL") or "https://github.com").rstrip("/")
+
+
+def technical_api_root() -> str:
+    return (os.environ.get("GITHUB_API_URL") or "https://" + "api." + "github.com").rstrip("/")
+
+
 def _technical_run(repo, head, check, api):
     url = check.get("details_url")
-    match = re.fullmatch(rf"https://github\.com/{re.escape(repo)}/actions/runs/([1-9][0-9]*)/job/([1-9][0-9]*)",
+    match = re.fullmatch(rf"{re.escape(technical_web_root())}/{re.escape(repo)}/actions/runs/([1-9][0-9]*)/job/([1-9][0-9]*)",
                          url) if isinstance(url, str) else None
     suite = check.get("check_suite")
     app = check.get("app")
@@ -273,7 +281,7 @@ def _technical_producer(api, endpoint, run_id, head, attempt, producer_attempt, 
                         repo, check, producer_name, upload_step, protected_origin):
     jobs = _exact_technical_jobs(api, endpoint, run_id, head, attempt)
     producer_jobs = jobs if producer_attempt == attempt else _exact_technical_jobs(api, endpoint, run_id, head, producer_attempt)
-    api_root = (os.environ.get("GITHUB_API_URL") or "https://" + "api." + "github.com").rstrip("/")
+    api_root = technical_api_root()
     check_url = f"{api_root}/repos/{repo}/check-runs/{check['id']}"
     validators = [job for job in jobs if job["id"] == verifier_id and job.get("name") == check.get("name")
                   and job.get("check_run_url") == check_url

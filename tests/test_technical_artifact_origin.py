@@ -44,7 +44,7 @@ def fixture(attempt=1, qualified=False, base="develop"):
             dict(common, id=producer_id, name=producer,
                  steps=[{"name": upload, "status": "completed", "conclusion": "success"}]),
             dict(common, id=verifier_id, name=verifier,
-                 check_run_url=f"https://api.github.com/repos/{REPO}/check-runs/{verifier_id}"),
+                 check_run_url=f"{runner.github_facts.technical_api_root()}/repos/{REPO}/check-runs/{verifier_id}"),
         ]))
         artifact_id, digest = ARTIFACTS[number]
         name = f"handoff-evidence-{PR}-{HEAD}"
@@ -58,7 +58,7 @@ def fixture(attempt=1, qualified=False, base="develop"):
     producer_id, verifier_id = JOBS[attempt]
     artifact_id, digest = ARTIFACTS[attempt]
     check = {"id": verifier_id, "name": verifier,
-             "details_url": f"https://github.com/{REPO}/actions/runs/{RUN}/job/{verifier_id}",
+             "details_url": f"{runner.github_facts.technical_web_root()}/{REPO}/actions/runs/{RUN}/job/{verifier_id}",
              "head_sha": HEAD, "status": "completed", "conclusion": "success",
              "app": {"id": 15368}, "check_suite": {"id": SUITE}}
     receipt = {"run_id": RUN, "run_attempt": attempt, "producer_attempt": attempt, "producer_job_id": producer_id,
@@ -134,7 +134,7 @@ def test_attempt_receipt_cannot_weaken_producer_or_artifact_checks(fault, patter
     elif fault == "foreign_run":
         rows[art_key]["workflow_run"]["id"] = RUN + 1
     elif fault == "bad_check_link":
-        jobs["jobs"][1]["check_run_url"] = f"https://api.github.com/repos/{REPO}/check-runs/1"
+        jobs["jobs"][1]["check_run_url"] = f"{runner.github_facts.technical_api_root()}/repos/{REPO}/check-runs/1"
     elif fault == "failed_uploader":
         jobs["jobs"][0]["steps"][0]["conclusion"] = "failure"
     elif fault == "missing_attempt_job":

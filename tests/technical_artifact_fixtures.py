@@ -1,6 +1,8 @@
 """Authenticated API response shapes shared by technical evidence fixtures."""
 from __future__ import annotations
 
+from tests.test_session_review_runner import runner
+
 
 def legacy_run_records(identity, artifact, *, run, verifier_id, producer_id, check_id, evidence_check):
     """Provide one official completed PR attempt and two independently read ZIP records."""
@@ -17,7 +19,7 @@ def legacy_run_records(identity, artifact, *, run, verifier_id, producer_id, che
     status = {"head_sha": head, "status": "completed", "conclusion": "success"}
     job = dict(status, run_id=run, run_attempt=1)
     check = dict(status, app={"id": 15368}, check_suite={"id": suite},
-                 details_url=f"https://github.com/{repo}/actions/runs/{run}/job/{verifier_id}")
+                 details_url=f"{runner.github_facts.technical_web_root()}/{repo}/actions/runs/{run}/job/{verifier_id}")
     origin = {"run_id": run, "run_attempt": 1, "producer_attempt": 1, "verifier_job_id": verifier_id, "producer_job_id": producer_id,
               "artifact_id": artifact["id"], "artifact_digest": artifact["digest"]}
     responses = {
@@ -27,7 +29,7 @@ def legacy_run_records(identity, artifact, *, run, verifier_id, producer_id, che
             dict(job, id=producer_id, name=uploader,
                  steps=[{"name": step, "status": "completed", "conclusion": "success"}]),
             dict(job, id=verifier_id, name=evidence_check,
-                 check_run_url=f"https://api.github.com/repos/{repo}/check-runs/{check_id}"),
+                 check_run_url=f"{runner.github_facts.technical_api_root()}/repos/{repo}/check-runs/{check_id}"),
         ]},
         f"{run_url}/artifacts?per_page=100": {"total_count": 1, "artifacts": [artifact]},
         f"/repos/{repo}/actions/artifacts/{artifact['id']}": dict(artifact, workflow_run=dict(artifact["workflow_run"])),
