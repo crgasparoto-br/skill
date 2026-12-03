@@ -49,15 +49,46 @@ jobs:
         with:
           python-version: "3.12"
       - name: Collect certified exact-SHA source without candidate execution
+        id: collect
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           PACKET_ROOT: ${{ runner.temp }}/audit-packet
-        run: >-
-          python -IB scripts/dispatch_session_review.py --repo "$REPOSITORY"
-          --event "$GITHUB_EVENT_PATH" --pinned "$GITHUB_WORKSPACE/.trusted-develop-parity" --packet-root "$PACKET_ROOT"
+          COLLECTION_LOG: ${{ runner.temp }}/audit-packet-collection.log
+        shell: bash
+        run: |
+          collect_packet() {
+            python -IB scripts/dispatch_session_review.py --repo "$REPOSITORY" \
+              --event "$GITHUB_EVENT_PATH" --pinned "$GITHUB_WORKSPACE/.trusted-develop-parity" --packet-root "$PACKET_ROOT"
+          }
+          capture_collection() {
+            if [[ -n "${COLLECTION_LOG:-}" ]]; then
+              collect_packet 2>&1 | tee "$COLLECTION_LOG"
+            else
+              collect_packet
+            fi
+          }
+          set -o pipefail
+          if capture_collection; then
+            if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+              printf 'state=ready\n' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            code=$?
+            if [[ "${GITHUB_EVENT_NAME:-}" == workflow_run && "$code" == 75 ]]; then
+              printf 'state=deferred\n' >> "$GITHUB_OUTPUT"
+              printf '%s\n' '## Advisory audit packet preflight' '' \
+                'Required exact-SHA evidence is not ready. No neutral packet was uploaded.' \
+                'After the required checks pass, request it with `/solverit-audit-packet`.' \
+                'No readiness or approval asserted.' >> "$GITHUB_STEP_SUMMARY"
+            else
+              exit "$code"
+            fi
+          fi
       - name: Upload neutral packet
+        if: ${{ steps.collect.outputs.state == 'ready' }}
+        id: neutral
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: neutral-independent-audit-packet
