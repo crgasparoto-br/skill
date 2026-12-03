@@ -198,6 +198,23 @@ def check_session_transport(base_ref: str, transport: dict) -> str:
     return name
 
 
+def _read_exact_evidence_artifact(
+    repo: str, number: int, head: str, check: dict, directory: Path, *, api, unpack,
+) -> dict:
+    """Read the single current artifact bound to the selected exact-SHA check."""
+    run_id = int(re.search(r"/actions/runs/(\d+)/", check["details_url"])[1])
+    artifacts = api(f"/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100")
+    require(artifacts.get("total_count") == len(artifacts.get("artifacts", [])), "artifact inventory truncated")
+    name = f"handoff-evidence-{number}-{head}"
+    matches = [a for a in artifacts["artifacts"] if a.get("name") == name and not a.get("expired")]
+    require(len(matches) == 1, "exact-SHA evidence artifact missing or ambiguous")
+    artifact = matches[0]
+    raw = api(f"/repos/{repo}/actions/artifacts/{artifact['id']}/zip", binary=True)
+    require(artifact.get("digest") == "sha256:" + digest(raw), "artifact transport digest mismatch")
+    unpack(raw, directory)
+    return artifact
+
+
 def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, unpack,
                        authenticated_certificate_event, authenticated_preview_reconciliation,
                        root: Path, audit_transport: dict | None = None) -> tuple[dict, set[str]]:
@@ -226,16 +243,7 @@ def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, un
                   and (base_ref != "main" or (c.get("app") or {}).get("id") == APP_ID)
                   and trust(evidence_check, c)]
     chosen = max(candidates, key=lambda c: c["id"])
-    run_id = int(re.search(r"/actions/runs/(\d+)/", chosen["details_url"])[1])
-    artifacts = api(f"/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100")
-    require(artifacts.get("total_count") == len(artifacts.get("artifacts", [])), "artifact inventory truncated")
-    name = f"handoff-evidence-{number}-{head}"
-    matches = [a for a in artifacts["artifacts"] if a.get("name") == name and not a.get("expired")]
-    require(len(matches) == 1, "exact-SHA evidence artifact missing or ambiguous")
-    artifact = matches[0]
-    raw = api(f"/repos/{repo}/actions/artifacts/{artifact['id']}/zip", binary=True)
-    require(artifact.get("digest") == "sha256:" + digest(raw), "artifact transport digest mismatch")
-    unpack(raw, directory)
+    artifact = _read_exact_evidence_artifact(repo, number, head, chosen, directory, api=api, unpack=unpack)
     sys.path.insert(0, str(root / "entregar-issue/scripts"))
     from build_test_candidate_index import collect
     if base_ref == "main":

@@ -74,7 +74,7 @@ def test_main_m1_lane_admits_only_exact_ordinary_pair(tmp_path, layout):
         assert "test_external_homologation_other.py" not in args[-1]
         assert all((name in args[-1]) == (layout == "both") for name in runner.M1_TEST_TARGETS)
     else:
-        with pytest.raises(ValueError, match="protected (?:main|M1) test"):
+        with pytest.raises(ValueError, match=r"protected (?:main|M1) test"):
             runner.select_test_targets(tmp_path)
 
 
@@ -220,7 +220,7 @@ def test_authenticated_main_m1_lane_uses_only_complete_exact_git_inventory(case)
         assert selected == (runner.EXTENDED_TEST_TARGETS if case == "both" else runner.TEST_TARGETS)
         assert paths == list(answers)
     else:
-        with pytest.raises(ValueError, match="protected (?:main|M1)"):
+        with pytest.raises(ValueError, match=r"protected (?:main|M1)"):
             runner.authenticated_test_targets("team/skill", HEAD, api)
 
 
