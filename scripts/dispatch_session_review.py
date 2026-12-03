@@ -307,6 +307,14 @@ def run_current(args) -> int:
         if not targets:
             print("BLOCK: no eligible PR for this packet request", file=sys.stderr)
             return 1
+        if "workflow_run" in event:
+            results = [runner.evaluate(args.repo, number, issue,
+                                       args.packet_root / f"pr-{number}" / "review-packet.json",
+                                       defer_pending_packet=True)
+                       for number, issue in targets]
+            # A pending target must not hide a failed target or upload a partial batch.
+            failed = [code for code in results if code not in {0, runner.PACKET_PENDING}]
+            return max(failed) if failed else max(results)
         return max(runner.evaluate(args.repo, number, issue,
                                    args.packet_root / f"pr-{number}" / "review-packet.json")
                    for number, issue in targets)
