@@ -206,3 +206,27 @@ def test_malformed_foreign_subject_is_unknown_not_absent(tmp_path, field, value)
     case = fixture_repo(tmp_path, old_root={"subject": subject, "escapes": [{"escape_id": "FOREIGN"}]})
     with pytest.raises(ValueError, match="subject identity is malformed"):
         proof(case)
+
+@pytest.mark.parametrize(("shape", "expected"), [
+    ("missing-top", r"audit-source envelope missing: head_sha, status"),
+    ("missing-scope", r"audit-source envelope missing: identity.issue_number, identity.pull_request_number"),
+    ("wrong-container", r"audit-source identity must be an object"),
+    ("wrong-value", r"audit-source values do not match the expected target or rejection"),
+])
+def test_rejected_source_explains_first_incompatible_envelope_without_echoing_values(tmp_path, shape, expected):
+    case = fixture_repo(tmp_path)
+    report = json.loads(case["source"].read_text(encoding="utf-8"))
+    if shape == "missing-top":
+        report["verdict"] = report.pop("status")
+        report.pop("head_sha")
+    elif shape == "missing-scope":
+        report["identity"].pop("issue_number")
+        report["identity"].pop("pull_request_number")
+    elif shape == "wrong-container":
+        report["identity"] = "private.example/sentinel"
+    else:
+        report["identity"]["repository"] = "private.example/sentinel"
+    case["source"].write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError, match=expected) as error:
+        proof(case)
+    assert "private.example/sentinel" not in str(error.value)

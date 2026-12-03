@@ -121,7 +121,18 @@ def verify_rejection_anchor(
         or report.get("status") != "rejected"
         or not str(report.get("rejection_id") or "").startswith("audit-rejection:")
     ):
-        raise ValueError("first-escape proof audited SHA, rejection or subject mismatch")
+        prefix = "first-escape proof audited SHA, rejection or subject mismatch"
+        required = {"head_sha", "status", "rejection_id", "identity"}
+        missing = required.difference(report)
+        identity_required = {"head_sha", "repository", "issue_number", "pull_request_number"}
+        if isinstance(identity, dict):
+            missing.update(f"identity.{field}" for field in identity_required.difference(identity))
+        if missing:
+            fields = ", ".join(sorted(missing))
+            raise ValueError(f"{prefix}; audit-source envelope missing: {fields}")
+        if not isinstance(identity, dict):
+            raise ValueError(f"{prefix}; audit-source identity must be an object")
+        raise ValueError(f"{prefix}; audit-source values do not match the expected target or rejection")
     git_run(repository, "cat-file", "-e", audited_sha + "^{commit}")
     git_run(repository, "cat-file", "-e", material_sha + "^{commit}")
     if git_run(repository, "rev-parse", "--is-shallow-repository").strip() != b"false":
