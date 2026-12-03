@@ -40,6 +40,8 @@ from verify_independent_pr_audit import RequiredChecksNotReadyError
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 32 * 1024 * 1024
+# Advisory packet-only result; not a session check conclusion.
+PACKET_PENDING = 75
 WORKFLOW = ".github/workflows/session-review.yml"
 # Both the emitter and its verification policy must already exist in trusted base.
 TRUSTED_PATHS = (WORKFLOW, POLICY_PATH, ".github/workflows/reusable-handoff.yml",
@@ -462,7 +464,7 @@ def publish_review_success(repo: str, sha: str, summary: str, receipt: dict,
 
 
 def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None = None,
-             preflight: tuple[str, int] | None = None) -> int:
+             preflight: tuple[str, int] | None = None, *, defer_pending_packet: bool = False) -> int:
     receipt = {"third_party_identity_proven": False}
     head = preflight[0] if preflight else None
     check_id = preflight[1] if preflight else None
@@ -557,6 +559,9 @@ def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None 
         return 0
     except RequiredChecksNotReadyError as exc:
         if packet_out:
+            if defer_pending_packet:
+                print(f"DEFERRED: {exc}; no neutral packet or readiness asserted", file=sys.stderr)
+                return PACKET_PENDING
             print(f"BLOCK: {type(exc).__name__}: {exc}", file=sys.stderr)
             return 2
         # begin_check already left the trusted exact-SHA check in progress. A

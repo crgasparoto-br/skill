@@ -89,15 +89,26 @@ def test_packet_request_requires_certified_same_repo_run_or_explicit_pr_comment(
     assert set(config["permissions"].values()) == {"read"}
 
 
-@pytest.mark.parametrize("targets,codes,expected", [
-    ([[10, 9], [11, 8]], [0, 0], 0),
-    ([[10, 9]], [2], 2),
-    ([], [], 1),
-], ids=["all-live-targets", "certificate-failure", "no-eligible-target"])
-def test_packet_shell_routes_live_targets_and_propagates_rejection(tmp_path, targets, codes, expected):
+@pytest.mark.parametrize("automatic,targets,codes,expected,state", [
+    (False, [[10, 9], [11, 8]], [0, 0], 0, "ready"),
+    (True, [[10, 9]], [0], 0, "ready"),
+    (True, [[10, 9]], [75], 0, "deferred"),
+    (True, [[10, 9], [11, 8]], [0, 75], 0, "deferred"),
+    (False, [[10, 9]], [75], 2, None),
+    (True, [[10, 9], [11, 8]], [75, 2], 2, None),
+    (True, [[10, 9]], [2], 2, None),
+    (False, [[10, 9]], [2], 2, None),
+    (False, [], [], 1, None),
+], ids=["all-live-targets", "automatic-ready", "automatic-pending", "partial-batch-deferred",
+        "manual-pending", "failure-is-not-a-deferral", "automatic-block", "manual-block", "no-target"])
+def test_packet_shell_routes_live_targets_and_propagates_rejection(
+    tmp_path, automatic, targets, codes, expected, state,
+):
     job = workflow("prepare-neutral-audit-packet.yml")["jobs"]["packet"]
     step = next(item for item in job["steps"] if "run" in item)
     assert "${{" not in step["run"]  # Event fields are data, never generated shell/code.
+    upload = next(item for item in job["steps"] if item.get("id") == "neutral")
+    assert upload["if"] == "${{ steps.collect.outputs.state == 'ready' }}"
     trusted = tmp_path / "trusted"
     scripts = trusted / "scripts"
     scripts.mkdir(parents=True)
@@ -105,35 +116,80 @@ def test_packet_shell_routes_live_targets_and_propagates_rejection(tmp_path, tar
         (ROOT / "scripts" / "dispatch_session_review.py").read_bytes())
     (scripts / "verify_session_review.py").write_text(
         "import json, os\n"
-        "from pathlib import Path\n"
+        "PACKET_PENDING = 75\n"
         "def api(*args, **kwargs):\n"
         "    raise AssertionError('unrelated packet may not contact the parity proof')\n"
         "pages = linked_issue = None\n"
         "def resolve_targets(repo, event):\n"
         "    assert repo == event['repository']['full_name']\n"
         "    return event['test_targets']\n"
-        "def evaluate(repo, number, issue, packet_out):\n"
+        "def evaluate(repo, number, issue, packet_out, *, defer_pending_packet=False):\n"
+        "    assert defer_pending_packet == (os.environ['GITHUB_EVENT_NAME'] == 'workflow_run')\n"
         "    assert packet_out.name == 'review-packet.json'\n"
-        "    packet_out.parent.mkdir(parents=True, exist_ok=True)\n"
-        "    packet_out.write_text(json.dumps({'repository':repo,'pull_request':number,'issue':issue}))\n"
-        "    return json.loads(os.environ['TEST_CODES'])[str(number)]\n"
+        "    code = json.loads(os.environ['TEST_CODES'])[str(number)]\n"
+        "    if code == 0:\n"
+        "        packet_out.parent.mkdir(parents=True, exist_ok=True)\n"
+        "        packet_out.write_text(json.dumps({'repository':repo,'pull_request':number,'issue':issue}))\n"
+        "    return code if code != 75 or defer_pending_packet else 2\n"
     )
-    event_path = tmp_path / "event.json"
-    event_path.write_text(json.dumps({
+    event = {
         "repository": {"full_name": "owner/repo"}, "test_targets": targets,
         "comment": {"body": "$(touch injected); python candidate/scripts/verify_session_review.py"},
         "inputs": {"ref": "candidate", "pull_request": "$(touch injected)"},
-    }))
-    packets = tmp_path / "packets"
+    }
+    if automatic:
+        event["workflow_run"] = {"event": "pull_request", "head_repository": {"full_name": "owner/repo"},
+                                 "path": ".github/workflows/handoff-evidence.yml"}
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps(event))
+    packets, output, log, summary = (tmp_path / name for name in ("packets", "output", "collection.log", "summary.md"))
     environment = os.environ.copy()
-    environment.update(REPOSITORY="owner/repo", GITHUB_EVENT_PATH=str(event_path), GITHUB_WORKSPACE=str(trusted),
-                       PACKET_ROOT=str(packets), TEST_CODES=json.dumps(dict(zip((str(x[0]) for x in targets), codes, strict=True))))
+    environment.update(
+        REPOSITORY="owner/repo", GITHUB_EVENT_PATH=str(event_path), GITHUB_WORKSPACE=str(trusted),
+        GITHUB_EVENT_NAME="workflow_run" if automatic else "issue_comment", GITHUB_STEP_SUMMARY=str(summary),
+        PACKET_ROOT=str(packets), GITHUB_OUTPUT=str(output), COLLECTION_LOG=str(log),
+        TEST_CODES=json.dumps(dict(zip((str(x[0]) for x in targets), codes, strict=True))),
+    )
     completed = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=trusted, env=environment,
                                capture_output=True, text=True, check=False, timeout=15)
     assert completed.returncode == expected, completed.stderr
     assert not (trusted / "injected").exists()
-    observed = [json.loads((packets / f"pr-{number}" / "review-packet.json").read_text()) for number, _ in targets]
-    assert observed == [{"repository": "owner/repo", "pull_request": number, "issue": issue} for number, issue in targets]
+    assert (output.read_text() if output.exists() else None) == (f"state={state}\n" if state else None)
+    assert summary.exists() is (state == "deferred")
+    if summary.exists():
+        assert "No neutral packet was uploaded" in summary.read_text()
+        assert "No readiness or approval asserted" in summary.read_text()
+    successful = [number for (number, _), code in zip(targets, codes, strict=True) if code == 0]
+    assert sorted(p.parent.name for p in packets.glob("*/review-packet.json")) == sorted(
+        f"pr-{number}" for number in successful)
+
+
+@pytest.mark.parametrize("reason,expected", [
+    (runner.RequiredChecksNotReadyError("required exact-HEAD check not available: example"), 75),
+    (runner.RequiredChecksNotReadyError("required exact-HEAD check pending: example"), 75),
+    (ValueError("required exact-HEAD check not green: example"), 2),
+    (ValueError("canonical issue changed since certification"), 2),
+    (ValueError("trusted audit transport changed during review"), 2),
+    (ValueError("exact-SHA evidence artifact missing or ambiguous"), 2),
+    (ValueError("artifact transport digest mismatch"), 2),
+])
+def test_packet_defers_only_typed_pending_without_publishing(monkeypatch, tmp_path, reason, expected):
+    head = "a" * 40
+    monkeypatch.setattr(runner, "api", lambda *args, **kwargs: {"head": {"sha": head}})
+    monkeypatch.setattr(runner, "target", lambda *args, **kwargs: ({}, {}))
+
+    def fail(*args, **kwargs):
+        raise reason
+
+    monkeypatch.setattr(runner, "prepare", fail)
+    monkeypatch.setattr(runner, "publish", lambda *a, **k: pytest.fail("advisory path cannot write a check"))
+    monkeypatch.setattr(runner, "begin_check", lambda *a, **k: pytest.fail("advisory path cannot start a check"))
+    packet = tmp_path / "review-packet.json"
+    assert runner.evaluate("owner/repo", 1, 2, packet, defer_pending_packet=True) == expected
+    assert not packet.exists()
+    assert runner.evaluate("owner/repo", 1, 2, packet) == 2
+    assert not packet.exists()
+
 
 @pytest.mark.parametrize("conclusion", ["failure", "success"])
 def test_completed_check_that_cannot_reopen_creates_new_pending_check(monkeypatch, conclusion):
