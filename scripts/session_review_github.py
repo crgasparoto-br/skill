@@ -215,23 +215,7 @@ def _positive_integer(value: object) -> bool:
     return type(value) is int and value > 0
 
 
-def bind_technical_artifact(identity: dict, check: dict, api, *, protected_origin: dict | None = None) -> tuple[dict, dict]:
-    """Bind the already-authenticated exact technical check to its one upload.
-
-    For a legacy name the GitHub artifact record does not prove which retry
-    uploaded it. Refuse all multi-attempt legacy runs, even if only one ZIP
-    remains. The optional locator is for an independently authenticated,
-    protected uploader receipt; never supply it from a packet, PR, or reviewer.
-    No deployed caller supplies this locator until that receipt is installed.
-    """
-    repo = identity["repository"]
-    number, head, base_ref = identity["pull_request"], identity["head_sha"], identity["base_ref"]
-    route = {
-        "develop": ("collect / Collect exact-SHA technical evidence", "Upload evidence and blocking diagnostics"),
-        "main": ("Collect main technical tests", "Upload exact opaque technical evidence"),
-    }
-    require(base_ref in route, "unsupported technical evidence base")
-    producer_name, upload_step = route[base_ref]
+def _technical_run(repo, head, check, api):
     url = check.get("details_url")
     match = re.fullmatch(rf"https://github\.com/{re.escape(repo)}/actions/runs/([1-9][0-9]*)/job/([1-9][0-9]*)",
                          url) if isinstance(url, str) else None
@@ -258,7 +242,10 @@ def bind_technical_artifact(identity: dict, check: dict, api, *, protected_origi
             and _positive_integer(repository.get("id")) and head_repository.get("id") == repository["id"],
             "trusted technical run identity is unavailable")
     repo_id = repository["id"]
+    return endpoint, run_id, attempt, verifier_id, repo_id
 
+
+def _producer_attempt(protected_origin, run_id, attempt, verifier_id):
     if protected_origin is None:
         require(attempt == 1, "legacy technical evidence has no authenticated producer attempt; rerun all technical jobs in a new workflow run")
         producer_attempt = attempt
@@ -271,16 +258,21 @@ def bind_technical_artifact(identity: dict, check: dict, api, *, protected_origi
             "protected technical origin identifies another run, attempt or check job")
 
         producer_attempt = protected_origin["producer_attempt"]
+    return producer_attempt
 
-    def exact_jobs(job_attempt: int) -> list[dict]:
-        jobs = _complete_inventory(api(f"{endpoint}/attempts/{job_attempt}/jobs?per_page=100"), "jobs")
-        require(all(job.get("run_id") == run_id and type(job.get("run_attempt")) is int
-                    and job["run_attempt"] == job_attempt and job.get("head_sha") == head for job in jobs),
-                "technical job inventory has a foreign run, attempt or head")
-        return jobs
 
-    jobs = exact_jobs(attempt)
-    producer_jobs = jobs if producer_attempt == attempt else exact_jobs(producer_attempt)
+def _exact_technical_jobs(api, endpoint, run_id, head, job_attempt):
+    jobs = _complete_inventory(api(f"{endpoint}/attempts/{job_attempt}/jobs?per_page=100"), "jobs")
+    require(all(job.get("run_id") == run_id and type(job.get("run_attempt")) is int
+                and job["run_attempt"] == job_attempt and job.get("head_sha") == head for job in jobs),
+            "technical job inventory has a foreign run, attempt or head")
+    return jobs
+
+
+def _technical_producer(api, endpoint, run_id, head, attempt, producer_attempt, verifier_id,
+                        repo, check, producer_name, upload_step, protected_origin):
+    jobs = _exact_technical_jobs(api, endpoint, run_id, head, attempt)
+    producer_jobs = jobs if producer_attempt == attempt else _exact_technical_jobs(api, endpoint, run_id, head, producer_attempt)
     api_root = (os.environ.get("GITHUB_API_URL") or "https://" + "api." + "github.com").rstrip("/")
     check_url = f"{api_root}/repos/{repo}/check-runs/{check['id']}"
     validators = [job for job in jobs if job["id"] == verifier_id and job.get("name") == check.get("name")
@@ -299,7 +291,10 @@ def bind_technical_artifact(identity: dict, check: dict, api, *, protected_origi
             "trusted technical producer did not prove a successful upload")
     if protected_origin is not None:
         require(protected_origin["producer_job_id"] == producer["id"], "protected origin names another producer job")
+    return producer["id"]
 
+
+def _technical_zip(api, endpoint, repo, repo_id, run_id, head, number, producer_attempt, protected_origin):
     name = f"handoff-evidence-{number}-{head}"
     if protected_origin is not None:
         name += f"-attempt-{producer_attempt}"
@@ -326,7 +321,34 @@ def bind_technical_artifact(identity: dict, check: dict, api, *, protected_origi
 
     readback = api(f"/repos/{repo}/actions/artifacts/{artifact['id']}")
     require(exact_record(readback) == exact_record(artifact), "technical artifact changed between inventory and direct read")
-    locator = {"run_id": run_id, "run_attempt": attempt, "producer_attempt": producer_attempt, "producer_job_id": producer["id"],
+    return artifact
+
+
+def bind_technical_artifact(identity: dict, check: dict, api, *, protected_origin: dict | None = None) -> tuple[dict, dict]:
+    """Bind the already-authenticated exact technical check to its one upload.
+
+    For a legacy name the GitHub artifact record does not prove which retry
+    uploaded it. Refuse all multi-attempt legacy runs, even if only one ZIP
+    remains. The optional locator is for an independently authenticated,
+    protected uploader receipt; never supply it from a packet, PR, or reviewer.
+    No deployed caller supplies this locator until that receipt is installed.
+    """
+    repo = identity["repository"]
+    number, head, base_ref = identity["pull_request"], identity["head_sha"], identity["base_ref"]
+    route = {
+        "develop": ("collect / Collect exact-SHA technical evidence", "Upload evidence and blocking diagnostics"),
+        "main": ("Collect main technical tests", "Upload exact opaque technical evidence"),
+    }
+    require(base_ref in route, "unsupported technical evidence base")
+    producer_name, upload_step = route[base_ref]
+    endpoint, run_id, attempt, verifier_id, repo_id = _technical_run(repo, head, check, api)
+    producer_attempt = _producer_attempt(protected_origin, run_id, attempt, verifier_id)
+    producer_job_id = _technical_producer(
+        api, endpoint, run_id, head, attempt, producer_attempt, verifier_id,
+        repo, check, producer_name, upload_step, protected_origin,
+    )
+    artifact = _technical_zip(api, endpoint, repo, repo_id, run_id, head, number, producer_attempt, protected_origin)
+    locator = {"run_id": run_id, "run_attempt": attempt, "producer_attempt": producer_attempt, "producer_job_id": producer_job_id,
                "verifier_job_id": verifier_id, "artifact_id": artifact["id"], "artifact_digest": artifact["digest"]}
     return artifact, locator
 

@@ -287,7 +287,7 @@ def test_final_recheck_authenticates_the_artifact_producer_of_its_own_base(monke
     runner.recheck_inputs(packet)
     live_run = records[f"/repos/{REPOSITORY}/actions/runs/25"]
     live_run["run_attempt"] = 2
-    with pytest.raises(ValueError, match="legacy.*multi-attempt"):
+    with pytest.raises(ValueError, match=r"legacy.*authenticated producer attempt"):
         runner.recheck_inputs(packet)
     live_run["run_attempt"] = 1
     checks["check_runs"][-1]["name"] = gate.NATIVE_EVIDENCE if base == "main" else gate.MAIN_NATIVE_EVIDENCE

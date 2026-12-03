@@ -57,10 +57,12 @@ def fixture(attempt=1, qualified=False, base="develop"):
     urls[f"{root}/artifacts?per_page=100"] = rows(attempt, ("artifacts", inventory))
     producer_id, verifier_id = JOBS[attempt]
     artifact_id, digest = ARTIFACTS[attempt]
-    check = dict(id=verifier_id, name=verifier, details_url=f"https://github.com/{REPO}/actions/runs/{RUN}/job/{verifier_id}",
-                 head_sha=HEAD, status="completed", conclusion="success", app={"id": 15368}, check_suite={"id": SUITE})
-    receipt = dict(run_id=RUN, run_attempt=attempt, producer_attempt=attempt, producer_job_id=producer_id, verifier_job_id=verifier_id,
-                   artifact_id=artifact_id, artifact_digest=f"sha256:{digest}")
+    check = {"id": verifier_id, "name": verifier,
+             "details_url": f"https://github.com/{REPO}/actions/runs/{RUN}/job/{verifier_id}",
+             "head_sha": HEAD, "status": "completed", "conclusion": "success",
+             "app": {"id": 15368}, "check_suite": {"id": SUITE}}
+    receipt = {"run_id": RUN, "run_attempt": attempt, "producer_attempt": attempt, "producer_job_id": producer_id,
+               "verifier_job_id": verifier_id, "artifact_id": artifact_id, "artifact_digest": f"sha256:{digest}"}
     return identity, check, urls, root, receipt
 
 
@@ -80,7 +82,7 @@ def test_single_attempt_legacy_requires_all_binding_facts(base):
 def test_unqualified_same_name_history_cannot_supply_second_attempt():
     identity, check, rows, root, _ = fixture(2)
     for _ in range(2):
-        with pytest.raises(ValueError, match="legacy.*authenticated producer attempt"):
+        with pytest.raises(ValueError, match=r"legacy.*authenticated producer attempt"):
             runner.github_facts.bind_technical_artifact(identity, check, official_api(rows))
         # Absence/expiration of older ZIPs cannot authenticate the remaining one.
         rows[f"{root}/artifacts?per_page=100"]["artifacts"][0]["expired"] = True
@@ -97,7 +99,7 @@ def test_bound_attempt_names_and_receipts_select_different_ids_and_digests():
     assert (origin1, origin2) == (receipt1, receipt2)
     with pytest.raises(ValueError, match="another run, attempt or check job"):
         bind(id2, check2, official_api(history2), protected_origin=receipt1)
-    with pytest.raises(ValueError, match="legacy.*authenticated producer attempt"):
+    with pytest.raises(ValueError, match=r"legacy.*authenticated producer attempt"):
         bind(id2, check2, official_api(history2))
     wrong_zip = dict(receipt2, artifact_id=receipt1["artifact_id"], artifact_digest=receipt1["artifact_digest"])
     with pytest.raises(ValueError, match="another artifact or digest"):
@@ -207,7 +209,7 @@ def test_verifier_only_rerun_requires_its_authenticated_earlier_producer():
                      artifact_id=earlier_id, artifact_digest="sha256:" + earlier_digest)
     artifact, actual = bind(identity, check, official_api(history), protected_origin=inherited)
     assert artifact["id"] == earlier_id and actual == inherited
-    with pytest.raises(ValueError, match="legacy.*authenticated producer attempt"):
+    with pytest.raises(ValueError, match=r"legacy.*authenticated producer attempt"):
         bind(identity, check, official_api(history))
     with pytest.raises(ValueError, match="no unique verifier and producer"):
         bind(identity, check, official_api(history), protected_origin=receipt)
