@@ -259,12 +259,12 @@ def test_certification_first_escape_requires_audited_sha_before_replay(tmp_path,
     monkeypatch.setattr(mod, "run_script", lambda script, *argv: commands.append((script, argv)))
     replay_inputs = []
 
-    class ReplayReached(Exception):
+    class ReplayReachedError(Exception):
         pass
 
     def capture_replay(_args, builder, *_context):
         replay_inputs.append(builder)
-        raise ReplayReached
+        raise ReplayReachedError
 
     monkeypatch.setitem(mod.sys.modules, "certify_handoff_postcondition",
                         SimpleNamespace(prepare_replay_finalization=capture_replay))
@@ -274,7 +274,7 @@ def test_certification_first_escape_requires_audited_sha_before_replay(tmp_path,
             mod.certify(args)
         assert replay_inputs == []
     else:
-        with pytest.raises(ReplayReached):
+        with pytest.raises(ReplayReachedError):
             mod.certify(args)
         (builder,) = replay_inputs
         assert "--previous-independent-rejection" in builder
