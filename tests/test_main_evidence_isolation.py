@@ -180,6 +180,36 @@ def test_host_receipt_validation_through_workflow_cli(tmp_path, change):
     assert observed.returncode == (0 if change in {None, "M1-valid"} else 2)
 
 
+_M1_DOC_MODULE = "tests.test_external_homologation_documentation"
+_M1_DOC_CLASS = f"{_M1_DOC_MODULE}.TestExternalHomologationDocumentation"
+
+
+@pytest.mark.parametrize(("suite", "status", "expected"), [
+    (_M1_DOC_CLASS, "passed", True),
+    (_M1_DOC_MODULE, "passed", True),
+    ("test_external_homologation_documentation", "passed", True),
+    (f"{_M1_DOC_MODULE}.Nested.TestExternalHomologationDocumentation", "passed", False),
+    (f"{_M1_DOC_MODULE}_lookalike.TestExternalHomologationDocumentation", "passed", False),
+    (f"{_M1_DOC_MODULE}.OtherClass", "passed", False),
+    (_M1_DOC_CLASS, "skipped", False),
+    (_M1_DOC_CLASS, "failure", False),
+])
+def test_recorded_main_m1_lane_matches_only_fixed_junit_classname(suite, status, expected):
+    head = "1" * 40
+    targets = runner.EXTENDED_TEST_TARGETS
+    facts = {"subject_sha": head, "execution": {"command": runner.test_command(targets)}}
+    index = {"subject_sha": head, "tests": [
+        {"id": "tests.test_external_homologation::test_fixture", "status": "passed"},
+        {"id": f"{suite}::test_appended_early_activation_exception_does_not_preserve_protected_bootstrap",
+         "status": status},
+    ]}
+    if expected:
+        runner.require_recorded_lane(facts, index, head, targets)
+        return
+    with pytest.raises(ValueError, match="omits a required suite"):
+        runner.require_recorded_lane(facts, index, head, targets)
+
+
 @pytest.mark.parametrize("case", ["absent", "both", "partial", "duplicate", "truncated", "wrong-tree",
                                   "wrong-commit", "symlink", "gitlink", "unsafe-tests", "not-a-list"])
 def test_authenticated_main_m1_lane_uses_only_complete_exact_git_inventory(case):
