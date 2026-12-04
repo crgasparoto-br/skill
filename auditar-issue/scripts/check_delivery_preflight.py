@@ -72,6 +72,10 @@ def main() -> int:
     except Exception as exc:
         print(f"BLOCK: invalid handoff certificate: {exc}")
         return 2
+    declared_view = (candidate_cert.get("artifacts") or {}).get("derived_rejection")
+    if declared_view and args.trusted_auditors is None:
+        print("BLOCK: auditor must supply the trusted registry; the candidate cannot anchor its own origin")
+        return 2
     base_certificate = Path(args.base_certificate) if args.base_certificate else None
     observed_pull_request = args.pull_request_number if args.pull_request_number is not None else args.pull_request
     if inherited_foreign_certificate_by_bytes(

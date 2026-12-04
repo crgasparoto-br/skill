@@ -9,17 +9,13 @@ import posixpath
 import re
 from pathlib import Path
 
+import handoff_rejection_inputs
 from audit_artifact_io import artifact_metadata, load_json_artifact
 from handoff_postcondition import require_final_phase
 from handoff_rejection_inputs import REGISTRY_ARTIFACT, VIEW_ARTIFACT, artifact_path
 from validate_evidence_source_locations import candidate_locations
 from validate_evidence_source_locations import validate as validate_source_locations
-from verify_first_audit_escape import load_derived_rejection, load_trusted_auditors, prove_first_audit_escape
-
-
-def _optional_path(value: object) -> str | None:
-    """Declared reader input; an absent declaration stays absent."""
-    return str(value) if value else None
+from verify_first_audit_escape import load_derived_rejection, prove_first_audit_escape
 
 # Must stay equal to plan_execution.CODE_SUFFIXES; the auditor copy of this file has no planner to import.
 CODE_SUFFIXES = (
@@ -440,9 +436,8 @@ def main() -> int:
     bootstrap = cert.get("first_escape_bootstrap")
     # A view without the bootstrap proof would be silently discarded: the certificate
     # would pass without ever checking the authenticated rejection it declares.
-    if bootstrap is None and (args.derived_rejection or args.trusted_auditors
-                              or artifact_path(cert, args.artifacts_dir, VIEW_ARTIFACT) is not None
-                              or artifact_path(cert, args.artifacts_dir, REGISTRY_ARTIFACT) is not None):
+    declared_view = args.derived_rejection or artifact_path(cert, args.artifacts_dir, VIEW_ARTIFACT)
+    if bootstrap is None and declared_view is not None:
         errors.append("authenticated rejection view requires the first-escape proof")
     if bootstrap is not None:
         try:
@@ -453,15 +448,18 @@ def main() -> int:
             report = artifact_paths.get("audit_source_result")
             subject = cert.get("subject") or {}
             audited = bootstrap.get("reference_sha")
+            # The registry copy that travels with the certificate is not an anchor:
+            # the barrier only trusts the registry the operator passes explicitly.
+            view, registry = handoff_rejection_inputs.anchored_inputs(
+                cert, args.artifacts_dir, args.trusted_auditors)
+            if args.derived_rejection and view is None:
+                view = load_derived_rejection(args.derived_rejection)
             actual = prove_first_audit_escape(
                 Path(args.source_repository_root), audited_sha=audited,
                 material_sha=material_head, repository_name=subject.get("repository"),
                 issue_number=subject.get("issue_number"),
                 pull_request_number=subject.get("pull_request_number"), audit_result=report,
-                derived_rejection=load_derived_rejection(_optional_path(
-                    args.derived_rejection or artifact_path(cert, args.artifacts_dir, VIEW_ARTIFACT))),
-                trusted_auditors=load_trusted_auditors(_optional_path(
-                    args.trusted_auditors or artifact_path(cert, args.artifacts_dir, REGISTRY_ARTIFACT))),
+                derived_rejection=view, trusted_auditors=registry,
             )
             if bootstrap != actual:
                 raise ValueError("first-escape proof differs from exact audited Git facts")

@@ -100,7 +100,8 @@ def test_terminal_handoff_blocks_a_declared_view_without_the_bootstrap_proof(tmp
     cert.pop("first_escape_bootstrap")
     _write_json(scenario["cert"], cert)
     proc = _terminal(scenario)
-    assert proc.returncode != 0, proc.stdout
+    assert proc.returncode == 2, proc.stdout
+    assert "requires previous snapshot or first-escape proof" in proc.stdout
 
 
 def test_certificate_cli_blocks_a_declared_view_without_the_bootstrap_proof(tmp_path):
@@ -135,3 +136,67 @@ def test_derive_cli_reports_unknown_for_a_registry_with_duplicate_key_ids(tmp_pa
     )
     assert proc.returncode == 3, proc.stderr
     assert "duplicate key IDs" in proc.stderr
+
+
+def _certificate_cli(scenario: dict, *extra: str) -> object:
+    from test_canonical_rejection_compatibility import ISSUE, PR, REPO, run_script
+    return run_script(
+        ROOT / "scripts" / "validate_handoff_certificate.py",
+        "--certificate", str(scenario["cert"]), "--artifacts-dir", str(scenario["artifacts"]),
+        "--head-sha", scenario["target"]["material"], "--base-sha", "b" * 40,
+        "--contract-version", "2026-08-20.3", "--repository", REPO,
+        "--work-item-kind", "issue", "--work-item-number", str(ISSUE),
+        "--issue-number", str(ISSUE), "--pull-request-number", str(PR),
+        "--source-repository-root", str(scenario["target"]["repo"]), *extra,
+    )
+
+
+def test_certificate_cli_refuses_a_candidate_registry_without_the_operator_registry(tmp_path):
+    scenario = _scenario(tmp_path)
+    proc = _certificate_cli(scenario)
+    assert proc.returncode == 2, proc.stdout
+    assert "auditor must supply the trusted registry" in proc.stdout
+
+
+def test_certificate_cli_accepts_the_operator_registry(tmp_path):
+    scenario = _scenario(tmp_path)
+    proc = _certificate_cli(scenario, "--trusted-auditors", str(scenario["files"]["trusted_auditors"]))
+    assert proc.returncode == 0, proc.stdout
+
+
+def test_delivery_preflight_refuses_a_candidate_registry_without_the_operator_registry(tmp_path):
+    scenario = _scenario(tmp_path)
+    from test_canonical_rejection_compatibility import ISSUE, REPO, run_script
+    proc = run_script(
+        ROOT.parent / "auditar-issue" / "scripts" / "check_delivery_preflight.py",
+        "--certificate", str(scenario["cert"]), "--artifacts-dir", str(scenario["artifacts"]),
+        "--head-sha", scenario["target"]["material"], "--base-sha", "b" * 40,
+        "--repository", REPO, "--work-item-kind", "issue", "--work-item-number", str(ISSUE),
+        "--contract-version", "2026-08-20.3",
+    )
+    assert proc.returncode == 2, proc.stdout
+    assert "auditor must supply the trusted registry" in proc.stdout
+
+
+def test_readiness_cli_blocks_a_view_without_the_first_escape_proof(tmp_path):
+    scenario = _scenario(tmp_path)
+    target = scenario["target"]
+    files = scenario["files"]
+    from test_canonical_rejection_compatibility import ISSUE, PR, REPO, run_script
+    proc = run_script(
+        ROOT / "scripts" / "validate_handoff_readiness.py",
+        "--requirement-closure", str(files["requirement_closure"]), "--evidence-profile", "critical",
+        "--head-sha", target["material"], "--contract-version", "2026-08-20.3",
+        "--audit-escape-closure", str(files["audit_escape_closure"]),
+        "--target-repository", REPO, "--learning-closure", str(files["learning_closure"]),
+        "--previous-independent-rejection", "--remediation-mode", "targeted-remediation",
+        "--previous-audit-escape-closure", str(files["audit_escape_closure"]),
+        "--issue-number", str(ISSUE), "--pull-request-number", str(PR),
+        "--attack-matrix", str(files["requirement_attack_matrix"]),
+        "--risk-saturation", str(files["risk_saturation"]),
+        "--inherited-controls", str(files["inherited_controls"]),
+        "--derived-rejection", str(files["derived_rejection"]),
+        "--trusted-auditors", str(files["trusted_auditors"]),
+    )
+    assert proc.returncode == 2, proc.stdout
+    assert "derived rejection requires the authenticated first-escape proof" in proc.stdout

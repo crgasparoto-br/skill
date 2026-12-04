@@ -213,7 +213,7 @@ def main() -> int:
                 errors.append(f"escape {eid} is duplicated")
             current_escape_ids.add(eid)
 
-    if (args.derived_rejection or args.trusted_auditors) and not args.first_escape_audited_sha:
+    if args.derived_rejection and not args.first_escape_audited_sha:
         errors.append("derived rejection requires the authenticated first-escape proof")
     if args.previous_closure and args.first_escape_audited_sha:
         errors.append("previous snapshot and first-escape proof are mutually exclusive")

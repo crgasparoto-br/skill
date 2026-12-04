@@ -199,6 +199,9 @@ def main() -> int:
     if args.previous_independent_rejection and not (args.previous_audit_escape_closure or args.first_escape_audited_sha):
         print("BLOCK: previous rejection requires prior snapshot or authenticated first-escape absence")
         return 2
+    if (args.derived_rejection or args.trusted_auditors) and not args.first_escape_audited_sha:
+        print("BLOCK: derived rejection requires the authenticated first-escape proof")
+        return 2
     if systemic_reaudit and profile != "critical":
         print("BLOCK: systemic audit remediation requires critical evidence profile")
         return 2

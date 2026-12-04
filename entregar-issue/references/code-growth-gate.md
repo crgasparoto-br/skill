@@ -31,6 +31,6 @@ python scripts/check_code_growth.py \
   --justifications <justificativas.json> --out <code-growth.json>
 ```
 
-`--justifications` e um objeto `caminho -> motivo` e so e necessario para arquivo novo na faixa intermediaria. Bloqueio se resolve dividindo ou extraindo, nunca ajustando a politica ou reclassificando o arquivo como isento. Sem checkout executavel o resultado e `UNKNOWN`.
+`--justifications` e um objeto `caminho -> motivo` e so e necessario para arquivo novo na faixa intermediaria; as justificativas registradas pela entrega corrente ficam versionadas em `entregar-issue/references/code-growth-justifications.json`, para que a auditoria confira o mesmo arquivo que o produtor passou ao gate em vez de depender de texto da PR. Bloqueio se resolve dividindo ou extraindo, nunca ajustando a politica ou reclassificando o arquivo como isento. Sem checkout executavel o resultado e `UNKNOWN`.
 
 Em `certified-handoff`, passar o relatorio ao builder com `--code-growth`; quando o escopo local da issue toca codigo, o builder bloqueia sem relatorio `passed` do SHA exato e a auditoria o refuta conforme `auditar-issue/references/code-growth-audit.md`.

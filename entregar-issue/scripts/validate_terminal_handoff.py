@@ -251,6 +251,11 @@ def main() -> int:
         cmd.extend(["--contract-version", args.contract_version])
     if args.material_parent_repository:
         cmd.extend(["--source-repository-root", args.material_parent_repository])
+    registry = (cert.get("artifacts") or {}).get("trusted_auditors") or {}
+    if registry.get("name"):
+        # The certificate carries the operator's registry as a declared copy; the
+        # validator only proves the origin against a registry passed explicitly.
+        cmd.extend(["--trusted-auditors", str(artifacts_dir / str(registry["name"]))])
     proc = subprocess.run(cmd, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if proc.returncode != 0:
         print(proc.stdout.strip() or "BLOCK: handoff certificate validation failed")

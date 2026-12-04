@@ -255,6 +255,8 @@ def main() -> int:
         errors.append("previous audit escape snapshot and first-escape proof are mutually exclusive")
     if args.first_escape_audited_sha and not args.previous_independent_rejection:
         errors.append("first-escape proof requires a previous independent rejection")
+    if args.derived_rejection and not args.first_escape_audited_sha:
+        errors.append("derived rejection requires the authenticated first-escape proof")
     if args.previous_independent_rejection and not (args.previous_audit_escape_closure or args.first_escape_audited_sha):
         errors.append("previous independent rejection requires prior snapshot or proven first-escape absence")
     if args.first_escape_audited_sha:
