@@ -282,6 +282,11 @@ def _resolve_certification_requirements(out: Path, args: argparse.Namespace,
         previous = out / ".audit" / "entregar-issue" / "previous-audit-escape-closure.json"
         if previous.exists() or previous.is_symlink():
             required["previous_audit_escape_closure"] = previous.name
+        required.update({
+            key: filename for key, filename in (("derived_rejection", "derived-rejection.json"),
+                                                ("trusted_auditors", "trusted-auditors.json"))
+            if (out / ".audit" / "entregar-issue" / filename).is_file()
+        })
     touched_code = any(path.endswith((".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".sh")) for path in changed)
     touched_tests = any("test" in path.lower() or path.endswith((".cy.ts", ".spec.ts")) for path in changed)
     if touched_code or touched_tests:
@@ -420,6 +425,10 @@ def certify(args: argparse.Namespace) -> None:
             if not isinstance(audited_sha, str) or len(audited_sha) != 40:
                 fail("first-escape proof requires exact previous audited SHA")
             builder.extend(["--first-escape-audited-sha", audited_sha])
+            for key, option in (("derived_rejection", "--derived-rejection"),
+                                ("trusted_auditors", "--trusted-auditors")):
+                if key in resolved:
+                    builder.extend([option, str(resolved[key])])
     if profile == "critical" and (audit / "evidence-provenance.json").is_file():
         builder.extend(["--evidence-provenance", str(_audit_path(out, "evidence-provenance.json"))])
     if "remediation_mode" in inputs:

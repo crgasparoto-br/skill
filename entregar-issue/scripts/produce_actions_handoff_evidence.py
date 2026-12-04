@@ -29,6 +29,7 @@ ALLOWED_REPORTS = frozenset({
     "risk-saturation.json", "inherited-controls.json",
     "codebase-grounding.json", "audit-remediation.json",
     "audit-source-result.json", "learning-closure.json",
+    "derived-rejection.json", "trusted-auditors.json",
     "audit-escape-closure.json", "previous-audit-escape-closure.json",
     "previous-inherited-controls.json", "evidence-provenance.json",
 })
@@ -219,7 +220,11 @@ def collect_exact_tests(out: Path, head: str, *, root: Path | None = None,
             or not log.is_file() or digest(log.read_bytes()) != facts["execution"].get("log_sha256")
             or not junit.is_file() or digest(junit.read_bytes()) != index.get("source", {}).get("sha256")):
         raise ValueError("exact-head test log/JUnit attestation failed")
-    from build_test_candidate_index import collect, collect_with_runner_execution, passed_case_ids
+    from build_test_candidate_index import (
+        collect,
+        collect_with_runner_execution,
+        passed_case_ids,
+    )
 
     if authenticated_runner_context is None:
         receipt = out / "runner-execution-receipt.json"
@@ -439,8 +444,13 @@ def produce(root: Path, out: Path, event: Path, base_ref: str, *,
     if not isinstance(hashes, dict) or not set(hashes).issubset(ALLOWED_REPORTS | {"reviewed-closure.json"}):
         raise ValueError("reviewed artifact allowlist invalid")
     needed, touched_code = required_reviewed_reports(manifest, changed)
-    history = (resolve_reviewed_escape_history(root, source, hashes, target)
-               if manifest["audit_history"] == "previous-rejection" else None)
+    staged_view = source / "derived-rejection.json"
+    staged_registry = source / "trusted-auditors.json"
+    history = (resolve_reviewed_escape_history(
+        root, source, hashes, target,
+        derived_rejection=staged_view if staged_view.is_file() else None,
+        trusted_auditors=staged_registry if staged_registry.is_file() else None,
+    ) if manifest["audit_history"] == "previous-rejection" else None)
     if history and history["status"] == "absent-proved-on-target":
         if (audit / PREVIOUS_ESCAPE).exists() or (audit / PREVIOUS_ESCAPE).is_symlink():
             raise ValueError("stale staged previous escape snapshot conflicts with Git absence")

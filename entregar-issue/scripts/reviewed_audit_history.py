@@ -11,6 +11,8 @@ from reviewed_phase_decision import digest
 from verify_first_audit_escape import (
     ROOT_LEDGER,
     ledger_history,
+    load_derived_rejection,
+    load_trusted_auditors,
     prove_first_audit_escape,
     verified_git_ledger,
     verify_rejection_anchor,
@@ -66,11 +68,13 @@ def escape_ids(ledger: dict) -> set[str]:
 def authenticate_previous_snapshot(root: Path, *, audited_sha: str, material_sha: str,
                                    repository_name: str, issue_number: int,
                                    pull_request_number: int, audit_result: Path,
-                                   snapshot: bytes) -> dict:
+                                   snapshot: bytes, derived_rejection: dict | None = None,
+                                   trusted_auditors: dict | None = None) -> dict:
     """Match a real same-target snapshot and retain IDs across the audited interval."""
     verify_rejection_anchor(root, audited_sha=audited_sha, material_sha=material_sha,
                             repository_name=repository_name, issue_number=issue_number,
-                            pull_request_number=pull_request_number, audit_result=audit_result)
+                            pull_request_number=pull_request_number, audit_result=audit_result,
+                            derived_rejection=derived_rejection, trusted_auditors=trusted_auditors)
     expected = {"repository": repository_name, "issue_number": issue_number,
                 "pull_request_number": pull_request_number}
     ledger = json.loads(snapshot.decode("utf-8"))
@@ -117,13 +121,16 @@ def authenticate_previous_snapshot(root: Path, *, audited_sha: str, material_sha
 
 
 def resolve_reviewed_escape_history(root: Path, source: Path, hashes: dict,
-                                    target: dict) -> dict:
+                                    target: dict, derived_rejection: Path | None = None,
+                                    trusted_auditors: Path | None = None) -> dict:
     """Use only canonical Git facts to choose first-escape vs historical snapshot."""
     report = json.loads(committed_report_bytes(root, source, AUDIT_SOURCE, hashes, target["head_sha"]))
     args = {"audited_sha": report.get("head_sha"), "material_sha": target["head_sha"],
             "repository_name": target["repository"], "issue_number": target["issue_number"],
             "pull_request_number": target["pull_request_number"],
-            "audit_result": source / AUDIT_SOURCE}
+            "audit_result": source / AUDIT_SOURCE,
+            "derived_rejection": load_derived_rejection(str(derived_rejection) if derived_rejection else None),
+            "trusted_auditors": load_trusted_auditors(str(trusted_auditors) if trusted_auditors else None)}
     if PREVIOUS_ESCAPE in hashes:
         snapshot = committed_report_bytes(root, source, PREVIOUS_ESCAPE, hashes, target["head_sha"])
         return authenticate_previous_snapshot(root, snapshot=snapshot, **args)

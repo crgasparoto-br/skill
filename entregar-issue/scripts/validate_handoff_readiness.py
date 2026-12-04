@@ -11,7 +11,7 @@ from audit_artifact_io import load_json_artifact
 from handoff_postcondition_records import validated_preparation_plan
 from handoff_semantic_guards import validate_terminal_requirement_closure
 from validate_risk_saturation import validate_escape_target
-from verify_first_audit_escape import prove_first_audit_escape
+from verify_first_audit_escape import load_derived_rejection, load_trusted_auditors, prove_first_audit_escape
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,6 +54,8 @@ def main() -> int:
     parser.add_argument("--first-escape-audited-sha")
     parser.add_argument("--first-escape-repository", type=Path)
     parser.add_argument("--first-escape-audit-result", type=Path)
+    parser.add_argument("--derived-rejection", type=Path, help="Verifiable view of the canonical authenticated rejection")
+    parser.add_argument("--trusted-auditors", type=Path, help="Trusted auditor registry that proves the rejection origin")
     parser.add_argument("--previous-independent-rejection", action="store_true")
     parser.add_argument("--remediation-mode", choices=("targeted-remediation", "systemic-remediation", "mixed-remediation"), default="targeted-remediation")
     parser.add_argument("--head-sha")
@@ -253,6 +255,8 @@ def main() -> int:
         errors.append("previous audit escape snapshot and first-escape proof are mutually exclusive")
     if args.first_escape_audited_sha and not args.previous_independent_rejection:
         errors.append("first-escape proof requires a previous independent rejection")
+    if args.derived_rejection and not args.first_escape_audited_sha:
+        errors.append("derived rejection requires the authenticated first-escape proof")
     if args.previous_independent_rejection and not (args.previous_audit_escape_closure or args.first_escape_audited_sha):
         errors.append("previous independent rejection requires prior snapshot or proven first-escape absence")
     if args.first_escape_audited_sha:
@@ -262,6 +266,8 @@ def main() -> int:
                 material_sha=args.head_sha, repository_name=args.target_repository,
                 issue_number=args.issue_number, pull_request_number=args.pull_request_number,
                 audit_result=args.first_escape_audit_result,
+                derived_rejection=load_derived_rejection(str(args.derived_rejection) if args.derived_rejection else None),
+                trusted_auditors=load_trusted_auditors(str(args.trusted_auditors) if args.trusted_auditors else None),
             )
         except Exception as exc:
             errors.append(f"first-escape Git absence proof failed: {exc}")
@@ -293,6 +299,10 @@ def main() -> int:
                         "--first-escape-repository", str(args.first_escape_repository),
                         "--first-escape-audit-result", str(args.first_escape_audit_result),
                     ])
+                    if args.derived_rejection:
+                        escape_args.extend(["--derived-rejection", str(args.derived_rejection)])
+                    if args.trusted_auditors:
+                        escape_args.extend(["--trusted-auditors", str(args.trusted_auditors)])
             escape_args.extend(phase_arguments)
             run_validator(escape_args, errors)
     if args.previous_independent_rejection and learning_path and escape_path and learning_path.is_file() and escape_path.is_file():

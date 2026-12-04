@@ -353,7 +353,8 @@ def test_diagnose_signed_external_audit_v3_is_origin_unproven_without_registry(t
     assert diagnosis["origin"] == "signed-external"
     assert diagnosis["missing_fields"] == ["identity", "status"]
     assert diagnosis["preserved_finding_ids"] == ["A-002"]
-    assert diagnosis["target"] == {"repository": REPO, "head_sha": case["audited"]}
+    # The normalized identity now also names the issue carried by the external envelope.
+    assert diagnosis["target"] == {"repository": REPO, "issue_number": 42, "head_sha": case["audited"]}
     assert diagnosis["next_action"] == "reissue-canonical-audit-in-separate-context"
     case["source"].write_text(json.dumps(report), encoding="utf-8")
     with pytest.raises(ValueError, match="frontier=origin-unproven"):

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from audit_artifact_io import load_json_artifact
 from handoff_origin import inherited_foreign_certificate_by_bytes
+from handoff_rejection_inputs import anchored_cli_args
 from preflight_semantic_guards import validate_terminal_requirement_closure
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +57,7 @@ def main() -> int:
     parser.add_argument("--candidate-changed-path", action="append", default=[])
     parser.add_argument("--previous-closure")
     parser.add_argument("--previous-inherited-controls")
+    parser.add_argument("--trusted-auditors", help="Operator trusted auditor registry; the candidate cannot anchor its own origin")
     parser.add_argument("--contract-version", required=True)
     args = parser.parse_args()
 
@@ -69,6 +71,10 @@ def main() -> int:
         candidate_cert = load_json_artifact(Path(args.certificate), require_object=True)
     except Exception as exc:
         print(f"BLOCK: invalid handoff certificate: {exc}")
+        return 2
+    declared_view = (candidate_cert.get("artifacts") or {}).get("derived_rejection")
+    if declared_view and args.trusted_auditors is None:
+        print("BLOCK: auditor must supply the trusted registry; the candidate cannot anchor its own origin")
         return 2
     base_certificate = Path(args.base_certificate) if args.base_certificate else None
     observed_pull_request = args.pull_request_number if args.pull_request_number is not None else args.pull_request
@@ -104,6 +110,8 @@ def main() -> int:
     ]
     if args.source_repository_root is not None:
         cert_args.extend(["--source-repository-root", args.source_repository_root])
+    if args.trusted_auditors is not None:
+        cert_args.extend(["--trusted-auditors", args.trusted_auditors])
     if args.issue_number is not None:
         cert_args.extend(["--issue-number", str(args.issue_number)])
     pull_request_number = args.pull_request_number if args.pull_request_number is not None else args.pull_request
@@ -238,6 +246,11 @@ def main() -> int:
                 bootstrap = cert.get("first_escape_bootstrap")
                 if bootstrap:
                     subject = cert["subject"]
+                    try:
+                        anchored = anchored_cli_args(cert, artifacts_dir, args.trusted_auditors)
+                    except Exception as exc:
+                        anchored = None
+                        errors.append(f"certified rejection view: {exc}")
                     reaudit_args.extend([
                         "--first-escape-audited-sha", bootstrap["reference_sha"],
                         "--first-escape-repository", args.source_repository_root,
@@ -245,6 +258,7 @@ def main() -> int:
                         "--target-repository", subject["repository"],
                         "--target-issue-number", str(subject["issue_number"]),
                         "--target-pull-request-number", str(subject["pull_request_number"]),
+                        *(anchored or []),
                     ])
                 if args.previous_inherited_controls is not None: reaudit_args.extend(["--previous-inherited-controls",args.previous_inherited_controls])
                 run(reaudit_args,errors)

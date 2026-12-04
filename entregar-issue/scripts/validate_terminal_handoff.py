@@ -17,6 +17,7 @@ from pathlib import Path
 from audit_artifact_io import load_json_artifact
 from git_tree_snapshot import material_parent_blob
 from handoff_postcondition import require_final_phase
+from handoff_rejection_inputs import rejection_cli_args
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CERT_REPO_PATH = ".audit/entregar-issue/handoff-ready.json"
@@ -250,6 +251,11 @@ def main() -> int:
         cmd.extend(["--contract-version", args.contract_version])
     if args.material_parent_repository:
         cmd.extend(["--source-repository-root", args.material_parent_repository])
+    registry = (cert.get("artifacts") or {}).get("trusted_auditors") or {}
+    if registry.get("name"):
+        # The certificate carries the operator's registry as a declared copy; the
+        # validator only proves the origin against a registry passed explicitly.
+        cmd.extend(["--trusted-auditors", str(artifacts_dir / str(registry["name"]))])
     proc = subprocess.run(cmd, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if proc.returncode != 0:
         print(proc.stdout.strip() or "BLOCK: handoff certificate validation failed")
@@ -285,6 +291,7 @@ def main() -> int:
                 "--target-pull-request-number", str(expected_pull_request),
                 "--head-sha", args.material_head_sha,
             ])
+            escape_cmd.extend(rejection_cli_args(cert, artifacts_dir))
         proc = subprocess.run(escape_cmd, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if proc.returncode != 0:
             print(proc.stdout.strip() or "BLOCK: result-only child audit escape lineage regressed from material parent")
@@ -333,6 +340,7 @@ def main() -> int:
                 "--first-escape-audited-sha", str(bootstrap.get("reference_sha")),
                 "--first-escape-repository", str(args.material_parent_repository),
                 "--first-escape-audit-result", str(artifact_path("audit_source_result")),
+                *rejection_cli_args(cert, artifacts_dir),
             ])
         if expected_issue_number is not None:
             readiness.extend(["--issue-number", str(expected_issue_number)])

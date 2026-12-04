@@ -70,6 +70,74 @@ estar no snapshot; um ledger fabricado apos a rejeicao nao e fonte historica.
 Os modos sao mutuamente exclusivos; nenhuma ausencia pode ser inferida de JSON
 fornecido pelo produtor.
 
+### Rota canonica autenticada e representacao derivada
+
+O envelope legado continua aceito como antes. A rota canonica autenticada usa o
+parecer externo assinado (schema 3) como reprovacao: `canonical_rejection.py` em
+`auditar-issue` verifica a assinatura Ed25519 contra o registro de auditores
+confiaveis, classifica a primeira fronteira divergente e deriva uma visao
+`derived-rejection-v1` com o digest dos bytes originais, o digest do payload
+assinado, o vinculo da assinatura, a identidade normalizada, o `rejection_id` e o
+digest dos achados. Repositorio, issue e commit vem assinados; o numero da PR vem
+do transporte autenticado que levou o parecer. A visao e produzida por
+`derive_canonical_rejection.py`; nenhum campo e inferido e nenhum byte e
+reescrito.
+
+O leitor `verify_first_audit_escape.py` recebe a visao em
+`prove_first_audit_escape(..., derived_rejection=..., trusted_auditors=...)` e
+prova a origem no proprio contexto de entrega: `signature_proof` confere a
+assinatura Ed25519 do parecer contra o registro confiavel (chave habilitada,
+autorizada para o repositorio e com o fingerprint declarado), exige que o digest
+do payload assinado seja o dos bytes recebidos e so entao compara a visao com
+esses bytes. Sem registro, com chave desabilitada ou ausente, com bytes alterados
+depois da assinatura, com repositorio/issue/PR/commit divergente ou com achado
+acionavel omitido, o resultado e bloqueio com `frontier=<codigo>` e sem ecoar
+valores do documento. O parecer assinado precisa ser uma reprovacao: parecer
+aprovado, mesmo assinado, e recusado com `frontier=format-incompatible` e nunca
+vira "primeira rejeicao". A visao precisa cobrir os quatro campos do alvo
+esperado; o numero da PR vem do transporte e nao esta na assinatura, por isso
+conta como vinculo declarado, nao como fato assinado; PR sem vinculo bloqueia. Registro com `key_id` repetido e tratado
+como indisponivel, porque uma chave ambigua nao prova origem, e uma assinatura com
+outro algoritmo nunca sai como verificada.
+
+Cinco pontos recebem a visao e o registro por `--derived-rejection` e
+`--trusted-auditors`: `build_handoff_certificate`, `validate_handoff_certificate`,
+`validate_handoff_readiness`, `check_reaudit_readiness` e
+`validate_audit_escape_lineage`. O builder registra os dois arquivos como
+artefatos do certificado (`derived_rejection` e `trusted_auditors`), e toda
+barreira pos-escrita os recupera dali: `validate_terminal_handoff` os repassa a
+linhagem e ao readiness, e `check_delivery_preflight`, `check_connector_preflight`
+e o historico revisado do produtor Actions provam a mesma origem em processo. Sem
+a visao declarada, o envelope legado segue exatamente o caminho anterior: nenhum
+check, permissao ou criterio de independencia muda.
+
+A verificacao nao depende do ambiente de auditoria instalado: `ed25519_verify`
+implementa somente a verificacao da RFC 8032, sem chave privada e sem rede, e os
+testes a comparam com a implementacao de referencia nos vetores da RFC e em
+chaves geradas. Um registro ausente ou ilegivel na CLI de derivacao ou na CLI de
+linhagem devolve UNKNOWN (saida 3), nunca uma reprovacao nova.
+
+`evidence_present` distingue `true` (fornecido), `false` (ausente) e `unknown`
+(indisponivel). Somente `true` mantem a fronteira em `ok`: coleta parcial preserva
+a reprovacao e os achados ja comprovados, nomeia o componente indisponivel e
+mantem o gate bloqueado. Ausencia nunca vira aprovacao, e falha transitoria de
+leitura permanece UNKNOWN, nunca uma nova reprovacao do codigo.
+
+O diagnostico registra em `trace` a primeira fronteira divergente: formato
+esperado e observado, identidade, origem, digest dos bytes e do payload,
+hipotese, controle discriminante, impacto e causa (`schema-incompatibility`,
+`invalid-origin-or-bytes`, `target-divergence`, `mandatory-evidence-unavailable`
+ou UNKNOWN). Causa nao demonstrada fica UNKNOWN; o envelope existente e
+reutilizado, e a propria auditoria nunca e diagnosticada como defeito do
+candidato.
+
+Num caso consumidor ja diagnosticado com envelope `legacy-verdict`, o achado
+A-002 e o alvo auditado continuam reaproveitaveis como achado comprovado. Falta
+a nova emissao canonica assinada em contexto separado, vinculada a repositorio,
+issue, PR e commit, e os fechamentos de remediacao, aprendizado e escape. O
+publicador permanece desligado, nenhum dado ou credencial do consumidor e usado e
+a PR do consumidor nao e mesclada por este fechamento.
+
 Diagnostico do envelope de rejeicao: `diagnose_audit_source()` em
 `verify_first_audit_escape.py` classifica o relatorio sem reescreve-lo e sem
 inferir campos ausentes. Formatos reconhecidos: `legacy-canonical` (envelope
@@ -78,7 +146,8 @@ com `status: rejected`, `head_sha` no nivel superior e `identity` completa),
 `external-audit-v3` (relatorio do emissor externo, assinado ou nao) e
 `controller-audit-v5` (parecer de controlador com `verdict: Reprovado`). A
 primeira fronteira divergente e uma de `ok`, `format-incompatible`,
-`origin-unproven`, `partial-collection` ou `target-mismatch`: envelope
+`origin-unproven`, `bytes-mismatch`, `partial-collection` ou `target-mismatch`
+(com a hipotese, o controle discriminante e o impacto em `trace`): envelope
 incompativel com o contrato canonico bloqueia o leitor; emissao assinada sem
 verificacao contra o registry de auditores confiaveis tem origem nao comprovada
 e tambem bloqueia; envelope ok sem a evidencia obrigatoria de certificacao
