@@ -7,9 +7,14 @@ import json
 import re
 from pathlib import Path
 
+import handoff_rejection_inputs
 from audit_artifact_io import load_json_artifact
 from preflight_semantic_guards import conflicting_current_sha_claims
-from verify_first_audit_escape import load_derived_rejection, load_trusted_auditors, prove_first_audit_escape
+from verify_first_audit_escape import (
+    load_derived_rejection,
+    load_trusted_auditors,
+    prove_first_audit_escape,
+)
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
 RETIREMENT_DISPOSITIONS = {"superseded", "not-applicable"}
@@ -208,6 +213,8 @@ def main() -> int:
                 errors.append(f"escape {eid} is duplicated")
             current_escape_ids.add(eid)
 
+    if (args.derived_rejection or args.trusted_auditors) and not args.first_escape_audited_sha:
+        errors.append("derived rejection requires the authenticated first-escape proof")
     if args.previous_closure and args.first_escape_audited_sha:
         errors.append("previous snapshot and first-escape proof are mutually exclusive")
     elif args.first_escape_audited_sha:
@@ -222,6 +229,18 @@ def main() -> int:
             )
         except Exception as exc:
             errors.append(f"first-escape Git absence proof failed: {exc}")
+        if args.derived_rejection is not None:
+            # The signed rejection must be the one the ledger closes: id, findings and origin.
+            try:
+                _, trusted_auditors = handoff_rejection_inputs.loaded_inputs(args)
+            except Exception as exc:
+                errors.append(f"trusted auditor registry is unusable: {exc}")
+            else:
+                errors.extend(handoff_rejection_inputs.ledger_errors(args, data, trusted_auditors, {
+                    "repository": args.target_repository, "issue_number": args.target_issue_number,
+                    "pull_request_number": args.target_pull_request_number,
+                    "head_sha": args.first_escape_audited_sha,
+                }))
     elif not args.previous_closure:
         errors.append("re-audit requires previous audit-escape-closure snapshot or authenticated first-escape proof for monotonic validation")
     else:

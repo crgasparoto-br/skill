@@ -2,9 +2,27 @@
 
 > **Escopo:** este preflight e obrigatorio somente quando `audit_transport=certified-handoff`. Antes dele, resolver o transporte por `references/native-github-audit-contract.md`. Em `native-github-audit`, ausencia de `.audit/entregar-issue` nao e blocker.
 
+## Quando ler este arquivo
+
+Consultar antes de validar ou remediar um handoff `certified-handoff`, inclusive quando o certificado declara a primeira rejeicao canonica assinada.
+
 ## Objetivo
 
 Evitar gastar auditoria independente em pacote sem readiness e validar corretamente o `result-only-child`.
+
+## Índice
+
+- [Quando ler este arquivo](#quando-ler-este-arquivo)
+- [Objetivo](#objetivo)
+- [Regra](#regra)
+- [Pos-condicao de certificacao](#pos-condicao-de-certificacao)
+- [Artefato herdado da base](#artefato-herdado-da-base)
+- [Result-only child](#result-only-child)
+- [Falha e recuperacao](#falha-e-recuperacao)
+- [Runtime e CI](#runtime-e-ci)
+- [Artefatos transport-sharded](#artefatos-transport-sharded)
+- [Issue-local scope](#issue-local-scope)
+- [Auditor registry anchor](#auditor-registry-anchor)
 
 ## Regra
 
@@ -96,3 +114,8 @@ Quando uma entrada certificada declarar `artifact_transport.format=base64-shards
 ## Issue-local scope
 
 Quando o certificado declarar `scope`, obter por fonte remota o compare `scope.work_item_start_sha..identity.material_head_sha` e exigir igualdade exata com `scope.issue_changed_paths` e com `scope.issue_delta_sha256`. Separar esse conjunto do diff amplo da PR. `subject.issue_number` deve corresponder ao snapshot; `subject.pull_request_number` deve corresponder a PR auditada. PR e issue sao identidades diferentes mesmo quando a invocacao original foi feita pelo numero da PR.
+
+## Auditor registry anchor
+
+Quando o certificado declarar `derived_rejection` ou `trusted_auditors`, executar o agregador com `--trusted-auditors <registro do operador>` e o fallback connector-native com a mesma flag. As duas copias viajam como artefato do candidato e so servem de conveniencia: sem o registro do operador a barreira recusa (`auditor must supply the trusted registry; the candidate cannot anchor its own origin`) e, com ele, a copia declarada precisa ser byte-identica, senao recusa (`certificate trusted registry differs from the operator registry`). Um pacote montado pelo proprio produtor com auditor, relatorio e visao proprios nao fecha sem esse registro externo. Certificado que declara visao sem `first_escape_bootstrap` tambem e recusado, em vez de ignorar a visao em silencio.
+

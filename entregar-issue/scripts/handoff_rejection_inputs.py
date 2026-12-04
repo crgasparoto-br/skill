@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     import argparse
 
+from verify_first_audit_escape import load_derived_rejection, load_trusted_auditors
+
 VIEW_ARTIFACT = "derived_rejection"
 REGISTRY_ARTIFACT = "trusted_auditors"
 
@@ -41,18 +43,6 @@ def rejection_cli_args(cert: dict, artifacts_dir: Path | None) -> list[str]:
     if registry is not None:
         result.extend(["--trusted-auditors", str(registry)])
     return result
-
-
-def rejection_inputs(cert: dict, artifacts_dir: Path | None) -> tuple[dict | None, dict | None]:
-    """Loaded view and registry, for the callers that prove the rejection in-process."""
-    from verify_first_audit_escape import load_derived_rejection, load_trusted_auditors
-
-    view = artifact_path(cert, artifacts_dir, VIEW_ARTIFACT)
-    registry = artifact_path(cert, artifacts_dir, REGISTRY_ARTIFACT)
-    return (
-        load_derived_rejection(str(view)) if view is not None else None,
-        load_trusted_auditors(str(registry)) if registry is not None else None,
-    )
 
 
 def register_artifacts(files: dict, *, first_escape_audited_sha: str | None,
@@ -113,3 +103,34 @@ def ledger_errors(args: argparse.Namespace, closure: dict, trusted_auditors: dic
         view_path=args.derived_rejection, audit_result_path=args.first_escape_audit_result,
         closure=closure, trusted_auditors=trusted_auditors, expected=expected,
     )
+
+
+def anchored_inputs(cert: dict, artifacts_dir: Path | None,
+                    operator_registry: Path | None) -> tuple[dict | None, dict | None]:
+    """Auditor-side inputs: the registry comes from the operator, never from the candidate.
+
+    The candidate can declare a copy of the registry as a handoff artifact, but that
+    copy is only a convenience: it proves nothing about who wrote it. A declared view
+    therefore needs the operator's registry, and a declared copy must be byte-identical
+    to it. With nothing declared and no operator registry the legacy path is unchanged.
+    """
+    view = artifact_path(cert, artifacts_dir, VIEW_ARTIFACT)
+    declared = artifact_path(cert, artifacts_dir, REGISTRY_ARTIFACT)
+    if operator_registry is None:
+        if view is not None or declared is not None:
+            raise ValueError("auditor must supply the trusted registry; the candidate cannot anchor its own origin")
+        return None, None
+    operator = load_trusted_auditors(str(operator_registry))
+    if declared is not None and declared.read_bytes() != Path(operator_registry).read_bytes():
+        raise ValueError("certificate trusted registry differs from the operator registry")
+    return load_derived_rejection(str(view) if view is not None else None), operator
+
+
+def anchored_cli_args(cert: dict, artifacts_dir: Path | None,
+                      operator_registry: Path | None) -> list[str]:
+    """Flags for the validators a barrier runs: the view from the certificate, the operator registry."""
+    view, _ = anchored_inputs(cert, artifacts_dir, operator_registry)
+    if view is None:
+        return []
+    return ["--derived-rejection", str(artifact_path(cert, artifacts_dir, VIEW_ARTIFACT)),
+            "--trusted-auditors", str(Path(operator_registry).resolve())]

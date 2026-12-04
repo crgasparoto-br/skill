@@ -438,6 +438,12 @@ def main() -> int:
         recovery = "fresh-handoff-required"
 
     bootstrap = cert.get("first_escape_bootstrap")
+    # A view without the bootstrap proof would be silently discarded: the certificate
+    # would pass without ever checking the authenticated rejection it declares.
+    if bootstrap is None and (args.derived_rejection or args.trusted_auditors
+                              or artifact_path(cert, args.artifacts_dir, VIEW_ARTIFACT) is not None
+                              or artifact_path(cert, args.artifacts_dir, REGISTRY_ARTIFACT) is not None):
+        errors.append("authenticated rejection view requires the first-escape proof")
     if bootstrap is not None:
         try:
             if not cert.get("previous_independent_rejection") or not isinstance(bootstrap, dict):

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import canonical_rejection
 import rejection_identity as identity
+import signature_proof
 
 EVIDENCE_VALUES = {"true": True, "false": False, "unknown": None}
 
@@ -41,14 +42,9 @@ def main() -> int:
     report_path = Path(args.report).resolve()
     registry_path = Path(args.trusted_auditors).resolve()
     try:
-        registry = json.loads(registry_path.read_text(encoding="utf-8"))
-        if not isinstance(registry, dict) or not isinstance(registry.get("auditors"), list):
-            raise ValueError("registry is not an object with an auditor list")
-    except OSError:
-        print("UNKNOWN: trusted auditor registry is unavailable", file=sys.stderr)
-        return 3
-    except ValueError:
-        print("UNKNOWN: trusted auditor registry is not a valid registry", file=sys.stderr)
+        registry = signature_proof.load_registry(json.loads(registry_path.read_text(encoding="utf-8")))
+    except (OSError, ValueError) as exc:
+        print(f"UNKNOWN: trusted auditor registry is unavailable: {exc}", file=sys.stderr)
         return 3
     try:
         raw = identity.read_source_bytes(report_path)
