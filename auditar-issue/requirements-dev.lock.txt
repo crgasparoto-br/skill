@@ -1,5 +1,5 @@
 # lockfile gerado de auditar-issue/requirements-dev.txt
-# contexto: python 3.12.16 em linux x86_64
+# contexto: python 3.12.3 em linux x86_64
 # regenerar: python scripts/lock_dependencies.py --manifest auditar-issue/requirements-dev.txt
 # nao editar a mao: alterar o manifest e regenerar
 
@@ -11,9 +11,9 @@ attrs==26.1.0 \
 # arquivo: cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
 cffi==2.1.1 \
     --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf
-# arquivo: cryptography-51.0.0-cp311-abi3-manylinux_2_34_x86_64.whl
-cryptography==51.0.0 \
-    --hash=sha256:f757462a434cacd8ce84f669b6ff375bf4dcf15588bbba66fa8fd0ddb8b6483d
+# arquivo: cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl
+cryptography==51.0.1 \
+    --hash=sha256:17805e0fa1d90997b0841d4091e7f96b333af9ad5807f6dfee3ea2e630f5ed54
 # via pytest
 # arquivo: iniconfig-2.3.1-py3-none-any.whl
 iniconfig==2.3.1 \
