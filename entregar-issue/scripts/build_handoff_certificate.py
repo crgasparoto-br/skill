@@ -22,7 +22,7 @@ from audit_artifact_io import artifact_metadata, artifact_relative_paths, load_j
 from validate_evidence_source_locations import candidate_locations
 from validate_evidence_source_locations import validate as validate_source_locations
 from validate_handoff_certificate import completion_fields, scope_touches_code, scope_touches_tests
-from verify_first_audit_escape import prove_first_audit_escape
+from verify_first_audit_escape import load_derived_rejection, prove_first_audit_escape
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPO_DIR = ".audit/entregar-issue"
@@ -104,6 +104,7 @@ def main() -> int:
     parser.add_argument("--previous-inherited-controls")
     parser.add_argument("--previous-audit-escape-closure")
     parser.add_argument("--first-escape-audited-sha")
+    parser.add_argument("--derived-rejection", help="Verifiable view of the canonical authenticated rejection")
     parser.add_argument("--head-sha", required=True, help="Material candidate SHA, before the result-only handoff commit")
     parser.add_argument("--base-sha", required=True)
     parser.add_argument("--merge-preview-sha", help="Merge preview for the material candidate SHA")
@@ -240,6 +241,7 @@ def main() -> int:
                 repository_name=args.repository, issue_number=issue_number,
                 pull_request_number=pull_request_number,
                 audit_result=Path(args.audit_source_result) if args.audit_source_result else None,
+                derived_rejection=load_derived_rejection(args.derived_rejection),
             )
         except Exception as exc:
             print(f"BLOCK: first-escape Git absence proof failed: {exc}")

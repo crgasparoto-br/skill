@@ -11,116 +11,12 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import rejection_identity as rejection
+import rejection_view
 from audit_artifact_io import load_json_artifact, read_logical_bytes
 from git_tree_snapshot import git_run, material_parent_blob
 
 ROOT_LEDGER = ".audit/entregar-issue/audit-escape-closure.json"
-
-_REJECTED_VERDICTS = {"reprovada", "reprovado", "rejected"}
-_CANONICAL_TOP_FIELDS = ("head_sha", "status", "rejection_id", "identity")
-_CANONICAL_IDENTITY_FIELDS = ("head_sha", "repository", "issue_number", "pull_request_number")
-_CONTROLLER_MODES = {"controller-adversarial", "isolated-within-run"}
-_DIAGNOSIS_NEXT_ACTION = {
-    "ok": "prove-first-escape-in-git",
-    "format-incompatible": "reissue-canonical-audit-in-separate-context",
-    "origin-unproven": "reissue-canonical-audit-in-separate-context",
-    "partial-collection": "supply-missing-mandatory-evidence",
-    "target-mismatch": "reissue-canonical-audit-in-separate-context",
-}
-
-
-def _report_expresses_rejection(report: dict) -> bool:
-    if report.get("status") == "rejected":
-        return True
-    verdict = report.get("verdict")
-    return isinstance(verdict, str) and verdict.strip().lower() in _REJECTED_VERDICTS
-
-
-def _canonical_missing_fields(report: dict) -> list[str]:
-    missing = {field for field in _CANONICAL_TOP_FIELDS if field not in report}
-    identity = report.get("identity")
-    if isinstance(identity, dict):
-        missing.update(
-            f"identity.{field}" for field in _CANONICAL_IDENTITY_FIELDS if field not in identity
-        )
-    elif "identity" in report:
-        missing.add("identity")
-    return sorted(missing)
-
-
-def _preserved_finding_ids(report: dict) -> list[str]:
-    preserved: list[str] = []
-    for key in ("findings", "recommendations"):
-        items = report.get(key)
-        if not isinstance(items, list):
-            continue
-        for item in items:
-            if isinstance(item, dict):
-                finding_id = item.get("id")
-                if isinstance(finding_id, str) and finding_id and finding_id not in preserved:
-                    preserved.append(finding_id)
-    return preserved
-
-
-def _diagnosis_target(report: dict) -> dict:
-    target: dict = {}
-    identity = report.get("identity")
-    identity_fields = identity if isinstance(identity, dict) else {}
-    for field in _CANONICAL_IDENTITY_FIELDS:
-        if field in identity_fields:
-            target[field] = identity_fields[field]
-        elif field in ("repository", "head_sha") and field in report:
-            target[field] = report[field]
-    return target
-
-
-def _classify_audit_source_format(report: dict) -> str:
-    if report.get("generated_by") == "auditar-issue" and report.get("schema_version") == 3:
-        return "external-audit-v3"
-    verdict = report.get("verdict")
-    if (
-        isinstance(verdict, str)
-        and verdict in {"Aprovado", "Aprovado com ressalvas", "Reprovado"}
-        and (report.get("mode") in _CONTROLLER_MODES or report.get("schema_version") == 5)
-    ):
-        return "controller-audit-v5"
-    if "status" in report:
-        return "legacy-canonical"
-    if isinstance(verdict, str):
-        return "legacy-verdict"
-    return "unknown"
-
-
-def _internal_target_mismatch(report: dict) -> bool:
-    identity = report.get("identity")
-    if not isinstance(identity, dict):
-        return False
-    return any(
-        field in report and field in identity and report[field] != identity[field]
-        for field in ("repository", "head_sha")
-    )
-
-
-def _expected_target_mismatch(
-    report: dict,
-    *,
-    expected_repository: str | None,
-    expected_issue_number: int | None,
-    expected_pull_request_number: int | None,
-    expected_head_sha: str | None,
-) -> bool:
-    target = _diagnosis_target(report)
-    expected = {
-        "repository": expected_repository,
-        "head_sha": expected_head_sha,
-        "issue_number": expected_issue_number,
-        "pull_request_number": expected_pull_request_number,
-    }
-    return any(
-        field in target and expected[field] is not None and target[field] != expected[field]
-        for field in expected
-    )
-
 
 def diagnose_audit_source(
     report: dict,
@@ -130,91 +26,47 @@ def diagnose_audit_source(
     expected_issue_number: int | None = None,
     expected_pull_request_number: int | None = None,
     expected_head_sha: str | None = None,
-    evidence_present: dict[str, bool] | None = None,
+    evidence_present: dict[str, bool | None] | None = None,
 ) -> dict:
     """Classify one audit-source envelope without reading, rewriting or trusting it.
 
     Pure and deterministic: the input dict is only read, never mutated, and no
-    network or Git access happens here. A verdict such as ``REPROVADA`` maps to
-    a rejected status only inside this diagnosis; the original bytes are never
-    rewritten, and filling a missing field by inference is not possible here:
-    ``target`` carries only fields present in the report. Absence of proof
+    network or Git access happens here. The normalized identity comes from
+    :mod:`rejection_identity`, so the producer, this reader and the terminal
+    validator name the same target fields. A verdict such as ``REPROVADA`` maps
+    to a rejected status only inside this diagnosis; the original bytes are
+    never rewritten, and filling a missing field by inference is not possible
+    here: ``target`` carries only fields present in the report. Absence of proof
     never becomes approval, and a report this reader cannot consume stays
     blocked: only a complete legacy-canonical envelope reaches
     ``first_frontier == "ok"``, and even then the Git first-escape proof in
     :func:`prove_first_audit_escape` is still required. A signed external
     audit is ``origin-unproven`` here because this reader receives no trusted
-    auditor registry; signature verification belongs to the separate audit
-    context. ``evidence_present`` optionally names mandatory certification
+    auditor registry; signature verification and the derived view belong to the
+    separate audit context. ``evidence_present`` names mandatory certification
     evidence (``audit-remediation``, ``learning-closure``,
-    ``audit-escape-closure``, ``previous-audit-escape-closure``) with whether
-    each item was supplied; when any named item is absent the frontier is
-    ``partial-collection``. A missing file or invalid JSON cannot produce a
-    diagnosis at all and stays UNKNOWN upstream: it is never a new rejection
-    of the code.
+    ``audit-escape-closure``, ``previous-audit-escape-closure``) with ``True``
+    supplied, ``False`` absent and ``None`` unavailable; anything but ``True``
+    keeps the frontier at ``partial-collection``. A missing file or invalid
+    JSON cannot produce a diagnosis at all and stays UNKNOWN upstream: it is
+    never a new rejection of the code. ``trace`` records the first divergent
+    frontier with the expected and observed format, identity, origin, digest,
+    hypothesis, discriminating control and impact.
     """
-    if not isinstance(report, dict):
-        return {
-            "format": "unknown",
-            "first_frontier": "format-incompatible",
-            "missing_fields": sorted(_CANONICAL_TOP_FIELDS),
-            "preserved_finding_ids": [],
-            "rejection_id": None,
-            "target": {},
-            "origin": "unknown",
-            "next_action": _DIAGNOSIS_NEXT_ACTION["format-incompatible"],
-            "source_sha256": source_sha256,
-        }
-    fmt = _classify_audit_source_format(report)
-    missing = _canonical_missing_fields(report)
-    rejection_id = report.get("rejection_id")
-    if not isinstance(rejection_id, str) or not rejection_id:
-        rejection_id = None
-    rejection_id_valid = (
-        isinstance(report.get("rejection_id"), str)
-        and str(report.get("rejection_id")).startswith("audit-rejection:")
-    )
-    if isinstance(report.get("signature"), dict):
-        origin = "signed-external"
-    elif fmt in {"legacy-canonical", "legacy-verdict"}:
-        origin = "unsigned-legacy"
-    else:
-        origin = "unknown"
-    if _internal_target_mismatch(report) or _expected_target_mismatch(
-        report,
-        expected_repository=expected_repository,
-        expected_issue_number=expected_issue_number,
-        expected_pull_request_number=expected_pull_request_number,
-        expected_head_sha=expected_head_sha,
-    ):
-        frontier = "target-mismatch"
-    elif fmt == "external-audit-v3":
-        frontier = "origin-unproven"
-    elif (
-        fmt == "legacy-canonical"
-        and not missing
-        and _report_expresses_rejection(report)
-        and rejection_id_valid
-    ):
-        frontier = (
-            "partial-collection"
-            if evidence_present is not None
-            and any(value is False for value in evidence_present.values())
-            else "ok"
-        )
-    else:
-        frontier = "format-incompatible"
-    return {
-        "format": fmt,
-        "first_frontier": frontier,
-        "missing_fields": missing,
-        "preserved_finding_ids": _preserved_finding_ids(report),
-        "rejection_id": rejection_id,
-        "target": _diagnosis_target(report),
-        "origin": origin,
-        "next_action": _DIAGNOSIS_NEXT_ACTION[frontier],
-        "source_sha256": source_sha256,
+    expected = {
+        "repository": expected_repository,
+        "issue_number": expected_issue_number,
+        "pull_request_number": expected_pull_request_number,
+        "head_sha": expected_head_sha,
     }
+    if not isinstance(report, dict):
+        report = {}
+    return rejection.classify_rejection(
+        report,
+        source_sha256=source_sha256,
+        expected=expected,
+        evidence_present=evidence_present,
+    )
 
 
 def verified_git_ledger(repository: Path, source_sha: str, raw: bytes,
@@ -294,12 +146,67 @@ def ensure_no_historical_ledger(
                 raise ValueError("historical same-target global ledger exists; snapshot required")
 
 
+def load_derived_rejection(path: str | None) -> dict | None:
+    """Read the verifiable view; a malformed view blocks instead of degrading to legacy."""
+    if path is None:
+        return None
+    value = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError("derived rejection view must be a JSON object")
+    return value
+
+
+def _legacy_anchor_errors(report: dict, *, audited_sha: str, repository_name: str,
+                          issue_number: int, pull_request_number: int | None) -> None:
+    """Keep the historical envelope path byte-compatible with the previous reader."""
+    identity = report.get("identity")
+    if isinstance(identity, dict) and (
+        report.get("head_sha") == audited_sha
+        and identity.get("head_sha") == audited_sha
+        and identity.get("repository") == repository_name
+        and identity.get("issue_number") == issue_number
+        and identity.get("pull_request_number") == pull_request_number
+        and report.get("status") == "rejected"
+        and str(report.get("rejection_id") or "").startswith("audit-rejection:")
+    ):
+        return
+    prefix = "first-escape proof audited SHA, rejection or subject mismatch"
+    diagnosis = diagnose_audit_source(
+        report,
+        expected_repository=repository_name,
+        expected_issue_number=issue_number,
+        expected_pull_request_number=pull_request_number,
+        expected_head_sha=audited_sha,
+    )
+    frontier = diagnosis["first_frontier"]
+    required = {"head_sha", "status", "rejection_id", "identity"}
+    missing = required.difference(report)
+    identity_required = {"head_sha", "repository", "issue_number", "pull_request_number"}
+    if isinstance(identity, dict):
+        missing.update(f"identity.{field}" for field in identity_required.difference(identity))
+    if missing:
+        fields = ", ".join(sorted(missing))
+        raise ValueError(f"{prefix}; audit-source envelope missing: {fields}; frontier={frontier}")
+    if not isinstance(identity, dict):
+        raise ValueError(f"{prefix}; audit-source identity must be an object; frontier={frontier}")
+    raise ValueError(
+        f"{prefix}; audit-source values do not match the expected target or rejection; frontier={frontier}"
+    )
+
+
 def verify_rejection_anchor(
     repository: Path, *, audited_sha: str, material_sha: str,
     repository_name: str, issue_number: int, pull_request_number: int | None,
-    audit_result: Path,
-) -> None:
-    """Bind a rejected audit to a complete, ancestral Git history of this target."""
+    audit_result: Path, derived_rejection: dict | None = None,
+) -> dict:
+    """Bind a rejected audit to a complete, ancestral Git history of this target.
+
+    ``derived_rejection`` is the verifiable view of a canonical authenticated
+    rejection: it is compared against the original bytes, the normalized
+    identity and the expected target before any Git fact is read. Without it
+    the historical legacy-canonical envelope keeps exactly the previous checks,
+    so no existing rule, permission or independence criterion is relaxed.
+    """
     if not all(re.fullmatch(r"[0-9a-f]{40}", value or "") for value in (audited_sha, material_sha)):
         raise ValueError("first-escape proof requires exact audited and material SHA")
     if not (isinstance(issue_number, int) and not isinstance(issue_number, bool) and issue_number > 0
@@ -310,39 +217,26 @@ def verify_rejection_anchor(
         raise ValueError("first-escape proof requires repository owner/name")
     if not repository.is_dir() or not audit_result.is_file():
         raise ValueError("first-escape proof requires Git checkout and original audit source")
+    raw, _ = read_logical_bytes(audit_result)
     report = load_json_artifact(audit_result, require_object=True)
-    identity = report.get("identity")
-    if not isinstance(identity, dict) or (
-        report.get("head_sha") != audited_sha
-        or identity.get("head_sha") != audited_sha
-        or identity.get("repository") != repository_name
-        or identity.get("issue_number") != issue_number
-        or identity.get("pull_request_number") != pull_request_number
-        or report.get("status") != "rejected"
-        or not str(report.get("rejection_id") or "").startswith("audit-rejection:")
-    ):
-        prefix = "first-escape proof audited SHA, rejection or subject mismatch"
-        diagnosis = diagnose_audit_source(
-            report,
-            expected_repository=repository_name,
-            expected_issue_number=issue_number,
-            expected_pull_request_number=pull_request_number,
-            expected_head_sha=audited_sha,
+    expected = {
+        "repository": repository_name, "issue_number": issue_number,
+        "pull_request_number": pull_request_number, "head_sha": audited_sha,
+    }
+    record: dict
+    if derived_rejection is not None:
+        record = rejection_view.verify_view(derived_rejection, report, raw, expected=expected)
+    else:
+        _legacy_anchor_errors(
+            report, audited_sha=audited_sha, repository_name=repository_name,
+            issue_number=issue_number, pull_request_number=pull_request_number,
         )
-        frontier = diagnosis["first_frontier"]
-        required = {"head_sha", "status", "rejection_id", "identity"}
-        missing = required.difference(report)
-        identity_required = {"head_sha", "repository", "issue_number", "pull_request_number"}
-        if isinstance(identity, dict):
-            missing.update(f"identity.{field}" for field in identity_required.difference(identity))
-        if missing:
-            fields = ", ".join(sorted(missing))
-            raise ValueError(f"{prefix}; audit-source envelope missing: {fields}; frontier={frontier}")
-        if not isinstance(identity, dict):
-            raise ValueError(f"{prefix}; audit-source identity must be an object; frontier={frontier}")
-        raise ValueError(
-            f"{prefix}; audit-source values do not match the expected target or rejection; frontier={frontier}"
-        )
+        record = {
+            "route": "legacy-envelope",
+            "format": rejection.classify_format(report),
+            "identity": rejection.normalize_identity(report),
+            "rejection_id": report.get("rejection_id"),
+        }
     git_run(repository, "cat-file", "-e", audited_sha + "^{commit}")
     git_run(repository, "cat-file", "-e", material_sha + "^{commit}")
     if git_run(repository, "rev-parse", "--is-shallow-repository").strip() != b"false":
@@ -351,17 +245,39 @@ def verify_rejection_anchor(
         git_run(repository, "merge-base", "--is-ancestor", audited_sha, material_sha)
     except subprocess.CalledProcessError as exc:
         raise ValueError("audited commit is not an ancestor of the material head") from exc
+    return record
+
+
+def rejection_receipt(record: dict) -> dict:
+    """One deterministic first record: identity, origin, digest and preserved findings."""
+    return {
+        "route": record["route"],
+        "format": record["format"],
+        "origin": record["origin"],
+        "origin_detail": record["origin_detail"],
+        "identity": record["identity"],
+        "rejection_id": record["rejection_id"],
+        "preserved_finding_ids": record["preserved_finding_ids"],
+        "findings_digest": record["findings_digest"],
+        "source_sha256": record["source_sha256"],
+        "payload_sha256": record["payload_sha256"],
+        "view_sha256": record.get("view_sha256"),
+        "first_frontier": record["first_frontier"],
+    }
 
 
 def prove_first_audit_escape(
     repository: Path, *, audited_sha: str, material_sha: str,
     repository_name: str, issue_number: int, pull_request_number: int | None,
-    audit_result: Path,
+    audit_result: Path, derived_rejection: dict | None = None,
 ) -> dict:
     """Reject unknown provenance, malformed foreign history, or erased same-target history."""
-    verify_rejection_anchor(repository, audited_sha=audited_sha, material_sha=material_sha,
-                            repository_name=repository_name, issue_number=issue_number,
-                            pull_request_number=pull_request_number, audit_result=audit_result)
+    record = verify_rejection_anchor(
+        repository, audited_sha=audited_sha, material_sha=material_sha,
+        repository_name=repository_name, issue_number=issue_number,
+        pull_request_number=pull_request_number, audit_result=audit_result,
+        derived_rejection=derived_rejection,
+    )
     # The names are derived from the canonical subject, never from caller input.
     issue_path = f".audit/entregar-issue/issue-{issue_number}/audit-escape-closure.json"
     absent: set[str] = set()
@@ -384,7 +300,7 @@ def prove_first_audit_escape(
     # A prior ledger cannot be hidden by deleting it before either endpoint.
     ensure_no_historical_ledger(repository, material_sha, issue_path, repository_name, issue_number)
 
-    return {
+    receipt = {
         "status": "absent-proved-on-target",
         "reference_sha": audited_sha,
         "material_head_sha": material_sha,
@@ -394,3 +310,6 @@ def prove_first_audit_escape(
         "absent_paths": sorted(absent),
         "foreign_target_paths": sorted(foreign),
     }
+    if derived_rejection is not None:
+        receipt["rejection"] = rejection_receipt(record)
+    return receipt
