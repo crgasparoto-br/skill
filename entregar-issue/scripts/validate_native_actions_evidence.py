@@ -90,7 +90,41 @@ def check_recorded_event(evidence: Path, event: Path, repository: str,
     require_equivalent_merge_previews(repository, base, head, (recorded_preview, live_preview))
 
 
-def check_test_execution(evidence: Path, head: str) -> int:
+def reconstruct_technical_index(evidence: Path, head: str, *, root: Path, event: Path,
+                                base_ref: str, repository: str, number: int, base: str) -> dict:
+    from build_test_candidate_index import collect_with_runner_execution
+
+    junit = evidence / "pytest-exact-head.xml"
+    declared = record(evidence / "test-candidate-index.json")
+    receipt = evidence / "runner-execution-receipt.json"
+    if not receipt.exists() and not receipt.is_symlink() and declared.get("schema_version") != 2:
+        return collect(junit, head)
+    if (base_ref != "develop" or os.environ.get("GITHUB_EVENT_NAME") != "pull_request"
+            or not receipt.is_file() or receipt.is_symlink() or declared.get("schema_version") != 2):
+        raise ValueError("mixed evidence requires an intact native develop collection")
+    from collect_runner_grounding_execution import actions_runner_context
+    from runner_grounding_provenance import protected_runner_policy
+
+    policy = protected_runner_policy(root, base, head)
+    if policy is None:
+        raise ValueError("mixed evidence requires an installed protected collection caller")
+    expected_ref = f"{repository}/{policy['caller_path']}@refs/pull/{number}/merge"
+    if os.environ.get("GITHUB_WORKFLOW_REF") != expected_ref:
+        raise ValueError("mixed evidence was not downloaded in its protected same-run caller")
+    # The native job is downstream of the successful collector and uses the
+    # pinned same-run digest-verifying download action, not an artifact chosen
+    # by candidate names or a new API query. Bind its independent Actions
+    # attempt identity and reviewed plan before interpreting any report bytes.
+    context = actions_runner_context(root, evidence, event, head)
+    if context is None:
+        raise ValueError("protected same-run runner execution context missing")
+    return collect_with_runner_execution(
+        junit, head, root=root, authenticated_runner_context=context)
+
+
+def check_test_execution(evidence: Path, head: str, *, root: Path | None = None,
+                         event: Path | None = None, base_ref: str = "", repository: str = "",
+                         number: int = 0, base: str = "") -> int:
     facts = record(evidence / "test-execution-facts.json")
     execution = facts.get("execution")
     log = evidence / "pytest-exact-head.log"
@@ -110,7 +144,15 @@ def check_test_execution(evidence: Path, head: str) -> int:
     xml = junit.read_bytes()
     if b"<!DOCTYPE" in xml.upper() or b"<!ENTITY" in xml.upper():
         raise ValueError("unsafe JUnit XML with document type or entity")
-    index = collect(junit, head)
+    if root is None or event is None:
+        raw_index = record(evidence / "test-candidate-index.json")
+        runner_receipt = evidence / "runner-execution-receipt.json"
+        if raw_index.get("schema_version") == 2 or runner_receipt.exists() or runner_receipt.is_symlink():
+            raise ValueError("mixed evidence lacks protected Actions context")
+        index = collect(junit, head)
+    else:
+        index = reconstruct_technical_index(evidence, head, root=root, event=event,
+            base_ref=base_ref, repository=repository, number=number, base=base)
     if any(index["counts"][kind] for kind in ("failure", "error", "skipped")):
         raise ValueError("JUnit contains failed, errored or skipped controls")
     if record(evidence / "test-candidate-index.json") != index:
@@ -128,7 +170,9 @@ def verify(root: Path, evidence: Path, event: Path, base_ref: str) -> dict:
 
     issue_digest = check_issue_source(evidence, repository, issue, head, base, number, base_ref)
     check_recorded_event(evidence, event, repository, number, head, base, base_ref)
-    passed = check_test_execution(evidence, head)
+    passed = check_test_execution(
+        evidence, head, root=root, event=event, base_ref=base_ref,
+        repository=repository, number=number, base=base)
     return {
         "schema_version": 1, "status": "verified-technical-evidence",
         "audit_transport": "native-github-audit", "repository": repository,

@@ -158,11 +158,52 @@ def safe_bundle_path(bundle: Path, relative: str) -> Path:
     return path
 
 
+def requires_native_grounding(item: dict) -> bool:
+    from runner_grounding_execution import is_runner_source
+
+    paths = (item.get("replacement_tests") or []) if item["operation"] == "deleted" else [item["path"]]
+    return any(is_runner_source(path) for path in paths)
+
+
+def revalidate_native_grounding(source: Path, bundle: Path, head: str, item: dict,
+                                raw: bytes, context: dict | None,
+                                cache: tuple[dict, str] | None) -> tuple[dict, str] | None:
+    from runner_grounding_execution import load_runner_execution, verify_runner_proof
+
+    if not requires_native_grounding(item) and not any(
+            line.startswith(b"RUNNER_EXECUTION:") for line in raw.splitlines()):
+        return cache
+    if context is None:
+        block("runner grounding proof lacks externally authenticated collection context")
+    if cache is None:
+        cache = load_runner_execution(source, bundle, head, context)
+    inventory, markers = cache
+    verify_runner_proof(inventory, markers, item, raw)
+    return cache
+
+
+def authorized_grounding_proof(item: dict, authorized: set[str]) -> tuple[dict, str | None]:
+    from bind_grounding_execution import EXECUTION_PREFIX
+
+    proof = item.get("verification") or {}
+    if not isinstance(proof, dict):
+        block("grounding execution proof is malformed")
+    relative = proof.get("evidence_path")
+    if not isinstance(relative, str) or not relative.startswith(EXECUTION_PREFIX):
+        if proof.get("status") == "passed" and requires_native_grounding(item):
+            block("runner grounding proof must be authorized under the execution prefix")
+        return proof, None
+    if proof.get("status") != "passed" or relative not in authorized:
+        block("grounding execution proof is not explicitly authorized by the certificate")
+    return proof, relative
+
+
 def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
-                                 grounded: Path, head: str) -> None:
+                                 grounded: Path, head: str, *,
+                                 authenticated_runner_context: dict | None = None) -> None:
     """Install only authenticated execution data before the trusted grounding gate."""
     from audit_artifact_io import artifact_metadata, load_json_artifact
-    from bind_grounding_execution import EXECUTION_PREFIX, execution_path, sha256
+    from bind_grounding_execution import execution_path, sha256
     from validate_codebase_grounding import check_passed_test_evidence
 
     authorized = set(allowed_paths(cert))
@@ -176,15 +217,11 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
     if not isinstance(decisions, list) or any(not isinstance(item, dict) for item in decisions):
         block("grounding test decision inventory is malformed")
     copies = {}
+    runner_cache = None
     for item in decisions:
-        proof = item.get("verification") or {}
-        if not isinstance(proof, dict):
-            block("grounding execution proof is malformed")
-        relative = proof.get("evidence_path")
-        if not isinstance(relative, str) or not relative.startswith(EXECUTION_PREFIX):
-            continue  # Existing attested evidence outside the producer stays in the material tree.
-        if proof.get("status") != "passed" or relative not in authorized:
-            block("grounding execution proof is not explicitly authorized by the certificate")
+        proof, relative = authorized_grounding_proof(item, authorized)
+        if relative is None:
+            continue  # Existing non-runner attested evidence stays in the material tree.
         artifact = execution_path(bundle, relative)
         if not artifact.is_file() or artifact.stat().st_size > MAX_EXECUTION_PROOF_BYTES:
             block("grounding execution proof is missing or exceeds its size bound")
@@ -195,6 +232,8 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
         raw = artifact.read_bytes()
         if sha256(raw) != proof.get("evidence_sha256"):
             block("grounding execution proof changed after authentication")
+        runner_cache = revalidate_native_grounding(
+            source, bundle, head, item, raw, authenticated_runner_context, runner_cache)
         destination = execution_path(source, relative)
         if destination.exists() and (not destination.is_file() or destination.read_bytes() != raw):
             block("grounding execution destination contains conflicting material")
@@ -207,8 +246,33 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
         destination.write_bytes(raw)
 
 
+def verify_published_runner_index(source: Path, bundle: Path, head: str,
+                                  authenticated_runner_context: dict | None) -> None:
+    """Never let an untrusted mixed index fall back to a normalized legacy XML."""
+    receipt = bundle / "runner-execution-receipt.json"
+    index_path = bundle / "test-candidate-index.json"
+    if not (receipt.exists() or receipt.is_symlink() or authenticated_runner_context is not None):
+        if not index_path.exists():
+            return  # Legacy certificate artifacts preserve their existing contract.
+        if index_path.is_symlink() or not index_path.is_file():
+            block("unsafe test candidate index")
+        from produce_actions_handoff_evidence import read_json
+
+        record = read_json(index_path)
+        if record.get("schema_version") != 2:
+            return
+    if authenticated_runner_context is None:
+        block("runner index lacks externally authenticated collection context")
+    from produce_actions_handoff_evidence import collect_exact_tests
+
+    # Reuse the canonical reconstruction, including original report digests.
+    collect_exact_tests(bundle, head, root=source,
+                        authenticated_runner_context=authenticated_runner_context)
+
+
 def validate_certificate(repo: str, pr: int, head: str, base: str, source: Path,
-                         bundle: Path, cert: dict, branch: str, base_ref: str = "develop") -> None:
+                         bundle: Path, cert: dict, branch: str, base_ref: str = "develop", *,
+                         authenticated_runner_context: dict | None = None) -> None:
     subject = cert.get("subject") or {}
     identity = cert.get("identity") or {}
     issue = subject.get("issue_number")
@@ -237,11 +301,13 @@ def validate_certificate(repo: str, pr: int, head: str, base: str, source: Path,
     for path in sorted(diff):
         args.extend(["--issue-changed-path", path])
     command("python", str(SCRIPT_ROOT / "validate_handoff_certificate.py"), *args)
+    verify_published_runner_index(source, bundle, head, authenticated_runner_context)
     reports = cert.get("artifacts") or {}
     grounding = reports.get("codebase_grounding")
     if isinstance(grounding, dict) and grounding.get("name"):
         grounded = safe_bundle_path(bundle, PREFIX + grounding["name"])
-        materialize_grounding_proofs(source, bundle, cert, grounded, head)
+        materialize_grounding_proofs(source, bundle, cert, grounded, head,
+                                     authenticated_runner_context=authenticated_runner_context)
         command("python", str(SCRIPT_ROOT / "validate_codebase_grounding.py"),
                 "--repo", str(source), "--report", str(grounded),
                 "--base-sha", start, "--head-sha", head)
@@ -376,6 +442,56 @@ def confirm_published_result(repo: str, number: int, head: str, base: str,
 
 
 
+def authenticated_runner_publication_context(source: Path, bundle: Path, *, repository: str,
+                                             number: int, head: str, base: str, event: dict,
+                                             artifact: dict, producer_path: str) -> dict | None:
+    from acceptance_publication_provenance import github_blob
+    from git_tree_snapshot import material_parent_blob
+    from runner_grounding_provenance import (
+        MAX_ARCHIVE_BYTES,
+        POLICY_PATH,
+        compare_archive_to_bundle,
+        context_from_authenticated_receipt,
+        protected_runner_policy,
+        validate_run_identity,
+        verify_artifact_metadata,
+    )
+
+    policy = protected_runner_policy(source, base, head)
+    receipt = bundle / "runner-execution-receipt.json"
+    if policy is None:
+        if receipt.exists() or receipt.is_symlink():
+            block("runner receipt has no protected collection policy")
+        return None
+    if policy["caller_path"] != producer_path:
+        block("runner policy selects a different evidence workflow")
+
+    def api(path: str) -> dict:
+        prefix = f"/repos/{repository}/"
+        if not path.startswith(prefix):
+            block("runner policy requested unrelated GitHub source")
+        return api_get(repository, path[len(prefix):])
+
+    for path in (POLICY_PATH, policy["caller_path"]):
+        for sha in (base, head):
+            if github_blob(api, repository, path, sha) != material_parent_blob(source, sha, path):
+                block("runner policy or workflow differs between authenticated API and Git")
+    run_id = event["workflow_run"]["id"]
+    attempt = event["workflow_run"].get("run_attempt")
+    run = api_get(repository, f"actions/runs/{run_id}")
+    identity = validate_run_identity(run, repository=repository, number=number, head=head,
+                                     base=base, run_id=run_id, attempt=attempt, policy=policy)
+    size = artifact.get("size_in_bytes")
+    identifier = artifact.get("id")
+    if type(identifier) is not int or identifier < 1 or type(size) is not int or not 0 < size <= MAX_ARCHIVE_BYTES:
+        block("runner artifact lacks bounded authenticated metadata")
+    raw = subprocess.run(["gh", "api", f"/repos/{repository}/actions/artifacts/{identifier}/zip"],
+                         capture_output=True, check=True, timeout=90).stdout
+    verify_artifact_metadata(artifact, run_id=run_id, head=head, raw=raw)
+    receipt_bytes = compare_archive_to_bundle(raw, bundle)
+    return context_from_authenticated_receipt(policy, identity, receipt_bytes)
+
+
 def publish(event_path: Path, *, base_ref: str | None = None,
             producer_path: str = ".github/workflows/handoff-evidence.yml",
             required_checks: set[str] | None = None,
@@ -420,7 +536,11 @@ def publish(event_path: Path, *, base_ref: str | None = None,
             block("downloaded material differs from the recorded SHA")
         pr = api_get(repo, f"pulls/{pr_number}")
         branch = pr["head"]["ref"]
-        validate_certificate(repo, pr_number, head, base, source, bundle, cert, branch, base_ref)
+        runner_context = authenticated_runner_publication_context(
+            source, bundle, repository=repo, number=pr_number, head=head, base=base,
+            event=event, artifact=matching[0], producer_path=producer_path)
+        validate_certificate(repo, pr_number, head, base, source, bundle, cert, branch, base_ref,
+                             authenticated_runner_context=runner_context)
         check_material_ci(repo, head, pr_number, required_checks)
 
         # Exact-SHA session review uses this certified material HEAD directly;

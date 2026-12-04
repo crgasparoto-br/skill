@@ -361,6 +361,36 @@ def bind_technical_artifact(identity: dict, check: dict, api, *, protected_origi
     return artifact, locator
 
 
+def reconstruct_session_index(directory: Path, identity: dict, chosen: dict, artifact: dict, raw: bytes,
+                              *, mode: str, api, root: Path) -> tuple[dict, set[str]]:
+    from build_test_candidate_index import collect, collect_with_runner_execution, passed_case_ids
+
+    receipt = directory / "runner-execution-receipt.json"
+    index_path = directory / "test-candidate-index.json"
+    require(not index_path.is_symlink(), "unsafe test candidate index")
+    declared = parse_test_candidate_index(index_path.read_text(encoding="utf-8")) if index_path.is_file() else None
+    mixed = receipt.exists() or receipt.is_symlink() or (declared or {}).get("schema_version") == 2
+    junit, head = directory / "pytest-exact-head.xml", identity["head_sha"]
+    if not mixed:
+        index = collect(junit, head)
+        if mode == "native-github-audit":
+            require(declared == index, "native test candidate index is stale or altered")
+        return index, passed_case_ids(index)
+
+    require(mode == "native-github-audit" and identity["base_ref"] == "develop",
+            "mixed runner index requires authenticated original-runner session validation")
+    require(receipt.is_file() and not receipt.is_symlink() and declared is not None
+            and declared.get("schema_version") == 2, "mixed runner evidence is incomplete")
+    from runner_grounding_provenance import authenticate_mixed_session_evidence
+
+    context, snapshot = authenticate_mixed_session_evidence(
+        identity, chosen, artifact, raw, directory, api=api, root=root)
+    index = collect_with_runner_execution(
+        junit, head, root=root, authenticated_runner_context=context, verify_source=snapshot.require_regular)
+    require(index == declared, "mixed test candidate index is stale or altered")
+    return index, passed_case_ids(index)
+
+
 def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, unpack,
                        authenticated_certificate_event, authenticated_preview_reconciliation,
                        root: Path, audit_transport: dict | None = None) -> tuple[dict, set[str]]:
@@ -394,7 +424,6 @@ def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, un
     require(artifact.get("digest") == "sha256:" + digest(raw), "artifact transport digest mismatch")
     unpack(raw, directory)
     sys.path.insert(0, str(root / "entregar-issue/scripts"))
-    from build_test_candidate_index import collect
     if base_ref == "main":
         from run_main_evidence_tests import authenticated_test_targets, require_receipt, require_recorded_lane
 
@@ -440,16 +469,13 @@ def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, un
     require(digest((directory / "pytest-exact-head.log").read_bytes()) == facts["execution"]["log_sha256"], "test log digest mismatch")
     junit = directory / "pytest-exact-head.xml"
     require(not any(marker in junit.read_bytes().upper() for marker in (b"<!DOCTYPE", b"<!ENTITY")), "unsafe JUnit XML")
-    index = collect(junit, head)
+    index, passed = reconstruct_session_index(
+        directory, identity, chosen, artifact, raw, mode=mode, api=api, root=root)
     if base_ref == "main":
         require_recorded_lane(facts, index, head, main_targets)
     require(index["counts"]["failure"] == 0 and index["counts"]["error"] == 0, "JUnit contains failing tests")
     if mode == "native-github-audit":
         require(index["counts"]["skipped"] == 0, "native JUnit contains skipped controls")
-        from build_test_candidate_index import collect as collect_fresh
-        observed = parse_test_candidate_index(
-            (directory / "test-candidate-index.json").read_text(encoding="utf-8"))
-        require(observed == collect_fresh(junit, head), "native test candidate index is stale or altered")
     metadata = {"artifact_digest": artifact["digest"], "artifact_id": artifact["id"], "certified_at": chosen["completed_at"],
                 "audit_transport": mode,
                 "native_contract_sha256": audit_transport.get("contract_sha256"),
@@ -460,4 +486,4 @@ def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, un
     if certificate_reconciliation is not None:
         metadata["certified_handoff_preview_reconciliation"] = certificate_reconciliation
     metadata["certification_event_sha256"] = digest(recorded_raw)
-    return metadata, {t["id"] for t in index["tests"] if t["status"] == "passed"}
+    return metadata, passed
