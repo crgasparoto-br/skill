@@ -1,5 +1,17 @@
 # Fechamento obrigatorio de audit escape
 
+## Quando ler este arquivo
+
+Ler ao fechar uma rejeicao independente ou ao diagnosticar o envelope de uma rejeicao antes do bootstrap da primeira ausencia.
+
+## Índice
+
+- [Objetivo](#objetivo)
+- [Aplicabilidade](#aplicabilidade)
+- [Fechamento da classe, nao do sintoma](#fechamento-da-classe-nao-do-sintoma)
+- [Artefato obrigatorio](#artefato-obrigatorio)
+- [Regra de reenvio](#regra-de-reenvio)
+
 ## Objetivo
 
 Impedir ciclos `auditar -> corrigir caso literal -> auditar novamente` quando uma auditoria independente encontra defeito material em candidato antes aprovado internamente. Um `audit_escape` demonstra lacuna dupla: prevencao deixou o defeito entrar e deteccao interna nao o distinguiu.
@@ -57,6 +69,27 @@ parecer original). Todos os IDs observados na historia do mesmo alvo devem
 estar no snapshot; um ledger fabricado apos a rejeicao nao e fonte historica.
 Os modos sao mutuamente exclusivos; nenhuma ausencia pode ser inferida de JSON
 fornecido pelo produtor.
+
+Diagnostico do envelope de rejeicao: `diagnose_audit_source()` em
+`verify_first_audit_escape.py` classifica o relatorio sem reescreve-lo e sem
+inferir campos ausentes. Formatos reconhecidos: `legacy-canonical` (envelope
+com `status: rejected`, `head_sha` no nivel superior e `identity` completa),
+`legacy-verdict` (emissor que registra `verdict: REPROVADA` sem `status`),
+`external-audit-v3` (relatorio do emissor externo, assinado ou nao) e
+`controller-audit-v5` (parecer de controlador com `verdict: Reprovado`). A
+primeira fronteira divergente e uma de `ok`, `format-incompatible`,
+`origin-unproven`, `partial-collection` ou `target-mismatch`: envelope
+incompativel com o contrato canonico bloqueia o leitor; emissao assinada sem
+verificacao contra o registry de auditores confiaveis tem origem nao comprovada
+e tambem bloqueia; envelope ok sem a evidencia obrigatoria de certificacao
+(`audit-remediation`, `learning-closure`, `audit-escape-closure`) e coleta
+parcial e continua bloqueado; divergencia de alvo bloqueia. Um `verdict` de
+reprovacao mapeia para rejeicao somente no diagnostico, nunca reescreve o
+arquivo original, e a ausencia de prova nunca vira aprovacao. A proxima acao
+para fronteira de formato ou origem e reemitir a auditoria canonica em contexto
+separado; para coleta parcial, fornecer a evidencia obrigatoria faltante. O
+diagnostico ok no envelope nao e certificacao: a prova de primeira ausencia no
+Git continua obrigatoria.
 
 O builder inclui `first_escape_bootstrap` no certificado, com SHA de referencia
 e caminhos examinados. O validador do certificado e o guard terminal refazem

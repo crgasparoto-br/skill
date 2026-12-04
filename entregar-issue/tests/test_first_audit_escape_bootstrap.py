@@ -10,8 +10,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.append(str(ROOT.parent / "auditar-issue" / "scripts"))
 from audit_artifact_io import pack_json_artifact  # noqa: E402 - CLI test loads script modules via their own search path
-from verify_first_audit_escape import prove_first_audit_escape  # noqa: E402 - CLI test loads script modules via their own search path
+from verify_first_audit_escape import diagnose_audit_source, prove_first_audit_escape  # noqa: E402 - CLI test loads script modules via their own search path
 
 REPO = "owner/repo"
 
@@ -230,3 +231,195 @@ def test_rejected_source_explains_first_incompatible_envelope_without_echoing_va
     with pytest.raises(ValueError, match=expected) as error:
         proof(case)
     assert "private.example/sentinel" not in str(error.value)
+
+
+def test_diagnose_legacy_canonical_is_ok_and_does_not_rewrite_report(tmp_path):
+    case = fixture_repo(tmp_path)
+    report = json.loads(case["source"].read_text(encoding="utf-8"))
+    before = json.loads(case["source"].read_text(encoding="utf-8"))
+    diagnosis = diagnose_audit_source(report, source_sha256="f" * 64)
+    assert diagnosis["format"] == "legacy-canonical"
+    assert diagnosis["first_frontier"] == "ok"
+    assert diagnosis["missing_fields"] == []
+    assert diagnosis["preserved_finding_ids"] == []
+    assert diagnosis["rejection_id"] == "audit-rejection:first-001"
+    assert diagnosis["target"] == {
+        "repository": REPO, "head_sha": case["audited"],
+        "issue_number": 42, "pull_request_number": 99,
+    }
+    assert diagnosis["origin"] == "unsigned-legacy"
+    assert diagnosis["next_action"] == "prove-first-escape-in-git"
+    assert diagnosis["source_sha256"] == "f" * 64
+    assert report == before
+
+
+def test_diagnose_legacy_verdict_issue_127_style_blocks_with_status_missing(tmp_path):
+    case = fixture_repo(tmp_path)
+    report = {
+        "schema_version": 1,
+        "head_sha": case["audited"],
+        "identity": {
+            "repository": REPO, "base_sha": "a" * 40, "head_sha": case["audited"],
+            "pull_request_number": 99, "issue_number": 42,
+        },
+        "verdict": "REPROVADA",
+        "coverage": "comprehensive",
+        "findings": [{"id": "A-001", "status": "open", "disposition": "blocking"}],
+        "rejection_id": "audit-rejection:synthetic-127-001",
+    }
+    diagnosis = diagnose_audit_source(report)
+    assert diagnosis["format"] == "legacy-verdict"
+    assert diagnosis["first_frontier"] == "format-incompatible"
+    assert diagnosis["missing_fields"] == ["status"]
+    assert diagnosis["preserved_finding_ids"] == ["A-001"]
+    assert diagnosis["origin"] == "unsigned-legacy"
+    assert diagnosis["next_action"] == "reissue-canonical-audit-in-separate-context"
+    case["source"].write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError, match="frontier=format-incompatible"):
+        proof(case)
+
+
+def test_diagnose_garmin_style_rejection_lists_exact_missing_fields_and_stays_blocked(tmp_path):
+    case = fixture_repo(tmp_path)
+    report = {
+        "schema_version": 1,
+        "identity": {
+            "repository": REPO,
+            "base_sha": "b" * 40,
+            "head_sha": case["audited"],
+            "published_handoff_head_sha": case["material"],
+            "material_merge_preview_sha": "c" * 40,
+            "published_merge_preview_sha": "d" * 40,
+        },
+        "verdict": "REPROVADA",
+        "coverage": "comprehensive",
+        "findings": [{
+            "id": "A-002",
+            "disposition": "blocking",
+            "remediation_mode": "targeted-remediation",
+            "root_cause": "Bootstrap isolation test validates the entire HEAD tree and rejects the certificate-authorized result-only paths on publication.",
+        }],
+        "blocking_ids": ["A-002"],
+        "release_gate_satisfied": False,
+        "mode": "independent",
+        "contract_version": "2026-08-20.3",
+        "rejection_id": "audit-rejection:synthetic-first-002",
+    }
+    diagnosis = diagnose_audit_source(report)
+    assert diagnosis["format"] == "legacy-verdict"
+    assert diagnosis["first_frontier"] == "format-incompatible"
+    assert diagnosis["missing_fields"] == [
+        "head_sha", "identity.issue_number", "identity.pull_request_number", "status",
+    ]
+    assert diagnosis["preserved_finding_ids"] == ["A-002"]
+    assert diagnosis["origin"] == "unsigned-legacy"
+    assert diagnosis["rejection_id"] == "audit-rejection:synthetic-first-002"
+    assert diagnosis["target"] == {"repository": REPO, "head_sha": case["audited"]}
+    assert diagnosis["next_action"] == "reissue-canonical-audit-in-separate-context"
+    case["source"].write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"audit-source envelope missing: head_sha, identity\.issue_number, identity\.pull_request_number, status; frontier=format-incompatible"):
+        proof(case)
+
+
+def test_diagnose_signed_external_audit_v3_is_origin_unproven_without_registry(tmp_path):
+    from audit_signature import sign_report
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    case = fixture_repo(tmp_path)
+    report = {
+        "schema_version": 3,
+        "report_id": "00000000-0000-0000-0000-000000000000",
+        "generated_by": "auditar-issue",
+        "repository": REPO,
+        "issue": 42,
+        "head_sha": case["audited"],
+        "base_sha": "a" * 40,
+        "verdict": "rejected",
+        "findings": [{"id": "A-002", "severity": "high", "description": "synthetic"}],
+        "recommendations": [],
+        "rejection_id": "audit-rejection:synthetic-v3-001",
+        "independent": True,
+    }
+    key = Ed25519PrivateKey.generate()
+    pem = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    sign_report(report, pem, None, "test-auditor", "2026-12-04T00:00:00+00:00")
+    diagnosis = diagnose_audit_source(report)
+    assert diagnosis["format"] == "external-audit-v3"
+    assert diagnosis["first_frontier"] == "origin-unproven"
+    assert diagnosis["origin"] == "signed-external"
+    assert diagnosis["missing_fields"] == ["identity", "status"]
+    assert diagnosis["preserved_finding_ids"] == ["A-002"]
+    assert diagnosis["target"] == {"repository": REPO, "head_sha": case["audited"]}
+    assert diagnosis["next_action"] == "reissue-canonical-audit-in-separate-context"
+    case["source"].write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError, match="frontier=origin-unproven"):
+        proof(case)
+
+
+def test_diagnose_controller_audit_shape_is_format_incompatible(tmp_path):
+    case = fixture_repo(tmp_path)
+    report = {
+        "schema_version": 3,
+        "mode": "controller-adversarial",
+        "verdict": "Reprovado",
+        "head_sha": case["audited"],
+        "identity": {
+            "repository": REPO, "head_sha": case["audited"],
+            "issue_number": 42, "pull_request_number": 99,
+        },
+        "findings": [{"id": "A-003", "disposition": "blocking"}],
+        "rejection_id": "audit-rejection:synthetic-ctrl-001",
+    }
+    diagnosis = diagnose_audit_source(report)
+    assert diagnosis["format"] == "controller-audit-v5"
+    assert diagnosis["first_frontier"] == "format-incompatible"
+    assert diagnosis["missing_fields"] == ["status"]
+    assert diagnosis["preserved_finding_ids"] == ["A-003"]
+    assert diagnosis["origin"] == "unknown"
+
+
+def test_diagnose_ok_envelope_with_missing_certification_evidence_is_partial_collection(tmp_path):
+    case = fixture_repo(tmp_path)
+    report = json.loads(case["source"].read_text(encoding="utf-8"))
+    complete = diagnose_audit_source(report, evidence_present={
+        "audit-remediation": True, "learning-closure": True,
+        "audit-escape-closure": True, "previous-audit-escape-closure": True,
+    })
+    assert complete["format"] == "legacy-canonical"
+    assert complete["first_frontier"] == "ok"
+    partial = diagnose_audit_source(report, evidence_present={
+        "audit-remediation": True, "learning-closure": False,
+        "audit-escape-closure": True, "previous-audit-escape-closure": True,
+    })
+    assert partial["format"] == "legacy-canonical"
+    assert partial["first_frontier"] == "partial-collection"
+    assert partial["next_action"] == "supply-missing-mandatory-evidence"
+    # An ok envelope is not a certification: the missing evidence still has to
+    # be supplied and validated by the certification chain; this diagnosis
+    # only names the frontier, it does not unblock prepare_actions_handoff.
+    assert partial["missing_fields"] == []
+
+
+def test_diagnose_unknown_envelope_never_becomes_approval():
+    diagnosis = diagnose_audit_source({"note": "not an audit report"})
+    assert diagnosis["format"] == "unknown"
+    assert diagnosis["first_frontier"] == "format-incompatible"
+    assert diagnosis["origin"] == "unknown"
+    assert diagnosis["missing_fields"] == ["head_sha", "identity", "rejection_id", "status"]
+    assert diagnosis["preserved_finding_ids"] == []
+    assert diagnosis["rejection_id"] is None
+    assert diagnosis["target"] == {}
+    assert diagnosis["next_action"] == "reissue-canonical-audit-in-separate-context"
+
+
+def test_anchor_reports_target_mismatch_frontier_for_divergent_identity(tmp_path):
+    case = fixture_repo(tmp_path)
+    report = json.loads(case["source"].read_text(encoding="utf-8"))
+    report["identity"]["repository"] = "other/repo"
+    case["source"].write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"audit-source values do not match the expected target or rejection; frontier=target-mismatch"):
+        proof(case)
