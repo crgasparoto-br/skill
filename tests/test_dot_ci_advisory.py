@@ -258,3 +258,5 @@ def test_pending_session_review_does_not_block_technical_advisory(tmp_path, monk
 ])
 def test_advisory_terminal_identity_and_repeat(tmp_path, monkeypatch, case, expected):
     _check_advisory(tmp_path, monkeypatch, "native", "success", "skipped", expected, True, ["dot-ci-notify"], case)
+
+# Verificação ponta a ponta do aviso ao Dot (#253).
