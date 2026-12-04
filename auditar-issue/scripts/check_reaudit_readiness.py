@@ -9,7 +9,7 @@ from pathlib import Path
 
 from audit_artifact_io import load_json_artifact
 from preflight_semantic_guards import conflicting_current_sha_claims
-from verify_first_audit_escape import load_derived_rejection, prove_first_audit_escape
+from verify_first_audit_escape import load_derived_rejection, load_trusted_auditors, prove_first_audit_escape
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
 RETIREMENT_DISPOSITIONS = {"superseded", "not-applicable"}
@@ -173,6 +173,7 @@ def main() -> int:
     parser.add_argument("--first-escape-repository", type=Path)
     parser.add_argument("--first-escape-audit-result", type=Path)
     parser.add_argument("--derived-rejection", type=Path, help="Verifiable view of the canonical authenticated rejection")
+    parser.add_argument("--trusted-auditors", type=Path, help="Trusted auditor registry that proves the rejection origin")
     parser.add_argument("--target-repository")
     parser.add_argument("--target-issue-number", type=int)
     parser.add_argument("--target-pull-request-number", type=int)
@@ -217,6 +218,7 @@ def main() -> int:
                 issue_number=args.target_issue_number, pull_request_number=args.target_pull_request_number,
                 audit_result=args.first_escape_audit_result,
                 derived_rejection=load_derived_rejection(str(args.derived_rejection) if args.derived_rejection else None),
+                trusted_auditors=load_trusted_auditors(str(args.trusted_auditors) if args.trusted_auditors else None),
             )
         except Exception as exc:
             errors.append(f"first-escape Git absence proof failed: {exc}")

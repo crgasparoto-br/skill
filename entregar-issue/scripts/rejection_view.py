@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 
+import signature_proof
 from rejection_identity import (
     IDENTITY_FIELDS,
     TRUSTED_SIGNED,
@@ -81,13 +82,27 @@ def _view_signature_errors(view: dict, report: dict) -> list[str]:
     return errors
 
 
+def _prove_origin(report: dict, trusted_auditors: dict | None) -> dict:
+    """Prova Ed25519 contra o registro confiavel; sem registro a origem nao e comprovada."""
+    if trusted_auditors is None:
+        raise ValueError("derived rejection view cannot be verified without the trusted auditor registry; frontier=origin-unproven")
+    facts = signature_proof.prove_signature(report, trusted_auditors)
+    if not (facts["signature_verified"] and facts["payload_matches"]):
+        detail = facts["errors"][0] if facts["errors"] else "signature is not trusted"
+        raise ValueError(f"derived rejection view origin is not proven: {detail}; frontier=origin-unproven")
+    return facts
+
+
 def _verify_view_bytes(view: dict, report: dict, raw: bytes) -> None:
     """Recusa visao de outra origem, de outro parecer ou de bytes que nao sao os assinados."""
     if view.get("first_frontier") != "ok" or view.get("origin") != TRUSTED_SIGNED:
         raise ValueError(f"derived rejection view is not an authenticated rejection; frontier={view.get('first_frontier')}")
     if view.get("source_sha256") != sha256_bytes(raw):
         raise ValueError("derived rejection view source digest differs from the original bytes; frontier=bytes-mismatch")
-    if view.get("payload_sha256") != payload_sha256(report):
+    signed = report["signature"].get("signed_payload_sha256")
+    if signed != payload_sha256(report):
+        raise ValueError("audit source bytes differ from the signed payload; frontier=bytes-mismatch")
+    if view.get("payload_sha256") != signed:
         raise ValueError("derived rejection view payload digest differs from the signed payload; frontier=bytes-mismatch")
     errors = _view_signature_errors(view, report)
     if errors:
@@ -132,17 +147,16 @@ def _verify_view_findings(view: dict, findings: list[dict]) -> None:
         raise ValueError(f"derived rejection view omitted or invented findings: {detail}; frontier=partial-collection")
 
 
-def verify_view(view: dict, report: dict, raw: bytes, *, expected: dict | None = None) -> dict:
+def verify_view(view: dict, report: dict, raw: bytes, *, expected: dict | None = None,
+                trusted_auditors: dict | None = None) -> dict:
     """Refuse a derived view that does not preserve the original rejection exactly."""
     if not isinstance(view, dict) or view.get("view_format") != VIEW_FORMAT:
         raise ValueError("derived rejection view has an unknown format")
+    facts = _prove_origin(report, trusted_auditors)
     _verify_view_bytes(view, report, raw)
     identity, target, transport = _verify_view_target(view, report, expected)
     _verify_view_findings(view, normalize_findings(report))
-    record = classify_rejection(report, raw=raw, expected=expected, signature={
-        "kind": TRUSTED_SIGNED, "signature_verified": True, "payload_matches": True,
-        "key_id": view["signature"].get("key_id"), "public_key_sha256": None,
-    })
+    record = classify_rejection(report, raw=raw, expected=expected, signature=facts)
     record["signed_identity"] = dict(identity)
     record["identity"] = target
     record["transport"] = transport

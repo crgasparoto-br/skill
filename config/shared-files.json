@@ -152,6 +152,24 @@
       "copies": [
         "auditar-issue/scripts/rejection_view.py"
       ]
+    },
+    {
+      "canonical": "entregar-issue/scripts/signature_proof.py",
+      "copies": [
+        "auditar-issue/scripts/signature_proof.py"
+      ]
+    },
+    {
+      "canonical": "entregar-issue/scripts/ed25519_verify.py",
+      "copies": [
+        "auditar-issue/scripts/ed25519_verify.py"
+      ]
+    },
+    {
+      "canonical": "entregar-issue/scripts/audit_escape_lineage_gate.py",
+      "copies": [
+        "auditar-issue/scripts/audit_escape_lineage_gate.py"
+      ]
     }
   ]
 }

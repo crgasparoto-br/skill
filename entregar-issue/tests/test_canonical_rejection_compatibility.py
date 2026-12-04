@@ -23,8 +23,10 @@ sys.path.insert(0, str(AUDIT_SCRIPTS))
 
 import audit_signature  # noqa: E402 - scripts are resolved by their own search path
 import canonical_rejection  # noqa: E402 - scripts are resolved by their own search path
+import ed25519_verify  # noqa: E402 - scripts are resolved by their own search path
 import rejection_identity as rejection  # noqa: E402 - scripts are resolved by their own search path
 import rejection_view  # noqa: E402 - scripts are resolved by their own search path
+import signature_proof  # noqa: E402 - scripts are resolved by their own search path
 from verify_first_audit_escape import diagnose_audit_source, prove_first_audit_escape  # noqa: E402 - scripts are resolved by their own search path
 
 REPO = "owner/repo"
@@ -149,12 +151,27 @@ def derive_view(report: Path, key: dict, target: dict, *, evidence: dict | None 
     return canonical_rejection.derive(report.read_bytes(), record, pull_request_number=PR)
 
 
-def proof(target: dict, report: Path, view: dict | None = None) -> dict:
+def proof(target: dict, report: Path, view: dict | None = None, *, key: dict | None = None) -> dict:
     return prove_first_audit_escape(
         target["repo"], audited_sha=target["audited"], material_sha=target["material"],
         repository_name=REPO, issue_number=ISSUE, pull_request_number=PR,
         audit_result=report, derived_rejection=view,
+        trusted_auditors=key["registry"] if key else None,
     )
+
+
+def forged_view(report: dict, raw: bytes) -> dict:
+    """Build a view with the public functions, the way a forged producer would.
+
+    It is exactly the attack the gate must refuse: the classifier receives the
+    signature facts as an argument, so the attacker can declare any origin.
+    """
+    facts = {
+        "kind": "trusted-signed-auditor", "signature_verified": True, "payload_matches": True,
+        "key_id": (report.get("signature") or {}).get("key_id"), "public_key_sha256": None,
+    }
+    record = rejection.classify_rejection(report, raw=raw, signature=facts)
+    return rejection_view.derive_view(record, report, raw, pull_request_number=PR)
 
 
 def test_emitter_reader_and_terminal_validator_share_one_canonical_rejection(tmp_path):
@@ -173,7 +190,7 @@ def test_emitter_reader_and_terminal_validator_share_one_canonical_rejection(tmp
     )
     assert derived.returncode == 0, derived.stderr
     view = json.loads((tmp_path / "derived.json").read_text(encoding="utf-8"))
-    receipt = proof(target, report, view)
+    receipt = proof(target, report, view, key=key)
     assert receipt["status"] == "absent-proved-on-target"
     rejection_record = receipt["rejection"]
     assert rejection_record["route"] == "derived-view"
@@ -219,7 +236,7 @@ def test_reader_refuses_pull_request_divergence_on_the_authenticated_transport(t
     report = signed_rejection(target, key, tmp_path)
     view = derive_view(report, key, target)
     with pytest.raises(ValueError, match="frontier=target-mismatch"):
-        proof(target, report, view | {"transport": {"pull_request_number": PR + 1}})
+        proof(target, report, view | {"transport": {"pull_request_number": PR + 1}}, key=key)
 
 
 def test_reader_refuses_missing_or_untrusted_origin(tmp_path):
@@ -267,9 +284,10 @@ def test_reader_refuses_a_derived_view_that_omits_an_actionable_finding(tmp_path
     envelope = json.loads(report.read_text(encoding="utf-8"))
     without_finding = view | {"findings": [], "preserved_finding_ids": []}
     with pytest.raises(ValueError, match="omitted or invented"):
-        rejection_view.verify_view(without_finding, envelope, report.read_bytes(), expected=expected_target(target))
+        rejection_view.verify_view(without_finding, envelope, report.read_bytes(),
+                                   expected=expected_target(target), trusted_auditors=key["registry"])
     with pytest.raises(ValueError, match="omitted or altered"):
-        proof(target, report, view | {"findings_digest": "0" * 64})
+        proof(target, report, view | {"findings_digest": "0" * 64}, key=key)
 
 
 def test_derived_view_cannot_be_forged_over_other_bytes(tmp_path):
@@ -278,7 +296,7 @@ def test_derived_view_cannot_be_forged_over_other_bytes(tmp_path):
     view = derive_view(report, key, target)
     forged = view | {"source_sha256": "f" * 64}
     with pytest.raises(ValueError, match="frontier=bytes-mismatch"):
-        proof(target, report, forged)
+        proof(target, report, forged, key=key)
 
 
 def test_partial_collection_keeps_the_rejection_and_names_the_missing_component(tmp_path):
@@ -363,7 +381,8 @@ def test_ledger_keeps_the_rejection_and_every_actionable_finding(tmp_path):
     report = signed_rejection(target, key, tmp_path)
     record = rejection_view.verify_view(derive_view(report, key, target),
                                    json.loads(report.read_text(encoding="utf-8")),
-                                   report.read_bytes(), expected=expected_target(target))
+                                   report.read_bytes(), expected=expected_target(target),
+                                   trusted_auditors=key["registry"])
     ledger = {"subject": {"repository": REPO, "issue_number": ISSUE,
                           "pull_request_number": PR, "material_head_sha": target["material"]},
               "escapes": [{"escape_id": "A-002",
@@ -376,3 +395,105 @@ def test_ledger_keeps_the_rejection_and_every_actionable_finding(tmp_path):
     other_rejection = {"escapes": [{"source_audit": {"rejection_id": "audit-rejection:other-001", "finding_id": "A-002"}}]}
     with pytest.raises(ValueError, match="not bound to the escape ledger"):
         rejection_view.verify_ledger_coverage(other_rejection, record)
+
+
+def test_gate_refuses_a_fabricated_signature_block(tmp_path):
+    target, key = target_repo(tmp_path), auditor(tmp_path)
+    report = signed_rejection(target, key, tmp_path)
+    envelope = json.loads(report.read_text(encoding="utf-8"))
+    envelope["signature"] = {
+        "algorithm": "ed25519", "key_id": "made-up-key",
+        "signed_payload_sha256": rejection.payload_sha256(envelope),
+        "value_base64": __import__("base64").b64encode(bytes(64)).decode("ascii"),
+        "signed_at": "2026-12-04T00:00:00+00:00",
+    }
+    fabricated = tmp_path / "fabricated.json"
+    fabricated.write_text(json.dumps(envelope), encoding="utf-8")
+    view = forged_view(envelope, fabricated.read_bytes())
+    with pytest.raises(ValueError, match="frontier=origin-unproven"):
+        proof(target, fabricated, view, key=key)
+
+
+def test_gate_refuses_bytes_altered_after_signing_with_a_recomputed_view(tmp_path):
+    target, key = target_repo(tmp_path), auditor(tmp_path)
+    report = signed_rejection(target, key, tmp_path)
+    envelope = json.loads(report.read_text(encoding="utf-8"))
+    envelope["findings"][0]["severity"] = "low"
+    altered = tmp_path / "altered.json"
+    altered.write_text(json.dumps(envelope), encoding="utf-8")
+    with pytest.raises(ValueError, match="frontier=origin-unproven"):
+        proof(target, altered, forged_view(envelope, altered.read_bytes()), key=key)
+
+
+def test_gate_refuses_a_signed_finding_dropped_from_the_report(tmp_path):
+    target, key = target_repo(tmp_path), auditor(tmp_path)
+    report = signed_rejection(target, key, tmp_path)
+    envelope = json.loads(report.read_text(encoding="utf-8"))
+    second = dict(envelope["findings"][0], id="A-001")
+    envelope["findings"] = [second, envelope["findings"][0]]
+    report.write_text(json.dumps(envelope, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    sign = run_script(
+        AUDIT_SCRIPTS / "sign_external_audit_report.py", str(report),
+        "--private-key", str(key["private"]), "--key-id", REGISTRY_KEY_ID,
+    )
+    assert sign.returncode == 0, sign.stderr
+    trimmed = json.loads(report.read_text(encoding="utf-8"))
+    trimmed["findings"] = [item for item in trimmed["findings"] if item["id"] != "A-001"]
+    trimmed_path = tmp_path / "trimmed.json"
+    trimmed_path.write_text(json.dumps(trimmed), encoding="utf-8")
+    with pytest.raises(ValueError, match="frontier=origin-unproven"):
+        proof(target, trimmed_path, forged_view(trimmed, trimmed_path.read_bytes()), key=key)
+
+
+def test_gate_refuses_a_disabled_or_unregistered_auditor_key(tmp_path):
+    target, key = target_repo(tmp_path), auditor(tmp_path)
+    report = signed_rejection(target, key, tmp_path)
+    view = derive_view(report, key, target)
+    disabled = json.loads(json.dumps(key["registry"]))
+    disabled["auditors"][0]["enabled"] = False
+    with pytest.raises(ValueError, match="frontier=origin-unproven"):
+        proof(target, report, view, key={"registry": disabled})
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    with pytest.raises(ValueError, match="frontier=origin-unproven"):
+        proof(target, report, view, key=auditor(other_dir))
+
+
+def test_gate_refuses_a_view_without_the_trusted_registry(tmp_path):
+    target, key = target_repo(tmp_path), auditor(tmp_path)
+    report = signed_rejection(target, key, tmp_path)
+    view = derive_view(report, key, target)
+    with pytest.raises(ValueError, match="frontier=origin-unproven"):
+        proof(target, report, view)
+
+
+def test_signature_proof_agrees_with_the_reference_verifier(tmp_path):
+    target, key = target_repo(tmp_path), auditor(tmp_path)
+    report = signed_rejection(target, key, tmp_path)
+    envelope = json.loads(report.read_text(encoding="utf-8"))
+    facts = signature_proof.prove_signature(envelope, key["registry"])
+    assert facts["signature_verified"] is True
+    assert facts["payload_matches"] is True
+    assert facts["key_id"] == REGISTRY_KEY_ID
+    assert audit_signature.verify_report(envelope, key["registry"]) == []
+    altered = dict(envelope, verdict="approved")
+    assert signature_proof.prove_signature(altered, key["registry"])["signature_verified"] is False
+    assert audit_signature.verify_report(altered, key["registry"]) != []
+
+
+def test_ed25519_verification_matches_rfc_8032_vectors():
+    vectors = [
+        ("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "",
+         "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"),
+        ("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72",
+         "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"),
+        ("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "af82",
+         "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"),
+    ]
+    for public_hex, message_hex, signature_hex in vectors:
+        public, message, signature = bytes.fromhex(public_hex), bytes.fromhex(message_hex), bytes.fromhex(signature_hex)
+        assert ed25519_verify.verify_signature(public, message, signature)
+        assert not ed25519_verify.verify_signature(public, message + b"x", signature)
+        tampered = bytearray(signature)
+        tampered[0] ^= 1
+        assert not ed25519_verify.verify_signature(public, message, bytes(tampered))

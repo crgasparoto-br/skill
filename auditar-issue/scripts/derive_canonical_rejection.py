@@ -41,8 +41,17 @@ def main() -> int:
     report_path = Path(args.report).resolve()
     registry_path = Path(args.trusted_auditors).resolve()
     try:
-        raw = identity.read_source_bytes(report_path)
         registry = json.loads(registry_path.read_text(encoding="utf-8"))
+        if not isinstance(registry, dict) or not isinstance(registry.get("auditors"), list):
+            raise ValueError("registry is not an object with an auditor list")
+    except OSError:
+        print("UNKNOWN: trusted auditor registry is unavailable", file=sys.stderr)
+        return 3
+    except ValueError:
+        print("UNKNOWN: trusted auditor registry is not a valid registry", file=sys.stderr)
+        return 3
+    try:
+        raw = identity.read_source_bytes(report_path)
         declared = evidence_present(args.evidence_present)
     except identity.RejectionUnavailableError as exc:
         print(f"UNKNOWN: {exc}", file=sys.stderr)

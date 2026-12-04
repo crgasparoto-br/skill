@@ -193,7 +193,12 @@ comprovados e mantem o gate bloqueado. Saida 0 grava a visao, 2 bloqueia na
 primeira fronteira divergente (sem ecoar valores) e 3 devolve UNKNOWN quando os
 bytes nao podem ser lidos; UNKNOWN nunca vira nova rejeicao.
 
-O Entregar Issue passa o arquivo por `--derived-rejection` no builder, no
-validador terminal do certificado e no validador de linhagem do ledger. Sem a
-visao, o envelope legado continua exatamente como antes; este fluxo nao ativa o
-publicador nem altera permissao, independencia ou criterio de merge.
+O Entregar Issue passa o arquivo por `--derived-rejection` e o registro por
+`--trusted-auditors` no builder, no validador terminal do certificado e no
+validador de linhagem do ledger. A visao sozinha nao prova nada: o leitor prova a
+assinatura Ed25519 contra o registro, exige que o digest do payload assinado seja
+o dos bytes recebidos e so entao compara a visao; sem registro, chave ausente ou
+desabilitada, bytes alterados ou achado omitido o gate bloqueia em
+`origin-unproven` ou `bytes-mismatch`. Sem a visao, o envelope legado continua
+exatamente como antes; este fluxo nao ativa o publicador nem altera permissao,
+independencia ou criterio de merge.

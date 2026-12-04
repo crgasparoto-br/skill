@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
-import rejection_view
-from audit_artifact_io import load_json_artifact, read_logical_bytes
+from audit_artifact_io import load_json_artifact
+from audit_escape_lineage_gate import authenticated_rejection_errors
 from handoff_postcondition_records import escape_key, validated_preparation_plan
 from handoff_semantic_guards import conflicting_current_sha_claims
-from verify_first_audit_escape import prove_first_audit_escape
+from verify_first_audit_escape import load_derived_rejection, load_trusted_auditors, prove_first_audit_escape
 
 
 def load(path: Path) -> dict:
@@ -78,33 +77,13 @@ def validate_previous_source(args: argparse.Namespace, errors: list[str]) -> Non
                 issue_number=args.target_issue_number,
                 pull_request_number=args.target_pull_request_number,
                 audit_result=args.first_escape_audit_result,
+                derived_rejection=load_derived_rejection(
+                    str(args.derived_rejection) if args.derived_rejection else None),
+                trusted_auditors=load_trusted_auditors(
+                    str(args.trusted_auditors) if args.trusted_auditors else None),
             )
         except Exception as exc:
             errors.append(f"first-escape Git absence proof failed: {exc}")
-
-
-def validate_authenticated_rejection(args: argparse.Namespace, closure: dict, errors: list[str]) -> None:
-    """Keep the rejection, its actionable findings and its lineage in the existing ledger."""
-    if args.derived_rejection is None:
-        return
-    if args.first_escape_audit_result is None:
-        errors.append("derived rejection requires the original audit source bytes")
-        return
-    try:
-        view = json.loads(args.derived_rejection.read_text(encoding="utf-8"))
-        raw, _ = read_logical_bytes(args.first_escape_audit_result)
-        report = load_json_artifact(args.first_escape_audit_result)
-        if not isinstance(report, dict):
-            raise ValueError("audit source is not an object")
-        record = rejection_view.verify_view(view, report, raw, expected={
-            "repository": args.target_repository,
-            "issue_number": args.target_issue_number,
-            "pull_request_number": args.target_pull_request_number,
-            "head_sha": args.first_escape_audited_sha,
-        })
-        rejection_view.verify_ledger_coverage(closure, record)
-    except Exception as exc:
-        errors.append(f"authenticated rejection coverage failed: {exc}")
 
 
 def main() -> int:
@@ -117,6 +96,7 @@ def main() -> int:
     parser.add_argument("--first-escape-repository", type=Path)
     parser.add_argument("--first-escape-audit-result", type=Path)
     parser.add_argument("--derived-rejection", type=Path, help="Verifiable view of the canonical authenticated rejection")
+    parser.add_argument("--trusted-auditors", type=Path, help="Trusted auditor registry that proves the rejection origin")
     parser.add_argument("--target-repository")
     parser.add_argument("--target-issue-number", type=int)
     parser.add_argument("--target-pull-request-number", type=int)
@@ -158,7 +138,16 @@ def main() -> int:
             current_ids.add(eid)
 
     validate_previous_source(args, errors)
-    validate_authenticated_rejection(args, current, errors)
+    errors.extend(authenticated_rejection_errors(
+        view_path=args.derived_rejection, audit_result_path=args.first_escape_audit_result,
+        closure=current, trusted_auditors=load_trusted_auditors(
+            str(args.trusted_auditors) if args.trusted_auditors else None),
+        expected={
+            "repository": args.target_repository, "issue_number": args.target_issue_number,
+            "pull_request_number": args.target_pull_request_number,
+            "head_sha": args.first_escape_audited_sha,
+        },
+    ))
     if args.previous_closure:
         previous_path = Path(args.previous_closure)
         if not previous_path.is_file():

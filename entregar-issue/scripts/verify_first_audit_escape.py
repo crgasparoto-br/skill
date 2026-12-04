@@ -156,6 +156,16 @@ def load_derived_rejection(path: str | None) -> dict | None:
     return value
 
 
+def load_trusted_auditors(path: str | None) -> dict | None:
+    """Read the trusted auditor registry; a declared path that is unusable blocks the proof."""
+    if path is None:
+        return None
+    value = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(value, dict) or not isinstance(value.get("auditors"), list):
+        raise ValueError("trusted auditor registry must be an object with an auditor list")
+    return value
+
+
 def _legacy_anchor_errors(report: dict, *, audited_sha: str, repository_name: str,
                           issue_number: int, pull_request_number: int | None) -> None:
     """Keep the historical envelope path byte-compatible with the previous reader."""
@@ -198,6 +208,7 @@ def verify_rejection_anchor(
     repository: Path, *, audited_sha: str, material_sha: str,
     repository_name: str, issue_number: int, pull_request_number: int | None,
     audit_result: Path, derived_rejection: dict | None = None,
+    trusted_auditors: dict | None = None,
 ) -> dict:
     """Bind a rejected audit to a complete, ancestral Git history of this target.
 
@@ -225,7 +236,9 @@ def verify_rejection_anchor(
     }
     record: dict
     if derived_rejection is not None:
-        record = rejection_view.verify_view(derived_rejection, report, raw, expected=expected)
+        record = rejection_view.verify_view(
+            derived_rejection, report, raw, expected=expected, trusted_auditors=trusted_auditors,
+        )
     else:
         _legacy_anchor_errors(
             report, audited_sha=audited_sha, repository_name=repository_name,
@@ -270,13 +283,14 @@ def prove_first_audit_escape(
     repository: Path, *, audited_sha: str, material_sha: str,
     repository_name: str, issue_number: int, pull_request_number: int | None,
     audit_result: Path, derived_rejection: dict | None = None,
+    trusted_auditors: dict | None = None,
 ) -> dict:
     """Reject unknown provenance, malformed foreign history, or erased same-target history."""
     record = verify_rejection_anchor(
         repository, audited_sha=audited_sha, material_sha=material_sha,
         repository_name=repository_name, issue_number=issue_number,
         pull_request_number=pull_request_number, audit_result=audit_result,
-        derived_rejection=derived_rejection,
+        derived_rejection=derived_rejection, trusted_auditors=trusted_auditors,
     )
     # The names are derived from the canonical subject, never from caller input.
     issue_path = f".audit/entregar-issue/issue-{issue_number}/audit-escape-closure.json"

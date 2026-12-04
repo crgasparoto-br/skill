@@ -13,7 +13,7 @@ from audit_artifact_io import artifact_metadata, load_json_artifact
 from handoff_postcondition import require_final_phase
 from validate_evidence_source_locations import candidate_locations
 from validate_evidence_source_locations import validate as validate_source_locations
-from verify_first_audit_escape import load_derived_rejection, prove_first_audit_escape
+from verify_first_audit_escape import load_derived_rejection, load_trusted_auditors, prove_first_audit_escape
 
 # Must stay equal to plan_execution.CODE_SUFFIXES; the auditor copy of this file has no planner to import.
 CODE_SUFFIXES = (
@@ -148,6 +148,7 @@ def main() -> int:
     parser.add_argument("--source-repository-root", help="Optional independent material checkout for recomputing the certified source anchors")
     parser.add_argument("--source-checkout-partial", action="store_true")
     parser.add_argument("--derived-rejection", help="Verifiable view of the canonical authenticated rejection")
+    parser.add_argument("--trusted-auditors", help="Trusted auditor registry that proves the rejection origin")
     parser.add_argument("--contract-version")
     parser.add_argument("--repository")
     parser.add_argument("--issue-number", type=int, help="Canonical issue delivered by the audited PR")
@@ -445,6 +446,7 @@ def main() -> int:
                 issue_number=subject.get("issue_number"),
                 pull_request_number=subject.get("pull_request_number"), audit_result=report,
                 derived_rejection=load_derived_rejection(args.derived_rejection),
+                trusted_auditors=load_trusted_auditors(args.trusted_auditors),
             )
             if bootstrap != actual:
                 raise ValueError("first-escape proof differs from exact audited Git facts")

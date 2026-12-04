@@ -102,4 +102,4 @@ def verify_authenticated(
     )
     if record["blocked"]:
         raise ValueError(blocked_message(record))
-    return rejection_view.verify_view(view, report, raw, expected=expected)
+    return rejection_view.verify_view(view, report, raw, expected=expected, trusted_auditors=trusted_auditors)

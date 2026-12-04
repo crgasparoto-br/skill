@@ -84,16 +84,27 @@ do transporte autenticado que levou o parecer. A visao e produzida por
 reescrito.
 
 O leitor `verify_first_audit_escape.py` recebe a visao em
-`prove_first_audit_escape(..., derived_rejection=...)` e recusa origem ausente ou
-nao confiavel, bytes alterados depois da assinatura, repositorio/issue/PR/commit
-divergente e achado acionavel omitido, sempre com `frontier=<codigo>` e sem ecoar
+`prove_first_audit_escape(..., derived_rejection=..., trusted_auditors=...)` e
+prova a origem no proprio contexto de entrega: `signature_proof` confere a
+assinatura Ed25519 do parecer contra o registro confiavel (chave habilitada,
+autorizada para o repositorio e com o fingerprint declarado), exige que o digest
+do payload assinado seja o dos bytes recebidos e so entao compara a visao com
+esses bytes. Sem registro, com chave desabilitada ou ausente, com bytes alterados
+depois da assinatura, com repositorio/issue/PR/commit divergente ou com achado
+acionavel omitido, o resultado e bloqueio com `frontier=<codigo>` e sem ecoar
 valores do documento. A visao precisa cobrir os quatro campos do alvo esperado;
-PR sem vinculo de transporte bloqueia. A validacao terminal refaz a prova com
-`validate_handoff_certificate --derived-rejection`; no reaudit,
-`validate_audit_escape_lineage --derived-rejection` exige que o ledger preserve o
-`rejection_id` e cada achado acionavel. Sem a visao, o envelope legado segue
-exatamente o caminho anterior: nenhum check, permissao ou criterio de
-independencia muda.
+PR sem vinculo de transporte bloqueia. A validacao terminal refaz a mesma prova
+com `validate_handoff_certificate --derived-rejection --trusted-auditors`; no
+reaudit, `validate_audit_escape_lineage --derived-rejection --trusted-auditors`
+exige que o ledger preserve o `rejection_id` e cada achado acionavel. Sem a
+visao, o envelope legado segue exatamente o caminho anterior: nenhum check,
+permissao ou criterio de independencia muda.
+
+A verificacao nao depende do ambiente de auditoria instalado: `ed25519_verify`
+implementa somente a verificacao da RFC 8032, sem chave privada e sem rede, e os
+testes a comparam com a implementacao de referencia nos vetores da RFC e em
+chaves geradas. Um registro ausente ou ilegivel na CLI de derivacao devolve
+UNKNOWN, nunca uma reprovacao nova.
 
 `evidence_present` distingue `true` (fornecido), `false` (ausente) e `unknown`
 (indisponivel). Somente `true` mantem a fronteira em `ok`: coleta parcial preserva
