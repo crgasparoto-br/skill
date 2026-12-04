@@ -93,18 +93,26 @@ esses bytes. Sem registro, com chave desabilitada ou ausente, com bytes alterado
 depois da assinatura, com repositorio/issue/PR/commit divergente ou com achado
 acionavel omitido, o resultado e bloqueio com `frontier=<codigo>` e sem ecoar
 valores do documento. A visao precisa cobrir os quatro campos do alvo esperado;
-PR sem vinculo de transporte bloqueia. A validacao terminal refaz a mesma prova
-com `validate_handoff_certificate --derived-rejection --trusted-auditors`; no
-reaudit, `validate_audit_escape_lineage --derived-rejection --trusted-auditors`
-exige que o ledger preserve o `rejection_id` e cada achado acionavel. Sem a
-visao, o envelope legado segue exatamente o caminho anterior: nenhum check,
-permissao ou criterio de independencia muda.
+PR sem vinculo de transporte bloqueia. Registro com `key_id` repetido e tratado
+como indisponivel, porque uma chave ambigua nao prova origem, e uma assinatura com
+outro algoritmo nunca sai como verificada.
+
+Cinco pontos recebem a visao e o registro por `--derived-rejection` e
+`--trusted-auditors`: `build_handoff_certificate`, `validate_handoff_certificate`,
+`validate_handoff_readiness`, `check_reaudit_readiness` e
+`validate_audit_escape_lineage`. O builder registra os dois arquivos como
+artefatos do certificado (`derived_rejection` e `trusted_auditors`), e toda
+barreira pos-escrita os recupera dali: `validate_terminal_handoff` os repassa a
+linhagem e ao readiness, e `check_delivery_preflight`, `check_connector_preflight`
+e o historico revisado do produtor Actions provam a mesma origem em processo. Sem
+a visao declarada, o envelope legado segue exatamente o caminho anterior: nenhum
+check, permissao ou criterio de independencia muda.
 
 A verificacao nao depende do ambiente de auditoria instalado: `ed25519_verify`
 implementa somente a verificacao da RFC 8032, sem chave privada e sem rede, e os
 testes a comparam com a implementacao de referencia nos vetores da RFC e em
-chaves geradas. Um registro ausente ou ilegivel na CLI de derivacao devolve
-UNKNOWN, nunca uma reprovacao nova.
+chaves geradas. Um registro ausente ou ilegivel na CLI de derivacao ou na CLI de
+linhagem devolve UNKNOWN (saida 3), nunca uma reprovacao nova.
 
 `evidence_present` distingue `true` (fornecido), `false` (ausente) e `unknown`
 (indisponivel). Somente `true` mantem a fronteira em `ok`: coleta parcial preserva

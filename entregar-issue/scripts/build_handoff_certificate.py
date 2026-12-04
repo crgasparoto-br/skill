@@ -174,6 +174,10 @@ def main() -> int:
         files["audit_remediation"] = Path(args.audit_remediation).resolve()
     if args.audit_source_result:
         files["audit_source_result"] = Path(args.audit_source_result).resolve()
+    if args.first_escape_audited_sha and args.derived_rejection:
+        files["derived_rejection"] = Path(args.derived_rejection).resolve()
+    if args.first_escape_audited_sha and args.trusted_auditors:
+        files["trusted_auditors"] = Path(args.trusted_auditors).resolve()
 
     if args.previous_independent_rejection and "audit_remediation" not in files:
         print("BLOCK: previous independent rejection requires audit-remediation.json")
@@ -481,7 +485,11 @@ def main() -> int:
             from handoff_postcondition import prepare_payload
             payload = prepare_payload(payload, files, out, Path(args.postcondition_plan))
         elif args.postcondition_proof or args.previous_independent_rejection:
-            from handoff_postcondition import file_metadata, finalization_paths, verify_finalization
+            from handoff_postcondition import (
+                file_metadata,
+                finalization_paths,
+                verify_finalization,
+            )
             audit = files["requirement_closure"].parent
             if args.postcondition_proof:
                 payload["postcondition_proof"] = file_metadata(Path(args.postcondition_proof), audit)

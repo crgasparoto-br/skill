@@ -56,6 +56,12 @@ def load_registry(value: object) -> dict:
     """Accept only a registry object with an auditor list; anything else is unavailable."""
     if not isinstance(value, dict) or not isinstance(value.get("auditors"), list):
         raise SignatureUnavailableError("trusted auditor registry is unavailable")
+    key_ids = [
+        item["key_id"] for item in value["auditors"]
+        if isinstance(item, dict) and isinstance(item.get("key_id"), str)
+    ]
+    if len(key_ids) != len(set(key_ids)):
+        raise SignatureUnavailableError("trusted auditor registry has duplicate key IDs")
     return value
 
 
@@ -100,6 +106,7 @@ def prove_signature(report: dict, registry: dict) -> dict:
     facts = _facts(report, block, errors)
     if block.get("algorithm") != "ed25519":
         errors.append("signature algorithm must be ed25519")
+        return facts
     auditor = _auditor(registry, block.get("key_id"))
     if auditor is None:
         errors.append("auditor key is not enabled in the trusted registry")

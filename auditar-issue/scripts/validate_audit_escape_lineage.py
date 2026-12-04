@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import signature_proof
 from audit_artifact_io import load_json_artifact
 from audit_escape_lineage_gate import authenticated_rejection_errors
 from handoff_postcondition_records import escape_key, validated_preparation_plan
@@ -63,7 +64,8 @@ def validate_entry(item: dict, index: int, errors: list[str], head_sha: str | No
                 )
 
 
-def validate_previous_source(args: argparse.Namespace, errors: list[str]) -> None:
+def validate_previous_source(args: argparse.Namespace, errors: list[str],
+                             trusted_auditors: dict | None) -> None:
     """Keep snapshot monotonicity separate from the one-time authenticated bootstrap."""
     if args.previous_closure and args.first_escape_audited_sha:
         errors.append("previous snapshot and first-escape absence proof are mutually exclusive")
@@ -79,8 +81,7 @@ def validate_previous_source(args: argparse.Namespace, errors: list[str]) -> Non
                 audit_result=args.first_escape_audit_result,
                 derived_rejection=load_derived_rejection(
                     str(args.derived_rejection) if args.derived_rejection else None),
-                trusted_auditors=load_trusted_auditors(
-                    str(args.trusted_auditors) if args.trusted_auditors else None),
+                trusted_auditors=trusted_auditors,
             )
         except Exception as exc:
             errors.append(f"first-escape Git absence proof failed: {exc}")
@@ -124,6 +125,15 @@ def main() -> int:
         print(f"BLOCK: invalid audit escape closure: {exc}")
         return 2
 
+    try:
+        trusted_auditors = load_trusted_auditors(
+            str(args.trusted_auditors) if args.trusted_auditors else None)
+        if trusted_auditors is not None:
+            signature_proof.load_registry(trusted_auditors)
+    except Exception as exc:
+        print(f"UNKNOWN: trusted auditor registry is unusable: {exc}")
+        return 3
+
     errors: list[str] = []
     current_entries = entries(current)
     if not current_entries:
@@ -137,11 +147,10 @@ def main() -> int:
                 errors.append(f"audit escape {eid} is duplicated")
             current_ids.add(eid)
 
-    validate_previous_source(args, errors)
+    validate_previous_source(args, errors, trusted_auditors)
     errors.extend(authenticated_rejection_errors(
         view_path=args.derived_rejection, audit_result_path=args.first_escape_audit_result,
-        closure=current, trusted_auditors=load_trusted_auditors(
-            str(args.trusted_auditors) if args.trusted_auditors else None),
+        closure=current, trusted_auditors=trusted_auditors,
         expected={
             "repository": args.target_repository, "issue_number": args.target_issue_number,
             "pull_request_number": args.target_pull_request_number,

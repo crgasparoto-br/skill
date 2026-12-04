@@ -9,6 +9,7 @@ from pathlib import Path
 
 from audit_artifact_io import load_json_artifact
 from handoff_origin import inherited_foreign_certificate_by_bytes
+from handoff_rejection_inputs import rejection_cli_args
 from preflight_semantic_guards import validate_terminal_requirement_closure
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -245,6 +246,7 @@ def main() -> int:
                         "--target-repository", subject["repository"],
                         "--target-issue-number", str(subject["issue_number"]),
                         "--target-pull-request-number", str(subject["pull_request_number"]),
+                        *rejection_cli_args(cert, artifacts_dir),
                     ])
                 if args.previous_inherited_controls is not None: reaudit_args.extend(["--previous-inherited-controls",args.previous_inherited_controls])
                 run(reaudit_args,errors)

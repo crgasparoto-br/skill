@@ -11,9 +11,15 @@ from pathlib import Path
 
 from audit_artifact_io import artifact_metadata, load_json_artifact
 from handoff_postcondition import require_final_phase
+from handoff_rejection_inputs import REGISTRY_ARTIFACT, VIEW_ARTIFACT, artifact_path
 from validate_evidence_source_locations import candidate_locations
 from validate_evidence_source_locations import validate as validate_source_locations
 from verify_first_audit_escape import load_derived_rejection, load_trusted_auditors, prove_first_audit_escape
+
+
+def _optional_path(value: object) -> str | None:
+    """Declared reader input; an absent declaration stays absent."""
+    return str(value) if value else None
 
 # Must stay equal to plan_execution.CODE_SUFFIXES; the auditor copy of this file has no planner to import.
 CODE_SUFFIXES = (
@@ -445,8 +451,10 @@ def main() -> int:
                 material_sha=material_head, repository_name=subject.get("repository"),
                 issue_number=subject.get("issue_number"),
                 pull_request_number=subject.get("pull_request_number"), audit_result=report,
-                derived_rejection=load_derived_rejection(args.derived_rejection),
-                trusted_auditors=load_trusted_auditors(args.trusted_auditors),
+                derived_rejection=load_derived_rejection(_optional_path(
+                    args.derived_rejection or artifact_path(cert, args.artifacts_dir, VIEW_ARTIFACT))),
+                trusted_auditors=load_trusted_auditors(_optional_path(
+                    args.trusted_auditors or artifact_path(cert, args.artifacts_dir, REGISTRY_ARTIFACT))),
             )
             if bootstrap != actual:
                 raise ValueError("first-escape proof differs from exact audited Git facts")

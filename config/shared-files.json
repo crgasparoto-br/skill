@@ -142,6 +142,12 @@
       ]
     },
     {
+      "canonical": "entregar-issue/scripts/handoff_rejection_inputs.py",
+      "copies": [
+        "auditar-issue/scripts/handoff_rejection_inputs.py"
+      ]
+    },
+    {
       "canonical": "entregar-issue/scripts/rejection_identity.py",
       "copies": [
         "auditar-issue/scripts/rejection_identity.py"
