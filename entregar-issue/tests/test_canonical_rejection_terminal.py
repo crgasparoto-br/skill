@@ -20,6 +20,8 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(TESTS))
 
+import ed25519_verify  # noqa: E402 - resolved by the skill script path
+import rejection_identity  # noqa: E402 - resolved by the skill script path
 from test_canonical_rejection_compatibility import (  # noqa: E402 - sibling test helpers
     ISSUE,
     PR,
@@ -35,6 +37,8 @@ from test_canonical_rejection_compatibility import (  # noqa: E402 - sibling tes
 )
 
 TERMINAL = ROOT / "scripts" / "validate_terminal_handoff.py"
+READINESS = ROOT / "scripts" / "validate_handoff_readiness.py"
+REAUDIT = ROOT.parent / "auditar-issue" / "scripts" / "check_reaudit_readiness.py"
 LINEAGE = ROOT / "scripts" / "validate_audit_escape_lineage.py"
 CERT_REPO_PATH = ".audit/entregar-issue/handoff-ready.json"
 ESCAPE_REPO_PATH = ".audit/entregar-issue/audit-escape-closure.json"
@@ -375,3 +379,119 @@ def test_signature_proof_refuses_a_registry_with_duplicate_key_ids():
     registry = {"auditors": [_registry_entry(), _registry_entry()]}
     with pytest.raises(signature_proof.SignatureUnavailableError):
         signature_proof.prove_signature(report, registry)
+
+
+def _readiness(scenario: dict, *, view: Path | None = None, registry: Path | None = None,
+               with_inputs: bool = True) -> object:
+    target = scenario["target"]
+    files = scenario["files"]
+    args = [
+        "--requirement-closure", str(files["requirement_closure"]), "--evidence-profile", "critical",
+        "--head-sha", target["material"], "--contract-version", "2026-08-20.3",
+        "--audit-escape-closure", str(files["audit_escape_closure"]),
+        "--target-repository", REPO, "--learning-closure", str(files["learning_closure"]),
+        "--previous-independent-rejection", "--remediation-mode", "targeted-remediation",
+        "--first-escape-audited-sha", target["audited"],
+        "--first-escape-repository", str(target["repo"]),
+        "--first-escape-audit-result", str(files["audit_source_result"]),
+        "--issue-number", str(ISSUE), "--pull-request-number", str(PR),
+        "--attack-matrix", str(files["requirement_attack_matrix"]),
+        "--risk-saturation", str(files["risk_saturation"]),
+        "--inherited-controls", str(files["inherited_controls"]),
+    ]
+    if with_inputs:
+        args.extend(["--derived-rejection", str(view or files["derived_rejection"]),
+                     "--trusted-auditors", str(registry or files["trusted_auditors"])])
+    return run_script(READINESS, *args)
+
+
+def _reaudit(scenario: dict, *, registry: Path | None = None, view: Path | None = None,
+             audit_result: Path | None = None) -> object:
+    target = scenario["target"]
+    files = scenario["files"]
+    return run_script(
+        REAUDIT, "--closure", str(files["audit_escape_closure"]),
+        "--learning-closure", str(files["learning_closure"]),
+        "--inherited-controls", str(files["inherited_controls"]), "--head-sha", target["material"],
+        "--first-escape-audited-sha", target["audited"],
+        "--first-escape-repository", str(target["repo"]),
+        "--first-escape-audit-result", str(audit_result or files["audit_source_result"]),
+        "--derived-rejection", str(view or files["derived_rejection"]),
+        "--trusted-auditors", str(registry or files["trusted_auditors"]),
+        "--target-repository", REPO, "--target-issue-number", str(ISSUE),
+        "--target-pull-request-number", str(PR),
+        "--previous-inherited-controls", str(files["inherited_controls"]),
+    )
+
+
+def test_readiness_cli_closes_with_the_canonical_rejection(tmp_path):
+    scenario = _scenario(tmp_path)
+    proc = _readiness(scenario)
+    assert proc.returncode == 0, proc.stdout
+
+
+def test_readiness_cli_without_the_view_falls_back_and_blocks(tmp_path):
+    """The builder forwards the flags; without them the legacy reader refuses the signed report."""
+    scenario = _scenario(tmp_path)
+    proc = _readiness(scenario, with_inputs=False)
+    assert proc.returncode == 2, proc.stdout
+    assert "origin-unproven" in proc.stdout
+
+
+def test_readiness_cli_blocks_a_rejection_signed_by_an_untrusted_auditor(tmp_path):
+    scenario = _scenario(tmp_path)
+    (tmp_path / "other").mkdir()
+    other = auditor(tmp_path / "other")
+    report = signed_rejection(scenario["target"], other, tmp_path / "other")
+    view = tmp_path / "foreign-view.json"
+    _write_json(view, derive_view(report, other, scenario["target"]))
+    proc = _readiness(scenario, view=view)
+    assert proc.returncode == 2, proc.stdout
+    assert "frontier=" in proc.stdout
+
+
+def test_reaudit_cli_accepts_the_canonical_rejection(tmp_path):
+    scenario = _scenario(tmp_path)
+    proc = _reaudit(scenario)
+    assert proc.returncode == 0, proc.stdout
+
+
+def test_reaudit_cli_blocks_a_view_of_a_report_that_was_not_rejected(tmp_path):
+    """A signed approval cannot be turned into a fabricated first rejection."""
+    scenario = _scenario(tmp_path)
+    approved = json.loads(scenario["report"].read_text(encoding="utf-8"))
+    approved["verdict"] = "approved"
+    approved["rejection_id"] = None
+    approved["findings"] = []
+    approved["recommendations"] = []
+    approved_path = tmp_path / "approved.json"
+    _write_json(approved_path, approved)
+    sign = run_script(
+        ROOT.parent / "auditar-issue" / "scripts" / "sign_external_audit_report.py", str(approved_path),
+        "--private-key", str(scenario["key"]["private"]), "--key-id", "auditor-test-key",
+    )
+    assert sign.returncode == 0, sign.stderr
+    signed = json.loads(approved_path.read_text(encoding="utf-8"))
+    forged = json.loads(scenario["files"]["derived_rejection"].read_text(encoding="utf-8"))
+    forged.update({
+        "source_sha256": hashlib.sha256(approved_path.read_bytes()).hexdigest(),
+        "payload_sha256": signature_proof.payload_sha256(signed),
+        "signature": {
+            "key_id": signed["signature"]["key_id"],
+            "signed_payload_sha256": signed["signature"]["signed_payload_sha256"],
+            "signature_value_sha256": hashlib.sha256(
+                str(signed["signature"]["value_base64"]).encode("ascii")).hexdigest(),
+        },
+        "rejection_id": None, "findings": [], "findings_digest": rejection_identity.findings_digest([]),
+    })
+    view = tmp_path / "forged-approved-view.json"
+    _write_json(view, forged)
+    proc = _reaudit(scenario, view=view, audit_result=approved_path)
+    assert proc.returncode == 2, proc.stdout
+    assert "format-incompatible" in proc.stdout
+
+
+def test_ed25519_verify_refuses_an_identity_key_and_nonce():
+    """RFC 8032 5.1.7: an identity key with an identity nonce must not verify anything."""
+    identity_point = b"\x01" + bytes(31)
+    assert ed25519_verify.verify_signature(identity_point, b"payload", identity_point + bytes(32)) is False

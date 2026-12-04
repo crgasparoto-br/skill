@@ -257,7 +257,8 @@ def main() -> int:
         if remediation_mode in {"systemic-remediation", "mixed-remediation"}:
             if profile != "critical": errors.append("systemic audit remediation requires critical evidence profile")
             required.update({"audit_escape_closure", "learning_closure", "inherited_controls"})
-    declared_optional = {"evidence_provenance", "code_growth", "codebase_grounding"} & set(artifacts)
+    declared_optional = {"evidence_provenance", "code_growth", "codebase_grounding",
+                         VIEW_ARTIFACT, REGISTRY_ARTIFACT} & set(artifacts)
     certified_scope = cert.get("scope") if isinstance(cert.get("scope"), dict) else {}
     paths = certified_scope.get("issue_changed_paths") or []
     code_scope = scope_touches_code(paths)

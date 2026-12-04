@@ -4,12 +4,11 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-import signature_proof
+import handoff_rejection_inputs
 from audit_artifact_io import load_json_artifact
-from audit_escape_lineage_gate import authenticated_rejection_errors
 from handoff_postcondition_records import escape_key, validated_preparation_plan
 from handoff_semantic_guards import conflicting_current_sha_claims
-from verify_first_audit_escape import load_derived_rejection, load_trusted_auditors, prove_first_audit_escape
+from verify_first_audit_escape import prove_first_audit_escape
 
 
 def load(path: Path) -> dict:
@@ -65,7 +64,7 @@ def validate_entry(item: dict, index: int, errors: list[str], head_sha: str | No
 
 
 def validate_previous_source(args: argparse.Namespace, errors: list[str],
-                             trusted_auditors: dict | None) -> None:
+                             derived_rejection: dict | None, trusted_auditors: dict | None) -> None:
     """Keep snapshot monotonicity separate from the one-time authenticated bootstrap."""
     if args.previous_closure and args.first_escape_audited_sha:
         errors.append("previous snapshot and first-escape absence proof are mutually exclusive")
@@ -79,8 +78,7 @@ def validate_previous_source(args: argparse.Namespace, errors: list[str],
                 issue_number=args.target_issue_number,
                 pull_request_number=args.target_pull_request_number,
                 audit_result=args.first_escape_audit_result,
-                derived_rejection=load_derived_rejection(
-                    str(args.derived_rejection) if args.derived_rejection else None),
+                derived_rejection=derived_rejection,
                 trusted_auditors=trusted_auditors,
             )
         except Exception as exc:
@@ -126,10 +124,7 @@ def main() -> int:
         return 2
 
     try:
-        trusted_auditors = load_trusted_auditors(
-            str(args.trusted_auditors) if args.trusted_auditors else None)
-        if trusted_auditors is not None:
-            signature_proof.load_registry(trusted_auditors)
+        derived_rejection, trusted_auditors = handoff_rejection_inputs.loaded_inputs(args)
     except Exception as exc:
         print(f"UNKNOWN: trusted auditor registry is unusable: {exc}")
         return 3
@@ -147,16 +142,12 @@ def main() -> int:
                 errors.append(f"audit escape {eid} is duplicated")
             current_ids.add(eid)
 
-    validate_previous_source(args, errors, trusted_auditors)
-    errors.extend(authenticated_rejection_errors(
-        view_path=args.derived_rejection, audit_result_path=args.first_escape_audit_result,
-        closure=current, trusted_auditors=trusted_auditors,
-        expected={
-            "repository": args.target_repository, "issue_number": args.target_issue_number,
-            "pull_request_number": args.target_pull_request_number,
-            "head_sha": args.first_escape_audited_sha,
-        },
-    ))
+    validate_previous_source(args, errors, derived_rejection, trusted_auditors)
+    errors.extend(handoff_rejection_inputs.ledger_errors(args, current, trusted_auditors, {
+        "repository": args.target_repository, "issue_number": args.target_issue_number,
+        "pull_request_number": args.target_pull_request_number,
+        "head_sha": args.first_escape_audited_sha,
+    }))
     if args.previous_closure:
         previous_path = Path(args.previous_closure)
         if not previous_path.is_file():

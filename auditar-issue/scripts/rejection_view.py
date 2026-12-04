@@ -145,6 +145,9 @@ def _verify_view_findings(view: dict, findings: list[dict]) -> None:
     if missing or not view_ids <= original_ids:
         detail = ", ".join(missing) if missing else "invented finding"
         raise ValueError(f"derived rejection view omitted or invented findings: {detail}; frontier=partial-collection")
+    declared = [item for item in view.get("findings") or [] if isinstance(item, dict)]
+    if view.get("findings_digest") != findings_digest(declared):
+        raise ValueError("derived rejection view findings digest does not cover its findings; frontier=partial-collection")
 
 
 def verify_view(view: dict, report: dict, raw: bytes, *, expected: dict | None = None,
@@ -157,6 +160,11 @@ def verify_view(view: dict, report: dict, raw: bytes, *, expected: dict | None =
     identity, target, transport = _verify_view_target(view, report, expected)
     _verify_view_findings(view, normalize_findings(report))
     record = classify_rejection(report, raw=raw, expected=expected, signature=facts)
+    if record.get("first_frontier") != "ok":
+        raise ValueError(
+            f"derived rejection view does not preserve a proven rejection; frontier={record.get('first_frontier')}")
+    if view.get("rejection_id") != record.get("rejection_id") or view.get("format") != record.get("format"):
+        raise ValueError("derived rejection view rejection id or format differs from the signed report")
     record["signed_identity"] = dict(identity)
     record["identity"] = target
     record["transport"] = transport

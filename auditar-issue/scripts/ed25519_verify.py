@@ -80,6 +80,11 @@ def _base_point() -> tuple[int, int, int, int]:
     return (x, y, 1, x * y % P)
 
 
+def _small_order(point: tuple[int, int, int, int]) -> bool:
+    """RFC 8032 5.1.7: a key or nonce of small order lets anyone forge a signature."""
+    return _same_point(_multiply(8, point), (0, 1, 1, 0))
+
+
 def verify_signature(public_key: bytes, message: bytes, signature: bytes) -> bool:
     """Return True only for a well-formed signature over ``message`` by ``public_key``."""
     if len(public_key) != POINT_BYTES or len(signature) != SIGNATURE_BYTES:
@@ -88,6 +93,8 @@ def verify_signature(public_key: bytes, message: bytes, signature: bytes) -> boo
     r_point = decode_point(signature[:POINT_BYTES])
     scalar = int.from_bytes(signature[POINT_BYTES:], "little")
     if public_point is None or r_point is None or scalar >= L:
+        return False
+    if _small_order(public_point) or _small_order(r_point):
         return False
     digest = hashlib.sha512(signature[:POINT_BYTES] + public_key + message).digest()
     challenge = int.from_bytes(digest, "little") % L

@@ -186,7 +186,9 @@ python <skill>/scripts/derive_canonical_rejection.py <external-audit.json> \
 ```
 
 Repositorio, issue e commit precisam estar assinados no parecer; a PR vem do
-transporte autenticado que levou o comentario. `--evidence-present` aceita
+transporte que levou o comentario e e um vinculo declarado, nao um campo
+assinado. O parecer precisa ser uma reprovacao (`verdict: rejected`): um parecer
+aprovado, ainda que assinado, e recusado com `frontier=format-incompatible`. `--evidence-present` aceita
 `true`, `false` ou `unknown` por componente obrigatorio: somente `true` mantem a
 fronteira em `ok`, entao uma coleta parcial preserva a rejeicao e os achados
 comprovados e mantem o gate bloqueado. Saida 0 grava a visao, 2 bloqueia na
@@ -194,9 +196,10 @@ primeira fronteira divergente (sem ecoar valores) e 3 devolve UNKNOWN quando os
 bytes nao podem ser lidos; UNKNOWN nunca vira nova rejeicao.
 
 O Entregar Issue passa o arquivo por `--derived-rejection` e o registro por
-`--trusted-auditors` no builder, no validador do certificado, no validador de
-readiness, no check de reauditoria e no validador de linhagem do ledger. O builder
-grava os dois arquivos como artefatos do certificado, e as barreiras pos-escrita
+`--trusted-auditors` no builder (que tambem os repassa ao readiness que dispara),
+no validador do certificado, no validador de readiness, no check de reauditoria e
+no validador de linhagem do ledger. O builder grava os dois arquivos como
+artefatos do certificado, e as barreiras pos-escrita
 (terminal, preflights de entrega e de conector e o historico revisado do produtor
 Actions) os recuperam dali em vez de rederivar ou de cair no envelope legado. A
 visao sozinha nao prova nada: o leitor prova a assinatura Ed25519 contra o

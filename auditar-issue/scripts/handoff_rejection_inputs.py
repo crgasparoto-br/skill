@@ -11,6 +11,10 @@ legacy path only when the certificate never declared one.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import argparse
 
 VIEW_ARTIFACT = "derived_rejection"
 REGISTRY_ARTIFACT = "trusted_auditors"
@@ -48,4 +52,64 @@ def rejection_inputs(cert: dict, artifacts_dir: Path | None) -> tuple[dict | Non
     return (
         load_derived_rejection(str(view)) if view is not None else None,
         load_trusted_auditors(str(registry)) if registry is not None else None,
+    )
+
+
+def register_artifacts(files: dict, *, first_escape_audited_sha: str | None,
+                       derived_rejection: str | None, trusted_auditors: str | None) -> None:
+    """Record the view and the registry as certificate artifacts of a first-escape handoff."""
+    if not first_escape_audited_sha:
+        return
+    if derived_rejection:
+        files[VIEW_ARTIFACT] = Path(derived_rejection).resolve()
+    if trusted_auditors:
+        files[REGISTRY_ARTIFACT] = Path(trusted_auditors).resolve()
+
+
+def argument_flags(derived_rejection: str | None, trusted_auditors: str | None) -> list[str]:
+    """Command-line inputs a builder forwards to the readiness and lineage validators."""
+    result: list[str] = []
+    if derived_rejection:
+        result.extend(["--derived-rejection", str(Path(derived_rejection).resolve())])
+    if trusted_auditors:
+        result.extend(["--trusted-auditors", str(Path(trusted_auditors).resolve())])
+    return result
+
+
+def loaded_inputs(args: argparse.Namespace) -> tuple[dict | None, dict | None]:
+    """Loaded view and registry of a validator CLI; an unusable registry raises."""
+    import signature_proof
+    from verify_first_audit_escape import load_derived_rejection, load_trusted_auditors
+
+    view = load_derived_rejection(str(args.derived_rejection) if args.derived_rejection else None)
+    registry = load_trusted_auditors(str(args.trusted_auditors) if args.trusted_auditors else None)
+    if registry is not None:
+        signature_proof.load_registry(registry)
+    return view, registry
+
+
+def prove_first_escape(args: argparse.Namespace, *, issue_number: int | None,
+                       pull_request_number: int | None) -> dict:
+    """First-escape proof with the declared inputs; the builder never re-derives them."""
+    from verify_first_audit_escape import prove_first_audit_escape
+
+    view, registry = loaded_inputs(args)
+    return prove_first_audit_escape(
+        Path(args.source_repository_root) if args.source_repository_root else None,
+        audited_sha=args.first_escape_audited_sha, material_sha=args.head_sha,
+        repository_name=args.repository, issue_number=issue_number,
+        pull_request_number=pull_request_number,
+        audit_result=Path(args.audit_source_result) if args.audit_source_result else None,
+        derived_rejection=view, trusted_auditors=registry,
+    )
+
+
+def ledger_errors(args: argparse.Namespace, closure: dict, trusted_auditors: dict | None,
+                  expected: dict) -> list[str]:
+    """Lineage errors of a declared view; the caller keeps its own reporting format."""
+    from audit_escape_lineage_gate import authenticated_rejection_errors
+
+    return authenticated_rejection_errors(
+        view_path=args.derived_rejection, audit_result_path=args.first_escape_audit_result,
+        closure=closure, trusted_auditors=trusted_auditors, expected=expected,
     )

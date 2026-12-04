@@ -92,8 +92,11 @@ do payload assinado seja o dos bytes recebidos e so entao compara a visao com
 esses bytes. Sem registro, com chave desabilitada ou ausente, com bytes alterados
 depois da assinatura, com repositorio/issue/PR/commit divergente ou com achado
 acionavel omitido, o resultado e bloqueio com `frontier=<codigo>` e sem ecoar
-valores do documento. A visao precisa cobrir os quatro campos do alvo esperado;
-PR sem vinculo de transporte bloqueia. Registro com `key_id` repetido e tratado
+valores do documento. O parecer assinado precisa ser uma reprovacao: parecer
+aprovado, mesmo assinado, e recusado com `frontier=format-incompatible` e nunca
+vira "primeira rejeicao". A visao precisa cobrir os quatro campos do alvo
+esperado; o numero da PR vem do transporte e nao esta na assinatura, por isso
+conta como vinculo declarado, nao como fato assinado; PR sem vinculo bloqueia. Registro com `key_id` repetido e tratado
 como indisponivel, porque uma chave ambigua nao prova origem, e uma assinatura com
 outro algoritmo nunca sai como verificada.
 
