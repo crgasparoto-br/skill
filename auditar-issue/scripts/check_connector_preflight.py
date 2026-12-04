@@ -17,6 +17,7 @@ from pathlib import Path
 from audit_artifact_io import load_json_artifact
 from handoff_origin import connector_origin_is_same_base_blob, subject_matches_target
 from handoff_postcondition import require_final_phase, verify_finalization
+from handoff_rejection_inputs import anchored_inputs
 from verify_first_audit_escape import prove_first_audit_escape
 
 SHA40 = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
@@ -64,6 +65,7 @@ def main() -> int:
     parser.add_argument("--contract-version", required=True)
     parser.add_argument("--artifacts-dir", type=Path, help="Materialized bytes required for certificate postcondition proofs")
     parser.add_argument("--source-repository-root", type=Path, help="Git source for independently checking the historical gate")
+    parser.add_argument("--trusted-auditors", type=Path, help="Operator trusted auditor registry; the candidate cannot anchor its own origin")
     args = parser.parse_args()
 
     try:
@@ -393,11 +395,12 @@ def main() -> int:
                 if bootstrap is not None:
                     subject = cert["subject"]
                     audit_source = args.artifacts_dir / artifacts["audit_source_result"]["name"]
+                    view, registry = anchored_inputs(cert, args.artifacts_dir, args.trusted_auditors)
                     actual = prove_first_audit_escape(
                         args.source_repository_root, audited_sha=bootstrap.get("reference_sha"),
                         material_sha=material_head, repository_name=subject["repository"],
                         issue_number=subject["issue_number"], pull_request_number=subject["pull_request_number"],
-                        audit_result=audit_source,
+                        audit_result=audit_source, derived_rejection=view, trusted_auditors=registry,
                     )
                     if bootstrap != actual:
                         raise ValueError("first-escape proof differs from exact audited Git facts")

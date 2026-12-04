@@ -71,8 +71,9 @@ A auditoria independente de terceiros é arquitetural: identidade distinta, cont
 
 1. gerar o par Ed25519 com `generate_auditor_keypair.py`, com a chave privada cifrada por senha, fora do repositório e fora do contexto de implementação;
 2. montar a entrada do registro com `build_trusted_auditor_entry.py`, que deriva `public_key_sha256` dos bytes de `public_key_pem` em vez de aceitar valor informado;
-3. o custodiante revisa a entrada, confirma `repositories` e publica o registro no ambiente do operador, nunca no repositório do candidato;
-4. a validação do parecer referencia o registro apenas por caminho local.
+3. o custodiante revisa a entrada, confirma `repositories` e publica o registro no ambiente do operador;
+4. a validação do parecer referencia o registro apenas por caminho local;
+5. o handoff do candidato pode carregar uma cópia do registro como artefato, mas ela é conveniência de transporte, nunca âncora: as barreiras do lado do auditor exigem o registro do operador por `--trusted-auditors` e recusam a cópia declarada quando os bytes divergem ou quando o registro externo está ausente.
 
 ### Modalidade separada de operador único
 

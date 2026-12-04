@@ -9,11 +9,13 @@ import posixpath
 import re
 from pathlib import Path
 
+import handoff_rejection_inputs
 from audit_artifact_io import artifact_metadata, load_json_artifact
 from handoff_postcondition import require_final_phase
+from handoff_rejection_inputs import REGISTRY_ARTIFACT, VIEW_ARTIFACT, artifact_path
 from validate_evidence_source_locations import candidate_locations
 from validate_evidence_source_locations import validate as validate_source_locations
-from verify_first_audit_escape import prove_first_audit_escape
+from verify_first_audit_escape import load_derived_rejection, prove_first_audit_escape
 
 # Must stay equal to plan_execution.CODE_SUFFIXES; the auditor copy of this file has no planner to import.
 CODE_SUFFIXES = (
@@ -147,6 +149,8 @@ def main() -> int:
     parser.add_argument("--candidate-changed-path", action="append", default=[])
     parser.add_argument("--source-repository-root", help="Optional independent material checkout for recomputing the certified source anchors")
     parser.add_argument("--source-checkout-partial", action="store_true")
+    parser.add_argument("--derived-rejection", help="Verifiable view of the canonical authenticated rejection")
+    parser.add_argument("--trusted-auditors", help="Trusted auditor registry that proves the rejection origin")
     parser.add_argument("--contract-version")
     parser.add_argument("--repository")
     parser.add_argument("--issue-number", type=int, help="Canonical issue delivered by the audited PR")
@@ -249,7 +253,8 @@ def main() -> int:
         if remediation_mode in {"systemic-remediation", "mixed-remediation"}:
             if profile != "critical": errors.append("systemic audit remediation requires critical evidence profile")
             required.update({"audit_escape_closure", "learning_closure", "inherited_controls"})
-    declared_optional = {"evidence_provenance", "code_growth", "codebase_grounding"} & set(artifacts)
+    declared_optional = {"evidence_provenance", "code_growth", "codebase_grounding",
+                         VIEW_ARTIFACT, REGISTRY_ARTIFACT} & set(artifacts)
     certified_scope = cert.get("scope") if isinstance(cert.get("scope"), dict) else {}
     paths = certified_scope.get("issue_changed_paths") or []
     code_scope = scope_touches_code(paths)
@@ -429,6 +434,11 @@ def main() -> int:
         recovery = "fresh-handoff-required"
 
     bootstrap = cert.get("first_escape_bootstrap")
+    # A view without the bootstrap proof would be silently discarded: the certificate
+    # would pass without ever checking the authenticated rejection it declares.
+    declared_view = args.derived_rejection or artifact_path(cert, args.artifacts_dir, VIEW_ARTIFACT)
+    if bootstrap is None and declared_view is not None:
+        errors.append("authenticated rejection view requires the first-escape proof")
     if bootstrap is not None:
         try:
             if not cert.get("previous_independent_rejection") or not isinstance(bootstrap, dict):
@@ -438,11 +448,18 @@ def main() -> int:
             report = artifact_paths.get("audit_source_result")
             subject = cert.get("subject") or {}
             audited = bootstrap.get("reference_sha")
+            # The registry copy that travels with the certificate is not an anchor:
+            # the barrier only trusts the registry the operator passes explicitly.
+            view, registry = handoff_rejection_inputs.anchored_inputs(
+                cert, args.artifacts_dir, args.trusted_auditors)
+            if args.derived_rejection and view is None:
+                view = load_derived_rejection(args.derived_rejection)
             actual = prove_first_audit_escape(
                 Path(args.source_repository_root), audited_sha=audited,
                 material_sha=material_head, repository_name=subject.get("repository"),
                 issue_number=subject.get("issue_number"),
                 pull_request_number=subject.get("pull_request_number"), audit_result=report,
+                derived_rejection=view, trusted_auditors=registry,
             )
             if bootstrap != actual:
                 raise ValueError("first-escape proof differs from exact audited Git facts")

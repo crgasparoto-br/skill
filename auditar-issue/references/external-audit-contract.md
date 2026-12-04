@@ -17,6 +17,7 @@ Consultar ao inicializar, assinar, validar ou transportar um parecer Ed25519, in
 - [Entrega](#entrega)
 - [Pacote neutro obrigatorio](#pacote-neutro-obrigatorio)
 - [Escape de aprovacao interna](#escape-de-aprovacao-interna)
+- [Reprovacao canonica como primeira rejeicao](#reprovacao-canonica-como-primeira-rejeicao)
 
 ## Quando produzir
 
@@ -168,3 +169,44 @@ O relatorio externo schema 3 deve conter `neutral_packet` com `implementation_co
 
 Quando `prior_internal_approval.head_sha` for igual ao SHA auditado e houver finding material, marcar `audit_escape=true` em cada finding escapado e preencher `reusable_control_requirement`. O relatorio rejeitado deve ser importado pelo Entregar Issue como causa raiz e melhoria de Skill obrigatorias na primeira ocorrencia.
 O `rejection_id` do relatorio rejeitado e a identidade canonica que `entregar-issue` deve copiar para `learning-closure.source_event.rejection_id` e `audit-escape-closure.source_audit.rejection_id`; o produtor nao deve rederivar esse identificador.
+
+## Reprovacao canonica como primeira rejeicao
+
+Um parecer `rejected` assinado tambem pode fechar o bootstrap da primeira
+rejeicao, sem transcrever o envelope para o formato legado. O produtor e o mesmo
+`init_external_audit_report.py` + `sign_external_audit_report.py`; a derivacao
+verifica a assinatura contra o registro de auditores confiaveis e grava a visao
+verificavel que o Entregar Issue consome:
+
+```bash
+python <skill>/scripts/derive_canonical_rejection.py <external-audit.json> \
+  --trusted-auditors <trusted-auditors.json> --repository <owner/repo> \
+  --issue <numero> --pull-request <pr> --head-sha <sha> \
+  --evidence-present learning-closure=true --out <derived-rejection.json>
+```
+
+Repositorio, issue e commit precisam estar assinados no parecer; a PR vem do
+transporte que levou o comentario e e um vinculo declarado, nao um campo
+assinado. O parecer precisa ser uma reprovacao (`verdict: rejected`): um parecer
+aprovado, ainda que assinado, e recusado com `frontier=format-incompatible`. `--evidence-present` aceita
+`true`, `false` ou `unknown` por componente obrigatorio: somente `true` mantem a
+fronteira em `ok`, entao uma coleta parcial preserva a rejeicao e os achados
+comprovados e mantem o gate bloqueado. Saida 0 grava a visao, 2 bloqueia na
+primeira fronteira divergente (sem ecoar valores) e 3 devolve UNKNOWN quando os
+bytes nao podem ser lidos; UNKNOWN nunca vira nova rejeicao.
+
+O Entregar Issue passa o arquivo por `--derived-rejection` e o registro por
+`--trusted-auditors` no builder (que tambem os repassa ao readiness que dispara),
+no validador do certificado, no validador de readiness, no check de reauditoria e
+no validador de linhagem do ledger. O builder grava os dois arquivos como
+artefatos do certificado, e as barreiras pos-escrita
+(terminal, preflights de entrega e de conector e o historico revisado do produtor
+Actions) os recuperam dali em vez de rederivar ou de cair no envelope legado. A
+visao sozinha nao prova nada: o leitor prova a assinatura Ed25519 contra o
+registro, exige que o digest do payload assinado seja o dos bytes recebidos e so
+entao compara a visao; sem registro, chave ausente, desabilitada ou repetida,
+algoritmo diferente de Ed25519, bytes alterados ou achado omitido o gate bloqueia
+em `origin-unproven` ou `bytes-mismatch`, e um registro ilegivel na CLI de
+linhagem devolve UNKNOWN (saida 3). Sem a visao, o envelope legado continua
+exatamente como antes; este fluxo nao ativa o publicador nem altera permissao,
+independencia ou criterio de merge.

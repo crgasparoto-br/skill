@@ -10,7 +10,9 @@
     },
     {
       "canonical": "auditar-issue/scripts/validate_controller_audit_result.py",
-      "copies": ["entregar-issue/scripts/validate_controller_audit_result.py"]
+      "copies": [
+        "entregar-issue/scripts/validate_controller_audit_result.py"
+      ]
     },
     {
       "canonical": "entregar-issue/contracts/subskill-result.schema.json",
@@ -137,6 +139,42 @@
       "canonical": "entregar-issue/scripts/verify_first_audit_escape.py",
       "copies": [
         "auditar-issue/scripts/verify_first_audit_escape.py"
+      ]
+    },
+    {
+      "canonical": "entregar-issue/scripts/handoff_rejection_inputs.py",
+      "copies": [
+        "auditar-issue/scripts/handoff_rejection_inputs.py"
+      ]
+    },
+    {
+      "canonical": "entregar-issue/scripts/rejection_identity.py",
+      "copies": [
+        "auditar-issue/scripts/rejection_identity.py"
+      ]
+    },
+    {
+      "canonical": "entregar-issue/scripts/rejection_view.py",
+      "copies": [
+        "auditar-issue/scripts/rejection_view.py"
+      ]
+    },
+    {
+      "canonical": "entregar-issue/scripts/signature_proof.py",
+      "copies": [
+        "auditar-issue/scripts/signature_proof.py"
+      ]
+    },
+    {
+      "canonical": "entregar-issue/scripts/ed25519_verify.py",
+      "copies": [
+        "auditar-issue/scripts/ed25519_verify.py"
+      ]
+    },
+    {
+      "canonical": "entregar-issue/scripts/audit_escape_lineage_gate.py",
+      "copies": [
+        "auditar-issue/scripts/audit_escape_lineage_gate.py"
       ]
     }
   ]

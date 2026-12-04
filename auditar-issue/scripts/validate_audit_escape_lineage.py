@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import handoff_rejection_inputs
 from audit_artifact_io import load_json_artifact
 from handoff_postcondition_records import escape_key, validated_preparation_plan
 from handoff_semantic_guards import conflicting_current_sha_claims
@@ -62,7 +63,8 @@ def validate_entry(item: dict, index: int, errors: list[str], head_sha: str | No
                 )
 
 
-def validate_previous_source(args: argparse.Namespace, errors: list[str]) -> None:
+def validate_previous_source(args: argparse.Namespace, errors: list[str],
+                             derived_rejection: dict | None, trusted_auditors: dict | None) -> None:
     """Keep snapshot monotonicity separate from the one-time authenticated bootstrap."""
     if args.previous_closure and args.first_escape_audited_sha:
         errors.append("previous snapshot and first-escape absence proof are mutually exclusive")
@@ -76,6 +78,8 @@ def validate_previous_source(args: argparse.Namespace, errors: list[str]) -> Non
                 issue_number=args.target_issue_number,
                 pull_request_number=args.target_pull_request_number,
                 audit_result=args.first_escape_audit_result,
+                derived_rejection=derived_rejection,
+                trusted_auditors=trusted_auditors,
             )
         except Exception as exc:
             errors.append(f"first-escape Git absence proof failed: {exc}")
@@ -90,6 +94,8 @@ def main() -> int:
     parser.add_argument("--first-escape-audited-sha")
     parser.add_argument("--first-escape-repository", type=Path)
     parser.add_argument("--first-escape-audit-result", type=Path)
+    parser.add_argument("--derived-rejection", type=Path, help="Verifiable view of the canonical authenticated rejection")
+    parser.add_argument("--trusted-auditors", type=Path, help="Trusted auditor registry that proves the rejection origin")
     parser.add_argument("--target-repository")
     parser.add_argument("--target-issue-number", type=int)
     parser.add_argument("--target-pull-request-number", type=int)
@@ -117,6 +123,12 @@ def main() -> int:
         print(f"BLOCK: invalid audit escape closure: {exc}")
         return 2
 
+    try:
+        derived_rejection, trusted_auditors = handoff_rejection_inputs.loaded_inputs(args)
+    except Exception as exc:
+        print(f"UNKNOWN: trusted auditor registry is unusable: {exc}")
+        return 3
+
     errors: list[str] = []
     current_entries = entries(current)
     if not current_entries:
@@ -130,7 +142,12 @@ def main() -> int:
                 errors.append(f"audit escape {eid} is duplicated")
             current_ids.add(eid)
 
-    validate_previous_source(args, errors)
+    validate_previous_source(args, errors, derived_rejection, trusted_auditors)
+    errors.extend(handoff_rejection_inputs.ledger_errors(args, current, trusted_auditors, {
+        "repository": args.target_repository, "issue_number": args.target_issue_number,
+        "pull_request_number": args.target_pull_request_number,
+        "head_sha": args.first_escape_audited_sha,
+    }))
     if args.previous_closure:
         previous_path = Path(args.previous_closure)
         if not previous_path.is_file():
