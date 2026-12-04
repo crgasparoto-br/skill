@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.technical_artifact_fixtures import legacy_run_records
+
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "entregar-issue/scripts/resolve_trusted_audit_transport.py"
 MAIN = "docs/audit/github-native-main-contract.json"
@@ -217,10 +219,11 @@ def test_main_revalidates_artifact_policy_independently(tmp_path, monkeypatch, f
     raw = blob.getvalue()
     artifact = {"name": f"handoff-evidence-19-{head}", "id": 71,
                 "expired": False, "digest": "sha256:" + hashlib.sha256(raw).hexdigest()}
+    check_metadata, origin, records = legacy_run_records(
+        identity, artifact, run=25, producer_id=63, verifier_id=64, check_id=3, evidence_check=gate.MAIN_NATIVE_EVIDENCE,
+    )
     checks = {"check_runs": [
-        {"id": i, "name": name, "head_sha": head, "status": "completed", "conclusion": "success",
-         "app": {"id": gate.APP_ID}, "details_url": f"https://github.com/{REPOSITORY}/actions/runs/25/job/64",
-         "completed_at": "2026-11-25T00:00:00Z"}
+        dict(check_metadata, id=i, name=name, completed_at="2026-11-25T00:00:00Z")
         for i, name in enumerate((*gate.TECHNICAL, gate.MAIN_NATIVE_EVIDENCE), start=1)]}
 
     def api(path, *, binary=False):
@@ -237,8 +240,8 @@ def test_main_revalidates_artifact_policy_independently(tmp_path, monkeypatch, f
                 {"path": f"{suite}.py", "type": "blob", "mode": "100644", "sha": blob_sha}
                 for suite in suites if m1
             ]}
-        assert path == f"/repos/{REPOSITORY}/actions/runs/25/artifacts?per_page=100"
-        return {"artifacts": [artifact], "total_count": 1}
+        assert path in records and not binary
+        return records[path]
 
     monkeypatch.setenv("GH_TOKEN", "offline-fixture")
     monkeypatch.setattr(gate, "trusted_workflow_check", lambda *_: True)
@@ -264,6 +267,7 @@ def test_main_revalidates_artifact_policy_independently(tmp_path, monkeypatch, f
     else:
         metadata, tests = verify()
         assert metadata["artifact_id"] == 71
+        assert metadata["technical_evidence_origin"] == origin
         assert metadata["audit_transport"] == "native-github-audit"
         assert len(tests) == (3 if m1 else 1)
 
@@ -295,12 +299,15 @@ def test_final_recheck_authenticates_the_artifact_producer_of_its_own_base(monke
     transport = {"mode": "native-github-audit", "contract_sha256": "e" * 64}
     identity = {"repository": REPOSITORY, "base_ref": base, "head_sha": head,
                 "base_sha": base_sha, "pull_request": 19, "issue": 17}
+    artifact = {"id": 71, "name": f"handoff-evidence-19-{head}", "expired": False, "digest": "sha256:" + "e" * 64}
+    check_metadata, origin, records = legacy_run_records(
+        identity, artifact, run=25, producer_id=63, verifier_id=64, check_id=3, evidence_check=producer,
+    )
     packet = {"identity": identity, "audit_transport": transport["mode"],
-              "native_contract_sha256": transport["contract_sha256"],
-              "technical_check_ids": [1, 2, 3], "artifact_id": 71, "artifact_digest": "sha256:" + "e" * 64}
+              "native_contract_sha256": transport["contract_sha256"], "technical_check_ids": [1, 2, 3],
+              "artifact_id": artifact["id"], "artifact_digest": artifact["digest"], "technical_evidence_origin": origin}
     checks = {"check_runs": [
-        {"id": i, "name": name, "head_sha": head, "status": "completed", "conclusion": "success",
-         "app": {"id": gate.APP_ID}}
+        dict(check_metadata, id=i, name=name)
         for i, name in enumerate((*gate.TECHNICAL, producer), start=1)]}
     monkeypatch.setattr(runner, "trusted_audit_transport", lambda _: transport)
     monkeypatch.setattr(runner, "target", lambda *_: (identity, {}))
@@ -309,11 +316,16 @@ def test_final_recheck_authenticates_the_artifact_producer_of_its_own_base(monke
     def read(path):
         if path.endswith("check-runs?per_page=100"):
             return checks
-        assert path.endswith("/actions/artifacts/71")
-        return {"digest": packet["artifact_digest"], "expired": False}
+        assert path in records
+        return records[path]
 
     monkeypatch.setattr(runner, "api", read)
     runner.recheck_inputs(packet)
+    live_run = records[f"/repos/{REPOSITORY}/actions/runs/25"]
+    live_run["run_attempt"] = 2
+    with pytest.raises(ValueError, match=r"legacy.*authenticated producer attempt"):
+        runner.recheck_inputs(packet)
+    live_run["run_attempt"] = 1
     checks["check_runs"][-1]["name"] = gate.NATIVE_EVIDENCE if base == "main" else gate.MAIN_NATIVE_EVIDENCE
     with pytest.raises(gate.RequiredChecksNotReadyError):
         runner.recheck_inputs(packet)

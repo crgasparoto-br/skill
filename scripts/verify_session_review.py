@@ -378,9 +378,15 @@ def recheck_inputs(packet: dict) -> None:
     ids = sorted(c["id"] for c in checks["check_runs"] if c.get("name") in {
         "Structure and tests", "Offline authorization tests", evidence_check})
     require(ids == packet["technical_check_ids"], "technical evidence changed during verification")
-    artifact = api(f"/repos/{repo}/actions/artifacts/{packet['artifact_id']}")
-    require(not artifact.get("expired") and artifact.get("digest") == packet["artifact_digest"],
-            "certified artifact expired or changed")
+    origin = packet["technical_evidence_origin"]
+    exact = [c for c in checks["check_runs"] if c.get("name") == evidence_check and c.get("head_sha") == head
+             and c.get("details_url") ==
+             f"{github_facts.technical_web_root()}/{repo}/actions/runs/{origin['run_id']}/job/{origin['verifier_job_id']}"]
+    require(len(exact) == 1, "certified artifact lost its exact technical check")
+    _artifact, current_origin = github_facts.bind_technical_artifact(ident, exact[0], api)
+    require(current_origin == origin and origin["artifact_id"] == packet["artifact_id"]
+            and origin["artifact_digest"] == packet["artifact_digest"],
+            "certified artifact, producer or attempt changed")
     observed, _ = target(repo, ident["pull_request"], ident["issue"], (ROOT / POLICY_PATH).read_bytes())
     reconcile_target(packet, observed)
     if "implementation_provenance" in packet:
