@@ -237,6 +237,57 @@ def test_certification_requires_real_closure_and_calls_official_gates(tmp_path, 
     assert result["terminal_ready"] is False
     assert result["certificate_published"] is False
 
+@pytest.mark.parametrize("audited_sha", [None, "d" * 40], ids=["missing-head-sha", "present-head-sha"])
+def test_certification_first_escape_requires_audited_sha_before_replay(tmp_path, monkeypatch, audited_sha):
+    args, audit = _certification_fixture(tmp_path, monkeypatch)
+    (args.out / "certification-inputs.json").write_text(json.dumps({
+        "subject_sha": HEAD, "evidence_profile": "light", "work_item_start_sha": BASE,
+        "audit_history": "previous-rejection", "head_ref": "feat/112-lifecycle", "base_ref": "develop",
+    }))
+    for filename in ("specification-snapshot.json", "requirement-closure.json", "audit-remediation.json",
+                     "learning-closure.json", "audit-escape-closure.json"):
+        (audit / filename).write_text("{}")
+    source = audit / "audit-source-result.json"
+    report = {"status": "rejected"}
+    if audited_sha is not None:
+        report["head_sha"] = audited_sha
+    source.write_text(json.dumps(report))
+
+    monkeypatch.setattr(mod.subprocess, "run", lambda *_args, **_kwargs: SimpleNamespace(
+        returncode=0, stdout="docs/example.md\n"))
+    commands = []
+    monkeypatch.setattr(mod, "run_script", lambda script, *argv: commands.append((script, argv)))
+    replay_inputs = []
+
+    class ReplayReachedError(Exception):
+        pass
+
+    def capture_replay(_args, builder, *_context):
+        replay_inputs.append(builder)
+        raise ReplayReachedError
+
+    monkeypatch.setitem(mod.sys.modules, "certify_handoff_postcondition",
+                        SimpleNamespace(prepare_replay_finalization=capture_replay))
+    if audited_sha is None:
+        with pytest.raises(ValueError, match=r"^first-escape proof requires exact previous audited SHA; "
+                           r"audit-source envelope missing: head_sha$"):
+            mod.certify(args)
+        assert replay_inputs == []
+    else:
+        with pytest.raises(ReplayReachedError):
+            mod.certify(args)
+        (builder,) = replay_inputs
+        assert "--previous-independent-rejection" in builder
+        assert builder[builder.index("--first-escape-audited-sha") + 1] == audited_sha
+        assert builder[builder.index("--audit-source-result") + 1] == str(source)
+
+    assert commands == []
+    assert not (audit / "handoff-ready.json").exists()
+    status = json.loads((args.out / "handoff-certification-status.json").read_text())
+    assert status["status"] == "blocked"
+    assert status["terminal_ready"] is status["certificate_published"] is False
+
+
 def test_allows_explicit_non_develop_branch_without_weakening_default(tmp_path):
     ev = event(base="integration")
     path = tmp_path / "event.json"

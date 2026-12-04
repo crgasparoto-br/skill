@@ -279,8 +279,9 @@ def _resolve_certification_requirements(out: Path, args: argparse.Namespace,
                          "learning_closure": "learning-closure.json",
                          "audit_escape_closure": "audit-escape-closure.json",
                          })
-        if _audit_path(out, "previous-audit-escape-closure.json").is_file():
-            required["previous_audit_escape_closure"] = "previous-audit-escape-closure.json"
+        previous = out / ".audit" / "entregar-issue" / "previous-audit-escape-closure.json"
+        if previous.exists() or previous.is_symlink():
+            required["previous_audit_escape_closure"] = previous.name
     touched_code = any(path.endswith((".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".sh")) for path in changed)
     touched_tests = any("test" in path.lower() or path.endswith((".cy.ts", ".spec.ts")) for path in changed)
     if touched_code or touched_tests:
@@ -411,6 +412,10 @@ def certify(args: argparse.Namespace) -> None:
             builder.extend(["--previous-audit-escape-closure", str(resolved["previous_audit_escape_closure"])])
         else:
             audit_report = _load_record(resolved["audit_source_result"])
+            if "head_sha" not in audit_report:
+                raise ValueError(
+                    "first-escape proof requires exact previous audited SHA; audit-source envelope missing: head_sha"
+                )
             audited_sha = audit_report.get("head_sha")
             if not isinstance(audited_sha, str) or len(audited_sha) != 40:
                 fail("first-escape proof requires exact previous audited SHA")

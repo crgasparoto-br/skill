@@ -1,0 +1,200 @@
+name: Dot CI advisory notification
+on:
+  workflow_run:
+    workflows: ["Validate skills","Validate GitHub Audit MCP","Collect and certify exact-SHA handoff"]
+    types: [completed]
+permissions:
+  actions: read
+  checks: read
+  contents: read
+  pull-requests: write
+concurrency:
+  group: dot-ci-pr-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+jobs:
+  advisory:
+    if: github.repository == 'crgasparoto-br/skill' && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Notify only a proven terminal CI set
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, json, os, re, subprocess, sys
+          repo = "crgasparoto-br/skill"
+          projects = {"develop":[364667575,380184465,393517739],"main":[364667575]}
+          jobs_by_workflow = {"364667575":["Structure and tests"],"380184465":["Offline authorization tests"],"393517739":["collect / Collect exact-SHA technical evidence"]}
+          label = "dot-ci-notify"
+          actions_app = 15368
+          def get(path, *, paginate=False):
+              cmd = ["gh", "api", *(["--paginate", "--slurp"] if paginate else []), f"repos/{repo}/{path}"]
+              return json.loads(subprocess.check_output(cmd, text=True, timeout=20))
+          def stop(reason):
+              print(f"::error::{reason}")
+              sys.exit(1)
+          def skip(reason):
+              print(f"Not applicable: {reason}")
+              sys.exit(0)
+          def sha(v):
+              return isinstance(v, str) and re.fullmatch(r"[0-9a-f]{40}", v)
+          def matches(pr, number, head, base):
+              return (pr.get("number") == number and (pr.get("head") or {}).get("sha") == head
+                      and (pr.get("base") or {}).get("sha") == base)
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+              event = json.load(f)
+          trigger = event["workflow_run"]
+          linked = trigger.get("pull_requests") or []
+          if event.get("action") != "completed" or len(linked) != 1:
+              stop("No unique PR association.")
+          number = linked[0]["number"]
+          head = trigger.get("head_sha")
+          if not isinstance(number, int) or number < 1 or not sha(head):
+              stop("Invalid PR or commit identity.")
+          pr = get(f"pulls/{number}")
+          base = pr["base"].get("sha")
+          base_ref = pr["base"].get("ref")
+          preview = pr.get("merge_commit_sha")
+          def opted_in(current):
+              return any(x.get("name") == label for x in current.get("labels", []))
+          def eligible(current):
+              return (current.get("state") == "open"
+                      and matches(current, number, head, base)
+                      and current["base"].get("ref") == base_ref
+                      and current.get("merge_commit_sha") == preview
+                      and (current["head"].get("repo") or {}).get("full_name") == repo
+                      and (current["base"].get("repo") or {}).get("full_name") == repo
+                      and opted_in(current))
+          if pr.get("state") == "closed" or base_ref not in projects or not opted_in(pr):
+              skip("PR is closed, out of scope, or not opted in.")
+          if (pr["head"].get("repo") or {}).get("full_name") not in (None, repo):
+              skip("Foreign head repository; own PRs only.")
+          if not sha(base) or not sha(preview) or not eligible(pr):
+              stop("Opted-in PR identity is unsettled.")
+          if trigger.get("workflow_id") not in projects[base_ref] or not matches(linked[0], number, head, base):
+              stop("Workflow or commit context does not match current PR.")
+          if [p["sha"] for p in get(f"git/commits/{preview}").get("parents", [])] != [base, head]:
+              stop("Preview does not represent current base and HEAD.")
+          # Resolve the mutually exclusive validator from the immutable base, never the PR tree.
+          validator_names = {
+              "native": "collect / Require native GitHub audit evidence (exact SHA)",
+              "legacy": "collect / Require certified semantic handoff (exact SHA)",
+          }
+          def base_policy_entry():
+              tree_id = get(f"git/commits/{base}")["tree"]["sha"]
+              parts = ("docs", "audit", "github-native-contract.json")
+              for i, part in enumerate(parts):
+                  tree = get(f"git/trees/{tree_id}")
+                  if tree.get("sha") != tree_id or tree.get("truncated") is not False:
+                      stop("Trusted contract tree is not exact and complete.")
+                  hits = [item for item in tree["tree"] if item.get("path") == part]
+                  if not hits:
+                      return None
+                  want = ("blob", "100644") if i == len(parts) - 1 else ("tree", "040000")
+                  if len(hits) != 1 or (hits[0].get("type"), hits[0].get("mode")) != want or not sha(hits[0].get("sha")):
+                      stop("Trusted contract path is not a regular Git tree/blob.")
+                  tree_id = hits[0]["sha"]
+              return tree_id
+          def unique_fields(pairs):
+              value = {}
+              for key, item in pairs:
+                  if key in value:
+                      stop("Trusted contract contains duplicate JSON keys.")
+                  value[key] = item
+              return value
+          handoff_mode = None
+          if 393517739 in projects[base_ref]:
+              entry = base_policy_entry()
+              handoff_mode = "legacy"
+              if entry is not None:
+                  blob = get(f"git/blobs/{entry}")
+                  if blob.get("encoding") != "base64" or blob.get("sha") != entry or not 0 < blob.get("size", 0) <= 16384:
+                      stop("Trusted contract blob envelope is invalid.")
+                  raw = base64.b64decode("".join(blob["content"].split()), validate=True)
+                  git_blob = f"blob {len(raw)}\0".encode() + raw
+                  if len(raw) != blob["size"] or hashlib.sha1(git_blob, usedforsecurity=False).hexdigest() != entry:
+                      stop("Trusted contract blob bytes do not match its Git identity.")
+                  policy = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+                  flags = ("canonical", "github_native_identity", "exact_sha_evidence", "independent_review", "remote_ci_evidence")
+                  fields = set(flags) | {"schema_version", "repository", "base_ref", "audit_mode", "legacy_handoff_policy"}
+                  if (type(policy) is not dict or set(policy) != fields or type(policy["schema_version"]) is not int
+                          or policy["schema_version"] != 1 or policy["repository"] != repo or policy["base_ref"] != base_ref
+                          or policy["audit_mode"] != "native-github" or policy["legacy_handoff_policy"] not in ("not-required", "forbidden")
+                          or not all(policy[k] is True for k in flags)):
+                      stop("Trusted native contract is invalid.")
+                  handoff_mode = "native"
+              jobs_by_workflow["393517739"].append(validator_names[handoff_mode])
+          def collect_current_results():
+              results = []
+              terminal = {"success", "failure", "cancelled", "skipped", "timed_out", "neutral", "action_required", "stale", "startup_failure"}
+              for wid in projects[base_ref]:
+                  pages = get(f"actions/workflows/{wid}/runs?head_sha={head}&event=pull_request&per_page=100", paginate=True)
+                  runs = [r for page in pages for r in page["workflow_runs"]
+                          if r.get("workflow_id") == wid and r.get("head_sha") == head
+                          and (r.get("head_repository") or {}).get("full_name") == repo
+                          and len(r.get("pull_requests") or []) == 1
+                          and matches(r["pull_requests"][0], number, head, base)]
+                  if not runs:
+                      stop("A technical workflow has not appeared for this exact context.")
+                  latest = max(runs, key=lambda r: (r["run_number"], r["run_attempt"]))
+                  order = (latest["run_number"], latest["run_attempt"])
+                  if sum((r["run_number"], r["run_attempt"]) == order for r in runs) != 1:
+                      stop("Latest workflow attempt is ambiguous.")
+                  if latest.get("status") != "completed" or latest.get("conclusion") not in terminal:
+                      stop("Latest workflow attempt is not terminal.")
+                  if latest["id"] == trigger.get("id") and latest["run_attempt"] != trigger.get("run_attempt"):
+                      stop("Trigger belongs to an older attempt.")
+                  rid, attempt = latest["id"], latest["run_attempt"]
+                  pages = get(f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100", paginate=True)
+                  run_jobs = [j for page in pages for j in page["jobs"]]
+                  if wid == 393517739:
+                      inactive = validator_names["legacy" if handoff_mode == "native" else "native"]
+                      observed = [j for j in run_jobs if j.get("name") == inactive]
+                      if len(observed) != 1 or (observed[0].get("status"), observed[0].get("conclusion")) != ("completed", "skipped"):
+                          stop("Unexpected status for the inapplicable handoff validator.")
+                  for name in jobs_by_workflow[str(wid)]:
+                      hits = [j for j in run_jobs if j.get("name") == name]
+                      if len(hits) != 1 or hits[0].get("status") != "completed" or hits[0].get("conclusion") not in terminal:
+                          stop("A required job is missing, ambiguous or non-terminal.")
+                      job = hits[0]
+                      check_id = (job.get("check_run_url") or "").rsplit("/", 1)[-1]
+                      if not check_id.isdigit():
+                          stop("No authenticated check-run identity.")
+                      check = get(f"check-runs/{check_id}")
+                      if ((check.get("app") or {}).get("id") != actions_app or check.get("name") != name
+                              or check.get("conclusion") != job["conclusion"] or check.get("status") != "completed"
+                              or check.get("head_sha") not in (head, preview)):
+                          stop("Job does not match authenticated check-run.")
+                      results.append([name, latest["conclusion"], job["conclusion"], rid, attempt, job["id"]])
+              return results
+          results = collect_current_results()
+          if not any(r[3] == trigger.get("id") and r[4] == trigger.get("run_attempt") for r in results):
+              stop("Wake-up event is not from the selected current CI set.")
+          receipt = hashlib.sha256(json.dumps([repo, number, head, base, preview, results], separators=(",", ":")).encode()).hexdigest()
+          marker = f"<!-- dot-ci-advisory:v1:{receipt} -->"
+          comments = get(f"issues/{number}/comments?per_page=100", paginate=True)
+          if any((c.get("user") or {}).get("login") == "github-actions[bot]" and marker in c.get("body", "") for page in comments for c in page):
+              skip("Already published.")
+          if collect_current_results() != results:
+              stop("CI changed during reconciliation.")
+          if not eligible(get(f"pulls/{number}")):
+              stop("PR changed during reconciliation.")
+          overall = "sucesso técnico" if all(r[1] == r[2] == "success" for r in results) else "terminou com ressalva ou falha"
+          body = [marker, f"CI técnica: {overall} • HEAD {head} • base {base}", "", "Aviso informativo. Não certifica handoff, auditoria ou merge."]
+          body.append("- Auditoria independente: não aferida por este aviso; consulte os checks da PR.")
+          if handoff_mode is not None:
+              body.append(f"- Validador aplicável na base: **{handoff_mode}**; alternativa ignorada por política.")
+          if handoff_mode is None:
+              semantic_handoff = "não aferido neste fluxo"
+          elif handoff_mode == "native":
+              semantic_handoff = "não atestado; a política usa evidência nativa do GitHub"
+          else:
+              gate = next(r for r in results if r[0] == validator_names["legacy"])
+              semantic_handoff = ("certificado pelo verificador semântico deste commit"
+                                  if gate[1] == gate[2] == "success" else "não certificado neste commit")
+          body.append(f"- Handoff semântico: {semantic_handoff}.")
+          for name, workflow_state, job_state, rid, attempt, jid in results:
+              body.append(f"- {name}: **{job_state}** (workflow: {workflow_state}, tentativa {attempt}) — https://github.com/{repo}/actions/runs/{rid}/job/{jid}")
+          subprocess.run(["gh", "api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "-f", "body=" + "\n".join(body), "--jq", ".html_url"], check=True, timeout=20)
+          PY

@@ -182,3 +182,51 @@ def test_parent_git_symlink_fails_closed(tmp_path):
     case["material"] = commit(case["repo"], "symlink")
     with pytest.raises(ValueError, match="unsafe Git type"):
         proof(case)
+
+
+def test_same_target_ledger_deleted_before_audited_commit_is_not_first_escape(tmp_path):
+    case = fixture_repo(tmp_path, issue_ledger=True)
+    ledger = case["repo"] / ".audit/entregar-issue/issue-42/audit-escape-closure.json"
+    ledger.unlink()
+    case["audited"] = commit(case["repo"], "ledger-erased-before-rejection")
+    case["material"] = commit(case["repo"], "later-material")
+    source = json.loads(case["source"].read_text())
+    source["head_sha"] = source["identity"]["head_sha"] = case["audited"]
+    case["source"].write_text(json.dumps(source))
+    with pytest.raises(ValueError, match="snapshot required"):
+        proof(case)
+
+
+@pytest.mark.parametrize("field,value", [("issue_number", "40"), ("issue_number", False),
+    ("pull_request_number", "80"), ("material_head_sha", "develop")])
+def test_malformed_foreign_subject_is_unknown_not_absent(tmp_path, field, value):
+    subject = {"repository": REPO, "issue_number": 40, "pull_request_number": 80,
+               "material_head_sha": "a" * 40}
+    subject[field] = value
+    case = fixture_repo(tmp_path, old_root={"subject": subject, "escapes": [{"escape_id": "FOREIGN"}]})
+    with pytest.raises(ValueError, match="subject identity is malformed"):
+        proof(case)
+
+@pytest.mark.parametrize(("shape", "expected"), [
+    ("missing-top", r"audit-source envelope missing: head_sha, status"),
+    ("missing-scope", r"audit-source envelope missing: identity.issue_number, identity.pull_request_number"),
+    ("wrong-container", r"audit-source identity must be an object"),
+    ("wrong-value", r"audit-source values do not match the expected target or rejection"),
+])
+def test_rejected_source_explains_first_incompatible_envelope_without_echoing_values(tmp_path, shape, expected):
+    case = fixture_repo(tmp_path)
+    report = json.loads(case["source"].read_text(encoding="utf-8"))
+    if shape == "missing-top":
+        report["verdict"] = report.pop("status")
+        report.pop("head_sha")
+    elif shape == "missing-scope":
+        report["identity"].pop("issue_number")
+        report["identity"].pop("pull_request_number")
+    elif shape == "wrong-container":
+        report["identity"] = "private.example/sentinel"
+    else:
+        report["identity"]["repository"] = "private.example/sentinel"
+    case["source"].write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError, match=expected) as error:
+        proof(case)
+    assert "private.example/sentinel" not in str(error.value)

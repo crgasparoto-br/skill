@@ -1,6 +1,7 @@
 name: Prepare neutral independent audit packet
 # Both events load the workflow from the default branch. The candidate supplies
 # data only; no manual dispatch can select its workflow or Python source.
+# A successful advisory run with no neutral artifact does not indicate readiness.
 on:
   workflow_run:
     workflows: ["Collect and certify exact-SHA handoff", "Collect main exact-SHA native evidence"]
@@ -95,3 +96,13 @@ jobs:
           path: ${{ runner.temp }}/audit-packet/
           if-no-files-found: error
           retention-days: 14
+      - name: Summarize read-only audit evidence
+        if: ${{ !cancelled() && steps.collect.outputs.state != 'deferred' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COLLECTION_LOG: ${{ runner.temp }}/audit-packet-collection.log
+          NEUTRAL_PRODUCER_SHA: ${{ github.workflow_sha }}
+          NEUTRAL_ID: ${{ steps.neutral.outputs.artifact-id }}
+          NEUTRAL_DIGEST: ${{ steps.neutral.outputs.artifact-digest }}
+          PACKET_ROOT: ${{ runner.temp }}/audit-packet
+        run: python -B scripts/summarize_audit_pair.py
