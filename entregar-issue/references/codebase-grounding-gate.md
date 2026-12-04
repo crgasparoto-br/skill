@@ -130,3 +130,80 @@ O certificado prova que o relatorio existe e pertence ao SHA; executar o validad
 
 
 O modulo `scripts/test_path_discovery.py` centraliza a deteccao de arquivos e runners usada no planejamento e no grounding; a interface legada e preservada. Para `CODE-GROWTH-001`, `--comparison-base-sha` compara o delta contra a base atual da PR, mas a politica permanece ancorada no inicio da issue. Exigir ancestralidade comprovada e justificativas por arquivo acima do limite brando, sem flexibilizar o limite rigido.
+
+#### Captura e vinculacao Node 24 e Vitest 2.1.9 (ativacao confiavel pendente)
+
+O [reporter auxiliar Node 24](../scripts/node_test_execution_reporter.mjs)
+registra JSONL dos resultados emitidos pelo runner nativo. Use-o como
+segundo reporter no mesmo processo `node --test` que escreve o JUnit
+nativo. Cada registro inclui status, classe, nome, arquivo da origem
+e arquivo de entrada. Casos ignorados e TODO permanecem `skipped`.
+
+O [comparador Node](../scripts/node_grounding_execution.py) exige que
+os dois relatórios tenham o mesmo inventário de arquivo, classe, nome
+e status. Nomes iguais em arquivos distintos continuam distinguíveis;
+se o mesmo arquivo repetir classe e nome, a captura não é conclusiva.
+
+Para Vitest, o [comparador JSON/JUnit](../scripts/vitest_execution_reports.py)
+confere o arquivo, a ordem e o resultado de cada caso por shard. Emitir
+ambos pelo runner nativo na mesma invocação, mantendo os originais:
+
+```sh
+vitest run --reporter=default --reporter=junit --reporter=json \
+  --outputFile.junit="$XML" --outputFile.json="$RUNNER_JSON"
+```
+
+A raiz do checkout é fornecida pelo controlador, não inferida das
+saídas. Nomes repetidos no mesmo arquivo são preservados, mas não
+servem como prova individual sem identidade inequívoca.
+
+Esta captura e insumo tecnico. Nao substitui o JUnit original, o log
+autenticado do processo, o codigo de saida nem a vinculacao ao SHA do
+material. O caminho legado pytest permanece inalterado. O vinculo
+Node/Vitest exige contexto externo autenticado: identidade de
+repositorio/PR/run/tentativa/SHA material/pin do tooling, inventario
+esperado de shards e digest do recibo. O manifesto revisado nunca
+fornece essa autoridade. A coleta e a publicacao operacionais so podem
+ser habilitadas depois de comprovar essa origem confiavel.
+
+O [reconciliador de recibos](../scripts/runner_grounding_execution.py)
+verifica o inventario integral de shards contra o plano e a identidade
+fornecidos pelo chamador confiavel, com os digests do JUnit original,
+relatorio auxiliar e log. Verifica cada arquivo no objeto Git material.
+A identidade factual preserva runner, arquivo, suite, nome e ocorrencia
+original, e rejeita reapresentacao do mesmo caso em shards distintos.
+Ocorrencias indistinguiveis permanecem no inventario com
+`binding_eligible=false`; nao podem formar controles distintos.
+O vinculo usa `test_case_id` igual ao ID canonico do inventario original
+e `case` igual a `<path>::<test_case_id>`. Nao usar o nome reescrito
+por um mesclador nem aceitar aliases.
+O binder verifica o recibo e os originais antes de gravar `execution/`.
+O publicador recusa prova de runner sem contexto externo e revalida
+cada identidade e os marcadores de fonte contra os originais.
+O recibo nao se autentica sozinho. O [coletor isolado](../scripts/collect_runner_grounding_execution.py)
+usa o plano instalado na base protegida e materializa os bytes do Git
+exato, conferindo arquivos e modos. O processo de teste nao recebe token,
+rede ou socket Docker. JUnit, log e relatorio auxiliar sao retidos por
+shard; a instalacao de dependencias usa o runtime e lock autorizados.
+O [verificador de proveniencia](../scripts/runner_grounding_provenance.py)
+confere a politica `.github/runner-grounding-policy.json`, o caller
+imutavel e a origem Actions. O publicador compara os bytes do ZIP com
+o digest autenticado antes de reconstruir o indice.
+
+O [indice factual](../scripts/build_test_candidate_index.py) v2 preserva
+os IDs originais, a elegibilidade e os casos nao aprovados; o indice v1
+continua reservado ao caminho legado. O plano protegido declara o pin
+oficial, caminho e SHA-256 do caller, inventario de shards, imagem OCI
+por digest, gerenciador/versao, ambiente e seletores/particoes. Ausencia
+de pytest deve ser explicita; nao se inventa um caso pytest. A ativacao
+em consumidor exige validacao do gate de certificacao e sessao, auditoria
+independente e homologacao real. A revisao de sessao no transporte nativo de `develop` so admite indice misto
+quando o plano e o caller estao instalados na base protegida, sem divergencia
+no HEAD. O leitor autentica o run, a tentativa e o job selecionado e confere
+os bytes do ZIP antes de reconstruir o indice pelos relatorios originais e
+pelos [objetos Git materiais](../scripts/authenticated_runner_git_snapshot.py).
+Ids inelegiveis nao sao controles de revisao.
+Sem esta cadeia, nenhuma evidência mista e admitida; `main` e a certificacao
+legada continuam recusando esse formato. O codigo nao instala politica,
+homologa consumidor nem substitui a revisao independente.
+

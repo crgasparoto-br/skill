@@ -421,8 +421,10 @@ def test_first_critical_reaudit_rejects_unproved_parent_absence(certified_publis
     ("oversized-proof", "size bound"),
     ("proof-markers", "raw evidence missing"),
     ("conflicting-material", "conflicting material"),
+    ("runner-without-context", "externally authenticated collection context"),
 ], ids=["proof-hash", "missing-allowlist", "report-hash", "wrong-identity", "parent-symlink",
-        "missing-proof", "oversized-proof", "proof-markers", "conflicting-material"])
+        "missing-proof", "oversized-proof", "proof-markers", "conflicting-material",
+        "runner-without-context"])
 def test_publisher_rejects_untrusted_execution_before_publication(certified_publisher, mutation, reason):
     harness = certified_publisher
     proof = harness.bundle / harness.proof_path
@@ -450,8 +452,10 @@ def test_publisher_rejects_untrusted_execution_before_publication(certified_publ
         proof.write_bytes(proof.read_bytes().replace(b"REACHED:", b"NOT_REACHED:"))
     elif mutation == "conflicting-material":
         harness.conflicting_material = True
+    elif mutation == "runner-without-context":
+        proof.write_bytes(proof.read_bytes() + b"\nRUNNER_EXECUTION: 17:2:untrusted\n")
     certificate.write_text(json.dumps(cert), encoding="utf-8")
-    if mutation in {"oversized-proof", "proof-markers"}:
+    if mutation in {"oversized-proof", "proof-markers", "runner-without-context"}:
         report["test_decisions"][0]["verification"]["evidence_sha256"] = hashlib.sha256(proof.read_bytes()).hexdigest()
         harness.refresh_grounding_hash(report)
     with pytest.raises((ValueError, subprocess.CalledProcessError)) as caught:
