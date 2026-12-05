@@ -1,0 +1,4098 @@
+{
+  "binding": {
+    "checkout": {
+      "head": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "status": "verified",
+      "tree": "79c5ae7d477d137c462ca48db176deebc2004a98"
+    },
+    "config_sha256": {
+      ".github/workflows/dependency-audit.yml": "sha256:142ea624c96ba50b3dce284ad861a6e7013346415ba04f559f51b2f1f8ef3fb5",
+      ".github/workflows/dot-ci-advisory.yml": "sha256:f80a41818665d7dc0ec7f80faa7c5884c744a69f8ad94eaa6760698b0b1bb3e4",
+      ".github/workflows/github-audit-mcp-lock.yml": "sha256:192704bdcdd5e9ff6cbd658a4de2cbd11f3c0175567d4d97e491757c6c34ea7b",
+      ".github/workflows/github-audit-mcp.yml": "sha256:c62a0d30ab903fa806d0d503f60f96cb514da40db3e95676ce156ae8c1a57300",
+      ".github/workflows/handoff-evidence.yml": "sha256:f47392ce7b906ed527cd4aea92b4ae9e42753d21c12febec822a068e0704504f",
+      ".github/workflows/independent-audit-gate.yml": "sha256:2acf2ff1fefadfcc0536892b8f90fc7386820af2b9a3d0fb094551f0f4d9f25e",
+      ".github/workflows/main-native-evidence.yml": "sha256:2a9985135babf0050873e42c24f70bd691efaf46062ea544301f9eb41c059a7e",
+      ".github/workflows/prepare-neutral-audit-packet.yml": "sha256:7e78ceb90a39814da9b970e4b7ecfe983aa79c0845c0c060d3fd531da4ca1d34",
+      ".github/workflows/publish-handoff.yml": "sha256:2057f6a8db8bcb966c54289cb14ee906e316dc09a3124d7c46429859c5d3cd8a",
+      ".github/workflows/reusable-handoff.yml": "sha256:7dcbec8378a18925a23e0ff2e31609139a257a2debb1e2c079574d46c61c8665",
+      ".github/workflows/reusable-publish-handoff.yml": "sha256:11ee9c2ca696c5743d7abd753c52dc5a348af719390bb3e57d7a72a477577deb",
+      ".github/workflows/session-review.yml": "sha256:0614685b55f367c24bfb7e1975a1151f614440eb5c3d70cf7a5f2c8b927b04a6",
+      ".github/workflows/solo-audit-attestation.yml": "sha256:7e3ebd558e7ea47edcb66ccf984d0e44ed536bd88f22f6acc5d0933f74e81841",
+      ".github/workflows/validate.yml": "sha256:1029c927c97983dc482609c187ff944f8384d95a8c256e19e458cc98a3d937dd",
+      "config/context-budget.json": "sha256:541e1b6bcc871dbf3fb830029440c9eab3d59ff9dae26160cac9ffff1b438728",
+      "pytest.ini": "sha256:09f1a1c98d995d5187690a75bd283e4c6930890788327e7745f9b3e7254ff452"
+    },
+    "environment": {
+      "declared": {
+        "os": "linux-aarch64",
+        "python": "3.12.3",
+        "runner": "github-hosted"
+      },
+      "reason": "ambiente remoto não é observado localmente; só o run/attempt o identifica",
+      "status": "declared"
+    },
+    "facts": "validated",
+    "junit_sha256": "sha256:ba173323c4aa56fd930bf15e0abb96283399fa698712ab792cda530f18d89d22",
+    "merge_preview": {
+      "head_sha": null,
+      "reason": "merge preview não declarado; HEAD e merge SHA não são equivalentes por presunção",
+      "status": "UNKNOWN"
+    }
+  },
+  "budgets": {
+    "rows": [
+      {
+        "consumption": 166457,
+        "limit": 262144,
+        "measure": "initial_load_bytes",
+        "ownership": "entregar-issue",
+        "phase": "context-load",
+        "source": "carga inicial das control planes medidas pelo relatório; teto declarado de 256 KiB",
+        "status": "within",
+        "unit": "bytes"
+      },
+      {
+        "consumption": 4133,
+        "limit": 5000,
+        "measure": "suite_cases",
+        "ownership": "validate",
+        "phase": "suite-cases",
+        "source": "histórico declarado: 3689 casos no run 46415950120",
+        "status": "within",
+        "unit": "cases"
+      },
+      {
+        "consumption": 478.718,
+        "limit": 600,
+        "measure": "suite_seconds",
+        "ownership": "validate",
+        "phase": "suite-seconds",
+        "source": "histórico declarado: 417,57 s de pytest no run 46415950120",
+        "status": "within",
+        "unit": "seconds"
+      },
+      {
+        "consumption": null,
+        "limit": 1800,
+        "measure": "UNKNOWN",
+        "ownership": "auditar-issue",
+        "phase": "audit",
+        "source": "sessão de auditoria independente não é cronometrada pelo relatório",
+        "status": "UNKNOWN",
+        "unit": "seconds"
+      },
+      {
+        "consumption": null,
+        "limit": 1800,
+        "measure": "UNKNOWN",
+        "ownership": "entregar-issue",
+        "phase": "correction",
+        "source": "sessão de correção não é cronometrada pelo relatório",
+        "status": "UNKNOWN",
+        "unit": "seconds"
+      },
+      {
+        "consumption": null,
+        "limit": 900,
+        "measure": "UNKNOWN",
+        "ownership": "operator",
+        "phase": "review",
+        "source": "publicação do parecer não é cronometrada pelo relatório",
+        "status": "UNKNOWN",
+        "unit": "seconds"
+      }
+    ],
+    "source": "Orçamentos por fase declarados na #245 como referência de comparação; não são metas validadas nem consumo presumido.",
+    "status": "declared"
+  },
+  "candidates": [
+    {
+      "candidate": "eval-harness",
+      "cases": 114,
+      "match": "eval_harness",
+      "modules": [
+        "tests.test_eval_harness"
+      ],
+      "seconds": 136.752,
+      "status": "measured"
+    },
+    {
+      "candidate": "hygiene",
+      "cases": 224,
+      "match": "hygiene",
+      "modules": [
+        "higienizar-repositorio.tests.test_hygiene_profile"
+      ],
+      "seconds": 82.763,
+      "status": "measured"
+    },
+    {
+      "candidate": "semantic-mutation-saturation",
+      "cases": 0,
+      "match": "semantic_mutation",
+      "modules": [],
+      "seconds": null,
+      "status": "UNKNOWN"
+    },
+    {
+      "candidate": "handoff-postcondition",
+      "cases": 522,
+      "match": "handoff",
+      "modules": [
+        "auditar-issue.tests.test_handoff_base_origin",
+        "auditar-issue.tests.test_handoff_recovery_scope",
+        "auditar-issue.tests.test_result_only_handoff_contract",
+        "corrigir-ci.tests.test_handoff_recertification_contract",
+        "corrigir-ci.tests.test_handoff_target_binding_guard",
+        "entregar-issue.tests.test_connector_only_handoff_contract",
+        "entregar-issue.tests.test_handoff_certificate_contract",
+        "entregar-issue.tests.test_handoff_merge_preview",
+        "entregar-issue.tests.test_handoff_postcondition",
+        "entregar-issue.tests.test_handoff_postcondition_records",
+        "entregar-issue.tests.test_handoff_recovery_classifier",
+        "entregar-issue.tests.test_independent_rejection_handoff_contract",
+        "entregar-issue.tests.test_prepare_actions_handoff",
+        "entregar-issue.tests.test_produce_actions_handoff_evidence",
+        "entregar-issue.tests.test_publish_actions_handoff",
+        "entregar-issue.tests.test_require_actions_handoff_certificate",
+        "entregar-issue.tests.test_terminal_handoff_contract",
+        "entregar-issue.tests.test_universal_post_write_handoff_guard",
+        "tests.test_release_handoff"
+      ],
+      "seconds": 131.871,
+      "status": "measured"
+    },
+    {
+      "candidate": "codebase-grounding",
+      "cases": 47,
+      "match": "codebase_grounding",
+      "modules": [
+        "entregar-issue.tests.test_codebase_grounding"
+      ],
+      "seconds": 30.271,
+      "status": "measured"
+    },
+    {
+      "candidate": "publisher",
+      "cases": 2,
+      "match": "publisher",
+      "modules": [
+        "entregar-issue.tests.test_publisher_git_evidence_boundary"
+      ],
+      "seconds": 0.028,
+      "status": "measured"
+    }
+  ],
+  "context_cost": {
+    "config": "config/context-budget.json",
+    "control_planes": 8,
+    "entries": [
+      {
+        "allowance_matches": true,
+        "byte_utilization": 1.0,
+        "bytes": 40009,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": true,
+        "kind": "control_plane",
+        "limit": {
+          "max_bytes": 40009,
+          "max_line_chars": 1974
+        },
+        "max_line_chars": 1974,
+        "path": "auditar-issue/SKILL.md"
+      },
+      {
+        "allowance_matches": false,
+        "byte_utilization": 0.4688,
+        "bytes": 15360,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": true,
+        "kind": "control_plane",
+        "limit": {
+          "max_bytes": 32768,
+          "max_line_chars": 749
+        },
+        "max_line_chars": 749,
+        "path": "corrigir-ci/SKILL.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2037,
+        "bytes": 6674,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "control_plane",
+        "limit": {
+          "max_bytes": 32768,
+          "max_line_chars": 600
+        },
+        "max_line_chars": 597,
+        "path": "design-interface/SKILL.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1551,
+        "bytes": 5082,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "control_plane",
+        "limit": {
+          "max_bytes": 32768,
+          "max_line_chars": 600
+        },
+        "max_line_chars": 545,
+        "path": "documentacao-repositorio/SKILL.md"
+      },
+      {
+        "allowance_matches": true,
+        "byte_utilization": 1.0,
+        "bytes": 67071,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": true,
+        "kind": "control_plane",
+        "limit": {
+          "max_bytes": 67071,
+          "max_line_chars": 2293
+        },
+        "max_line_chars": 2293,
+        "path": "entregar-issue/SKILL.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1658,
+        "bytes": 5434,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "control_plane",
+        "limit": {
+          "max_bytes": 32768,
+          "max_line_chars": 600
+        },
+        "max_line_chars": 528,
+        "path": "fluxos-conversacionais/SKILL.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.6263,
+        "bytes": 20523,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "control_plane",
+        "limit": {
+          "max_bytes": 32768,
+          "max_line_chars": 600
+        },
+        "max_line_chars": 559,
+        "path": "higienizar-repositorio/SKILL.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1924,
+        "bytes": 6304,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "control_plane",
+        "limit": {
+          "max_bytes": 32768,
+          "max_line_chars": 600
+        },
+        "max_line_chars": 592,
+        "path": "revisar-issue/SKILL.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.178,
+        "bytes": 3099,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 142,
+        "path": "auditar-issue/references/acceptance-criteria-reconciliation.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.3929,
+        "bytes": 6840,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 665,
+        "path": "auditar-issue/references/adversarial-control-design.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.9424,
+        "bytes": 16406,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 213,
+        "path": "auditar-issue/references/audit-checklist.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.3638,
+        "bytes": 6333,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 641,
+        "path": "auditar-issue/references/audit-completeness-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2111,
+        "bytes": 3675,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 411,
+        "path": "auditar-issue/references/audit-escape-feedback.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.3024,
+        "bytes": 5265,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 479,
+        "path": "auditar-issue/references/blocker-harvest.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0645,
+        "bytes": 1123,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 406,
+        "path": "auditar-issue/references/code-growth-audit.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2148,
+        "bytes": 3739,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 868,
+        "path": "auditar-issue/references/codebase-grounding-audit.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0783,
+        "bytes": 1363,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 285,
+        "path": "auditar-issue/references/controller-evidence-contract.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0724,
+        "bytes": 1260,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 225,
+        "path": "auditar-issue/references/controller-mode.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0931,
+        "bytes": 1621,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 379,
+        "path": "auditar-issue/references/delivery-contract.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0994,
+        "bytes": 1730,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 691,
+        "path": "auditar-issue/references/delivery-saturation-preflight.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0726,
+        "bytes": 1264,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 429,
+        "path": "auditar-issue/references/evidence-profiles-audit.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.793,
+        "bytes": 13804,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 820,
+        "path": "auditar-issue/references/evidence-rules.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.7835,
+        "bytes": 13639,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 897,
+        "path": "auditar-issue/references/external-audit-contract.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1149,
+        "bytes": 2001,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 609,
+        "path": "auditar-issue/references/finding-disposition-contract.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.3288,
+        "bytes": 5723,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 331,
+        "path": "auditar-issue/references/gate-preflight.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.539,
+        "bytes": 9383,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 905,
+        "path": "auditar-issue/references/handoff-certificate-preflight.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1843,
+        "bytes": 3208,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 404,
+        "path": "auditar-issue/references/input-parser-audit.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0884,
+        "bytes": 1538,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 390,
+        "path": "auditar-issue/references/large-artifact-consumption.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2992,
+        "bytes": 5208,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 502,
+        "path": "auditar-issue/references/native-github-audit-contract.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2509,
+        "bytes": 4367,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 605,
+        "path": "auditar-issue/references/offline-git-bundle.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1623,
+        "bytes": 2825,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 229,
+        "path": "auditar-issue/references/provider-call-and-secret-audit.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0869,
+        "bytes": 1512,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 271,
+        "path": "auditar-issue/references/quantitative-evidence-audit.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2942,
+        "bytes": 5122,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 654,
+        "path": "auditar-issue/references/reaudit-readiness.md"
+      },
+      {
+        "allowance_matches": true,
+        "byte_utilization": 1.0,
+        "bytes": 18200,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": true,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 18200,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 721,
+        "path": "auditar-issue/references/report-template.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.5446,
+        "bytes": 9481,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 875,
+        "path": "auditar-issue/references/runtime-resource-resolution.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.4039,
+        "bytes": 7031,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 577,
+        "path": "auditar-issue/references/semantic-mutation-saturation.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2392,
+        "bytes": 4164,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 227,
+        "path": "corrigir-ci/references/ci-loop.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1,
+        "bytes": 1741,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 294,
+        "path": "corrigir-ci/references/handoff-recertification.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0784,
+        "bytes": 1365,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 449,
+        "path": "design-interface/references/delivery-contract.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.7059,
+        "bytes": 12289,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 580,
+        "path": "design-interface/references/interface-standards.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.5708,
+        "bytes": 9936,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 380,
+        "path": "design-interface/references/screen-patterns.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.3539,
+        "bytes": 6160,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 180,
+        "path": "design-interface/references/visual-audit.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.3184,
+        "bytes": 5542,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 634,
+        "path": "design-interface/references/visual-direction.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1348,
+        "bytes": 2347,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 404,
+        "path": "documentacao-repositorio/references/contradiction-scan.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0866,
+        "bytes": 1507,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 379,
+        "path": "documentacao-repositorio/references/delivery-contract.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1357,
+        "bytes": 2363,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 212,
+        "path": "documentacao-repositorio/references/impact-matrix.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1887,
+        "bytes": 3285,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 262,
+        "path": "documentacao-repositorio/references/impact-record.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0793,
+        "bytes": 1380,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 195,
+        "path": "documentacao-repositorio/references/source-completeness.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.4146,
+        "bytes": 7218,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 91,
+        "path": "entregar-issue/references/acceptance-criteria-publication.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.8239,
+        "bytes": 14343,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 768,
+        "path": "entregar-issue/references/audit-escape-closure.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1774,
+        "bytes": 3088,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 404,
+        "path": "entregar-issue/references/audit-escape-pattern-catalog.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1472,
+        "bytes": 2562,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 84,
+        "path": "entregar-issue/references/audit-readiness-exhaustive.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.367,
+        "bytes": 6389,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 83,
+        "path": "entregar-issue/references/certificate-postconditions.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1291,
+        "bytes": 2248,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 516,
+        "path": "entregar-issue/references/code-growth-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.9214,
+        "bytes": 16039,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 720,
+        "path": "entregar-issue/references/codebase-grounding-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2298,
+        "bytes": 4000,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 735,
+        "path": "entregar-issue/references/composition-contract.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.4081,
+        "bytes": 7104,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 758,
+        "path": "entregar-issue/references/connector-only-handoff.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.4019,
+        "bytes": 6996,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 784,
+        "path": "entregar-issue/references/controller-adversarial-evidence.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2472,
+        "bytes": 4303,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 291,
+        "path": "entregar-issue/references/controller-audit-contract.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.8637,
+        "bytes": 15035,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 828,
+        "path": "entregar-issue/references/controller-execution-efficiency.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0549,
+        "bytes": 956,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 218,
+        "path": "entregar-issue/references/controller-input-parser-controls.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2089,
+        "bytes": 3636,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 352,
+        "path": "entregar-issue/references/controller-loop-protocol.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1565,
+        "bytes": 2724,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 245,
+        "path": "entregar-issue/references/controller-result-template.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1325,
+        "bytes": 2307,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 343,
+        "path": "entregar-issue/references/controller-single-invocation.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.178,
+        "bytes": 3098,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 373,
+        "path": "entregar-issue/references/controller-skill-improvement.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.526,
+        "bytes": 9157,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 551,
+        "path": "entregar-issue/references/critical-closure-gates.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1835,
+        "bytes": 3194,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 735,
+        "path": "entregar-issue/references/cumulative-audit-controls.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1844,
+        "bytes": 3210,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 737,
+        "path": "entregar-issue/references/delivery-obligation-completion-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.3026,
+        "bytes": 5267,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 450,
+        "path": "entregar-issue/references/delivery-target-binding.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.191,
+        "bytes": 3325,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 324,
+        "path": "entregar-issue/references/documentation-semantic-drift-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1129,
+        "bytes": 1965,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 274,
+        "path": "entregar-issue/references/domain-delegation.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1822,
+        "bytes": 3172,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 331,
+        "path": "entregar-issue/references/evidence-effect-scope-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2052,
+        "bytes": 3572,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 374,
+        "path": "entregar-issue/references/evidence-freshness-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1673,
+        "bytes": 2912,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 587,
+        "path": "entregar-issue/references/execution-profiles.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1494,
+        "bytes": 2600,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 285,
+        "path": "entregar-issue/references/finalize-after-ci.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.6958,
+        "bytes": 12113,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 868,
+        "path": "entregar-issue/references/finding-completion-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0481,
+        "bytes": 837,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 328,
+        "path": "entregar-issue/references/gate-registry.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.9989,
+        "bytes": 17388,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 894,
+        "path": "entregar-issue/references/github-actions-evidence.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2588,
+        "bytes": 4506,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 525,
+        "path": "entregar-issue/references/github-connector-write-fallback.md"
+      },
+      {
+        "allowance_matches": false,
+        "byte_utilization": 0.7428,
+        "bytes": 12931,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": true,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1610
+        },
+        "max_line_chars": 1610,
+        "path": "entregar-issue/references/handoff-certificate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0526,
+        "bytes": 916,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 230,
+        "path": "entregar-issue/references/hygiene.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.3115,
+        "bytes": 5423,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 254,
+        "path": "entregar-issue/references/implementation-fechamento-alto-risco.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2182,
+        "bytes": 3798,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 306,
+        "path": "entregar-issue/references/implementation-fechamento-contrato.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.15,
+        "bytes": 2611,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 264,
+        "path": "entregar-issue/references/implementation-fechamento-infraestrutura-runtime.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1537,
+        "bytes": 2675,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 285,
+        "path": "entregar-issue/references/implementation-fechamento-leitura-consistencia.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.172,
+        "bytes": 2995,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 248,
+        "path": "entregar-issue/references/implementation-provider-call-governance.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2883,
+        "bytes": 5018,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 388,
+        "path": "entregar-issue/references/implementation-untrusted-input-contract.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.6237,
+        "bytes": 10857,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 867,
+        "path": "entregar-issue/references/implementation-workflow.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1017,
+        "bytes": 1771,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 629,
+        "path": "entregar-issue/references/input-parser-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.237,
+        "bytes": 4126,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 327,
+        "path": "entregar-issue/references/large-artifact-transport.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2495,
+        "bytes": 4344,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 715,
+        "path": "entregar-issue/references/learning-generalization.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2915,
+        "bytes": 5075,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 271,
+        "path": "entregar-issue/references/native-github-audit-contract.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.6966,
+        "bytes": 12127,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 314,
+        "path": "entregar-issue/references/performance-critical-path-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1484,
+        "bytes": 2583,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 373,
+        "path": "entregar-issue/references/persistence-authorization-gates.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2247,
+        "bytes": 3912,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 356,
+        "path": "entregar-issue/references/pr-conflict-resolution.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1043,
+        "bytes": 1816,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 251,
+        "path": "entregar-issue/references/reference-liveness-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2854,
+        "bytes": 4969,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 465,
+        "path": "entregar-issue/references/remote-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.983,
+        "bytes": 17112,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 791,
+        "path": "entregar-issue/references/requirement-attack-matrix.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.661,
+        "bytes": 11506,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 705,
+        "path": "entregar-issue/references/requirement-closure-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2559,
+        "bytes": 4454,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 432,
+        "path": "entregar-issue/references/result-only-pr-recovery.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.5117,
+        "bytes": 8907,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 854,
+        "path": "entregar-issue/references/risk-saturation-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.296,
+        "bytes": 5153,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 281,
+        "path": "entregar-issue/references/runtime-contract-gates.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.773,
+        "bytes": 13457,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 675,
+        "path": "entregar-issue/references/semantic-mutation-saturation.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1472,
+        "bytes": 2563,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 349,
+        "path": "entregar-issue/references/specification-snapshot.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.2965,
+        "bytes": 5161,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 460,
+        "path": "entregar-issue/references/structural-invariant-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.347,
+        "bytes": 6041,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 724,
+        "path": "entregar-issue/references/temporal-consistency-gate.md"
+      },
+      {
+        "allowance_matches": false,
+        "byte_utilization": 0.783,
+        "bytes": 13631,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": true,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1848
+        },
+        "max_line_chars": 1848,
+        "path": "entregar-issue/references/terminal-handoff.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.1238,
+        "bytes": 2155,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 273,
+        "path": "entregar-issue/references/visual-gate.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0845,
+        "bytes": 1471,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 379,
+        "path": "fluxos-conversacionais/references/delivery-contract.md"
+      },
+      {
+        "allowance_matches": true,
+        "byte_utilization": 1.0,
+        "bytes": 22330,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": true,
+        "exception": true,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 22330,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 1031,
+        "path": "higienizar-repositorio/references/global-hygiene-profile.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.127,
+        "bytes": 2211,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 386,
+        "path": "higienizar-repositorio/references/test-lifecycle-hygiene.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0809,
+        "bytes": 1409,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 379,
+        "path": "revisar-issue/references/delivery-contract.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.3749,
+        "bytes": 6527,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 391,
+        "path": "revisar-issue/references/github-review-governance.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.0742,
+        "bytes": 1291,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 269,
+        "path": "revisar-issue/references/invariant-taxonomy.md"
+      },
+      {
+        "allowance_matches": null,
+        "byte_utilization": 0.4161,
+        "bytes": 7244,
+        "exceeds_bytes": false,
+        "exceeds_line_chars": false,
+        "exception": false,
+        "kind": "reference",
+        "limit": {
+          "max_bytes": 17408,
+          "max_line_chars": 1000
+        },
+        "max_line_chars": 973,
+        "path": "revisar-issue/references/specification-standard.md"
+      }
+    ],
+    "exceeding": [
+      "higienizar-repositorio/references/global-hygiene-profile.md"
+    ],
+    "exceptions": [
+      "auditar-issue/SKILL.md",
+      "corrigir-ci/SKILL.md",
+      "entregar-issue/SKILL.md",
+      "auditar-issue/references/report-template.md",
+      "entregar-issue/references/handoff-certificate.md",
+      "entregar-issue/references/terminal-handoff.md",
+      "higienizar-repositorio/references/global-hygiene-profile.md"
+    ],
+    "initial_load_bytes": 166457,
+    "references": 107
+  },
+  "controls": {
+    "controls": [
+      {
+        "area": "identidade do material",
+        "oracle": "identidade sem campo obrigatório é recusada antes da medição",
+        "risk": "medir material que não é o SHA declarado",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_missing_identity_field_is_rejected",
+        "test_executed": true
+      },
+      {
+        "area": "checkout divergente",
+        "oracle": "HEAD/tree do checkout precisam coincidir com a identidade",
+        "risk": "relatório de outro checkout atribuído ao SHA",
+        "test": "entregar-issue.tests.test_controller_baseline.CheckoutBindingTest::test_divergent_checkout_is_rejected",
+        "test_executed": true
+      },
+      {
+        "area": "JUnit vinculado ao artefato",
+        "oracle": "digest do JUnit difere do artefato declarado",
+        "risk": "JUnit de outro run somado à baseline",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_stale_artifact_digest_is_rejected",
+        "test_executed": true
+      },
+      {
+        "area": "dupla contagem",
+        "oracle": "ID de caso repetido reprova a amostra",
+        "risk": "mesmo caso somado duas vezes",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_duplicate_case_id_is_rejected",
+        "test_executed": true
+      },
+      {
+        "area": "totais declarados",
+        "oracle": "total declarado precisa fechar com os casos lidos",
+        "risk": "métrica fabricada escondendo falhas reais",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_explicit_zero_failures_cannot_hide_failed_cases",
+        "test_executed": true
+      },
+      {
+        "area": "ausência de métrica",
+        "oracle": "sem tempo, soma e comparação de parede ficam UNKNOWN",
+        "risk": "ausência convertida em zero",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_absent_times_are_unknown_not_zero",
+        "test_executed": true
+      },
+      {
+        "area": "equivalência de ambiente",
+        "oracle": "ambiente local declarado é conferido com o runtime",
+        "risk": "falsa equivalência entre ambientes",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_divergent_environment_is_rejected",
+        "test_executed": true
+      },
+      {
+        "area": "execução remota",
+        "oracle": "runner GitHub-hosted exige recibo de fatos",
+        "risk": "JUnit remoto sem vínculo de run/attempt",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_github_hosted_requires_facts",
+        "test_executed": true
+      },
+      {
+        "area": "coorte",
+        "oracle": "coorte divergente da declarada reprova a amostra",
+        "risk": "coortes misturadas",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineCliTest::test_cli_rejects_mixed_cohort",
+        "test_executed": true
+      },
+      {
+        "area": "determinismo",
+        "oracle": "duas execuções produzem o mesmo JSON",
+        "risk": "relatório não reproduzível",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_report_is_deterministic",
+        "test_executed": true
+      }
+    ],
+    "status": "declared"
+  },
+  "declared_discrepancy": {
+    "cases": 4133,
+    "declared_tests": 4209,
+    "difference": 76,
+    "reason": "total declarado excede os casos lidos sem recibo próprio de subtestes",
+    "status": "UNKNOWN"
+  },
+  "flows": {
+    "provenance": "fixture",
+    "scenarios": [
+      {
+        "avoidable_repetition": 0,
+        "counts": {
+          "check": 1,
+          "plan": 1,
+          "publish": 1,
+          "suite": 1
+        },
+        "events": 4,
+        "id": "normal",
+        "limit_reached": 0,
+        "material_steps": 4,
+        "recovery": 0,
+        "required_wait": 0,
+        "reuse": 0
+      },
+      {
+        "avoidable_repetition": 1,
+        "counts": {
+          "check": 2,
+          "publish": 1,
+          "retry-with-new-input": 1,
+          "retry-without-new-hypothesis": 1
+        },
+        "events": 5,
+        "id": "remediation",
+        "limit_reached": 0,
+        "material_steps": 3,
+        "recovery": 0,
+        "required_wait": 0,
+        "reuse": 0
+      },
+      {
+        "avoidable_repetition": 0,
+        "counts": {
+          "check": 1,
+          "publish": 1,
+          "recovery-resume": 1,
+          "required-wait": 1,
+          "reuse": 1
+        },
+        "events": 5,
+        "id": "recovery",
+        "limit_reached": 0,
+        "material_steps": 2,
+        "recovery": 1,
+        "required_wait": 1,
+        "reuse": 1
+      },
+      {
+        "avoidable_repetition": 0,
+        "counts": {
+          "limit-reached": 1,
+          "resume-without-checkpoint": 1,
+          "unknown-event": 1
+        },
+        "events": 3,
+        "id": "limit",
+        "limit_reached": 1,
+        "material_steps": 0,
+        "recovery": 0,
+        "required_wait": 0,
+        "reuse": 0
+      }
+    ],
+    "template": true
+  },
+  "g0": {
+    "availability": {
+      "artifacts": "UNKNOWN: artefatos históricos não são recuperados por este coletor; não são reconstruídos",
+      "runs": "histórico completo não é recuperado por este coletor; só os 4 runs consultados"
+    },
+    "captured_at": "2026-12-05T09:44:46Z",
+    "checks": {
+      "required": [
+        {
+          "contexts": [
+            "Structure and tests",
+            "Offline authorization tests",
+            "collect / Require certified semantic handoff (exact SHA)",
+            "Verify session review (exact SHA)"
+          ],
+          "name": "Protect develop",
+          "ruleset": 24821474
+        },
+        {
+          "contexts": [
+            "Structure and tests",
+            "Verify session review (exact SHA)"
+          ],
+          "name": "Protect main",
+          "ruleset": 24821457
+        }
+      ],
+      "source": "gh api repos/crgasparoto-br/skill/rulesets/{id} — required_status_checks por ruleset"
+    },
+    "identity": {
+      "classic_branch_protection": "absent",
+      "develop": {
+        "sha": "55109d288d75f10f953846369fdf18212f19a570",
+        "tree": "5bfb48ad2df662f3e02f8c5d498011059a0d0798"
+      },
+      "main": {
+        "sha": "7daa720c81356faeae73f3a6ddbef8e437cbf407",
+        "tree": "5bfb48ad2df662f3e02f8c5d498011059a0d0798"
+      },
+      "rulesets": [
+        {
+          "bypass_actors": [],
+          "enforcement": "active",
+          "id": 24821474,
+          "name": "Protect develop",
+          "updated_at": "2026-12-04T22:01:46.400Z"
+        },
+        {
+          "bypass_actors": [],
+          "enforcement": "active",
+          "id": 24821457,
+          "name": "Protect main",
+          "updated_at": "2026-12-04T22:14:40.396Z"
+        }
+      ]
+    },
+    "provenance": {
+      "captured_by": "gh api (somente leitura) + leitura local dos workflows",
+      "method": "consulta pontual; nada é reconstruído quando o registro não cobre o dado",
+      "read_only": true
+    },
+    "read_only": true,
+    "runs": {
+      "observed": [
+        {
+          "attempt": 1,
+          "conclusion": "success",
+          "event": "push",
+          "head_sha": "34cd305bec95ff6de2065aa127550796dce22906",
+          "id": 46415950120
+        },
+        {
+          "attempt": 1,
+          "conclusion": "success",
+          "event": "push",
+          "head_sha": "40bb54dd257b8f3732b4e252e57d46875491790e",
+          "id": 46339077927
+        },
+        {
+          "attempt": 1,
+          "conclusion": "success",
+          "event": "push",
+          "head_sha": "b37dd1b0951b3c698c4cdd6d397d06c0539b8604",
+          "id": 46252397976
+        },
+        {
+          "attempt": 1,
+          "conclusion": "success",
+          "event": "pull_request",
+          "head_sha": "0d5cde421834c14e19a49ce7663b9933e0dc926f",
+          "id": 46411288673
+        }
+      ],
+      "reruns": "UNKNOWN: cobertura limitada aos 4 runs observados; nenhum declara attempt > 1, o que não prova ausência de reexecução no histórico",
+      "source": "gh api repos/crgasparoto-br/skill/actions/runs/{id}"
+    },
+    "schema_version": 1,
+    "source": "gh api repos/crgasparoto-br/skill (branches, rulesets, actions/runs) e leitura local dos workflows — somente leitura, sem execução de workflow",
+    "status": "observed",
+    "workflows": {
+      "dispatch": [
+        ".github/workflows/dependency-audit.yml",
+        ".github/workflows/github-audit-mcp-lock.yml",
+        ".github/workflows/github-audit-mcp.yml"
+      ],
+      "dispatch_reason": "workflows com workflow_dispatch podem ser disparados manualmente, mas nenhum deles é caminho de baseline: a medição só roda no validate.yml",
+      "files": [
+        {
+          "dispatch": true,
+          "gate": false,
+          "jobs": 1,
+          "path": ".github/workflows/dependency-audit.yml",
+          "permissions": {
+            "contents": "read"
+          },
+          "pytest_steps": 0,
+          "sha256": "sha256:142ea624c96ba50b3dce284ad861a6e7013346415ba04f559f51b2f1f8ef3fb5",
+          "triggers": [
+            "pull_request",
+            "schedule",
+            "workflow_dispatch"
+          ]
+        },
+        {
+          "dispatch": false,
+          "gate": false,
+          "jobs": 1,
+          "path": ".github/workflows/dot-ci-advisory.yml",
+          "permissions": {
+            "actions": "read",
+            "checks": "read",
+            "contents": "read",
+            "pull-requests": "write"
+          },
+          "pytest_steps": 0,
+          "sha256": "sha256:f80a41818665d7dc0ec7f80faa7c5884c744a69f8ad94eaa6760698b0b1bb3e4",
+          "triggers": [
+            "workflow_run"
+          ]
+        },
+        {
+          "dispatch": true,
+          "gate": false,
+          "jobs": 1,
+          "path": ".github/workflows/github-audit-mcp-lock.yml",
+          "permissions": {
+            "contents": "read"
+          },
+          "pytest_steps": 0,
+          "sha256": "sha256:192704bdcdd5e9ff6cbd658a4de2cbd11f3c0175567d4d97e491757c6c34ea7b",
+          "triggers": [
+            "pull_request",
+            "workflow_dispatch"
+          ]
+        },
+        {
+          "dispatch": true,
+          "gate": false,
+          "jobs": 1,
+          "path": ".github/workflows/github-audit-mcp.yml",
+          "permissions": {
+            "contents": "read"
+          },
+          "pytest_steps": 0,
+          "sha256": "sha256:c62a0d30ab903fa806d0d503f60f96cb514da40db3e95676ce156ae8c1a57300",
+          "triggers": [
+            "pull_request",
+            "push",
+            "workflow_dispatch"
+          ]
+        },
+        {
+          "dispatch": false,
+          "gate": false,
+          "jobs": 1,
+          "path": ".github/workflows/handoff-evidence.yml",
+          "permissions": {
+            "contents": "read",
+            "issues": "read",
+            "pull-requests": "read"
+          },
+          "pytest_steps": 0,
+          "sha256": "sha256:f47392ce7b906ed527cd4aea92b4ae9e42753d21c12febec822a068e0704504f",
+          "triggers": [
+            "pull_request"
+          ]
+        },
+        {
+          "dispatch": false,
+          "gate": false,
+          "jobs": 1,
+          "path": ".github/workflows/independent-audit-gate.yml",
+          "permissions": {
+            "actions": "read",
+            "checks": "read",
+            "contents": "read",
+            "pull-requests": "read"
+          },
+          "pytest_steps": 0,
+          "sha256": "sha256:2acf2ff1fefadfcc0536892b8f90fc7386820af2b9a3d0fb094551f0f4d9f25e",
+          "triggers": [
+            "pull_request_review"
+          ]
+        },
+        {
+          "dispatch": false,
+          "gate": false,
+          "jobs": 2,
+          "path": ".github/workflows/main-native-evidence.yml",
+          "permissions": {
+            "contents": "read",
+            "issues": "read",
+            "pull-requests": "read"
+          },
+          "pytest_steps": 1,
+          "sha256": "sha256:2a9985135babf0050873e42c24f70bd691efaf46062ea544301f9eb41c059a7e",
+          "triggers": [
+            "pull_request"
+          ]
+        },
+        {
+          "dispatch": false,
+          "gate": false,
+          "jobs": 1,
+          "path": ".github/workflows/prepare-neutral-audit-packet.yml",
+          "permissions": {
+            "actions": "read",
+            "checks": "read",
+            "contents": "read",
+            "issues": "read",
+            "pull-requests": "read"
+          },
+          "pytest_steps": 0,
+          "sha256": "sha256:7e78ceb90a39814da9b970e4b7ecfe983aa79c0845c0c060d3fd531da4ca1d34",
+          "triggers": [
+            "issue_comment",
+            "workflow_run"
+          ]
+        },
+        {
+          "dispatch": false,
+          "gate": false,
+          "jobs": 1,
+          "path": ".github/workflows/publish-handoff.yml",
+          "permissions": {
+            "actions": "read",
+            "contents": "write",
+            "pull-requests": "read"
+          },
+          "pytest_steps": 0,
+          "sha256": "sha256:2057f6a8db8bcb966c54289cb14ee906e316dc09a3124d7c46429859c5d3cd8a",
+          "triggers": [
+            "workflow_run"
+          ]
+        },
+        {
+          "dispatch": false,
+          "gate": false,
+          "jobs": 3,
+          "path": ".github/workflows/reusable-handoff.yml",
+          "permissions": {
+            "contents": "read",
+            "issues": "read",
+            "pull-requests": "read"
+          },
+          "pytest_steps": 2,
+          "sha256": "sha256:7dcbec8378a18925a23e0ff2e31609139a257a2debb1e2c079574d46c61c8665",
+          "triggers": [
+            "workflow_call"
+          ]
+        },
+        {
+          "dispatch": false,
+          "gate": false,
+          "jobs": 1,
+          "path": ".github/workflows/reusable-publish-handoff.yml",
+          "permissions": {
+            "actions": "read",
+            "contents": "write",
+            "pull-requests": "read"
+          },
+          "pytest_steps": 0,
+          "sha256": "sha256:11ee9c2ca696c5743d7abd753c52dc5a348af719390bb3e57d7a72a477577deb",
+          "triggers": [
+            "workflow_call"
+          ]
+        },
+        {
+          "dispatch": false,
+          "gate": false,
+          "jobs": 1,
+          "path": ".github/workflows/session-review.yml",
+          "permissions": {
+            "actions": "read",
+            "checks": "write",
+            "contents": "read",
+            "issues": "read",
+            "pull-requests": "read"
+          },
+          "pytest_steps": 0,
+          "sha256": "sha256:0614685b55f367c24bfb7e1975a1151f614440eb5c3d70cf7a5f2c8b927b04a6",
+          "triggers": [
+            "issue_comment",
+            "issues",
+            "pull_request_target",
+            "push",
+            "workflow_run"
+          ]
+        },
+        {
+          "dispatch": false,
+          "gate": false,
+          "jobs": 1,
+          "path": ".github/workflows/solo-audit-attestation.yml",
+          "permissions": {
+            "actions": "read",
+            "checks": "write",
+            "contents": "read",
+            "issues": "read",
+            "pull-requests": "read"
+          },
+          "pytest_steps": 0,
+          "sha256": "sha256:7e3ebd558e7ea47edcb66ccf984d0e44ed536bd88f22f6acc5d0933f74e81841",
+          "triggers": [
+            "issue_comment",
+            "issues",
+            "pull_request_review",
+            "pull_request_target",
+            "push",
+            "workflow_run"
+          ]
+        },
+        {
+          "dispatch": false,
+          "gate": true,
+          "jobs": 1,
+          "path": ".github/workflows/validate.yml",
+          "permissions": {
+            "contents": "read"
+          },
+          "pytest_steps": 1,
+          "sha256": "sha256:1029c927c97983dc482609c187ff944f8384d95a8c256e19e458cc98a3d937dd",
+          "triggers": [
+            "pull_request",
+            "push"
+          ]
+        }
+      ],
+      "gate": ".github/workflows/validate.yml"
+    }
+  },
+  "history": {
+    "observations": [
+      {
+        "id": "validate-46415950120",
+        "kind": "historical-index",
+        "material_sha": "34cd305bec95ff6de2065aa127550796dce22906",
+        "provenance": "declared",
+        "pytest_seconds": 417.57,
+        "source": "https://github.com/crgasparoto-br/skill/actions/runs/46415950120",
+        "subtests": 58,
+        "tests": 3689,
+        "workflow_seconds": 491
+      },
+      {
+        "id": "run-46339077927",
+        "kind": "historical-index",
+        "material_sha": "40bb54dd257b8f3732b4e252e57d46875491790e",
+        "provenance": "declared",
+        "pytest_seconds": 393.92,
+        "source": "https://github.com/crgasparoto-br/skill/actions/runs/46339077927",
+        "tests": 3668
+      },
+      {
+        "id": "run-46252397976",
+        "kind": "historical-index",
+        "material_sha": "b37dd1b0951b3c698c4cdd6d397d06c0539b8604",
+        "provenance": "declared",
+        "pytest_seconds": 372.58,
+        "source": "https://github.com/crgasparoto-br/skill/actions/runs/46252397976",
+        "tests": 3654
+      },
+      {
+        "id": "pr-234-junit-15375211195",
+        "kind": "historical-index",
+        "material_sha": "0d5cde421834c14e19a49ce7663b9933e0dc926f",
+        "note": "material HEAD com árvore Git igual à develop@34cd305 e identidade de commit distinta",
+        "provenance": "declared",
+        "source": "https://github.com/crgasparoto-br/skill/actions/runs/46411288673/artifacts/15375211195",
+        "tree_equal_to": "34cd305bec95ff6de2065aa127550796dce22906"
+      },
+      {
+        "develop_sha": "c88cc476c82527ca6fd272203a986ce0ab4b506d",
+        "exclusive_commits": "45/27",
+        "id": "snapshot-2026-11-30",
+        "kind": "snapshot-index",
+        "main_sha": "e31a931c14dcad6f0ffdc023cd0902000b381444",
+        "merge_base_sha": "934990da6947db3375a1dcdc364d60ddfec8effc",
+        "note": "inventário de planejamento; a comparação histórica 39/27 é preservada como observação distinta",
+        "provenance": "declared",
+        "source": "https://github.com/crgasparoto-br/skill/compare/main...develop"
+      }
+    ],
+    "reason": "índice histórico, não benchmark nem coorte medida",
+    "status": "declared"
+  },
+  "identity": {
+    "base_ref": "develop",
+    "base_sha": "55109d288d75f10f953846369fdf18212f19a570",
+    "cohort": "ci-baseline-245",
+    "command": "python -m pytest -q --junitxml=junit.xml",
+    "environment": {
+      "os": "linux-aarch64",
+      "python": "3.12.3",
+      "runner": "github-hosted"
+    },
+    "head_sha": null,
+    "merge_preview_sha": null,
+    "provenance": "observed",
+    "repository": "crgasparoto-br/skill",
+    "schema_version": 1,
+    "subject_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+    "tree_sha": "79c5ae7d477d137c462ca48db176deebc2004a98",
+    "wall_seconds": null,
+    "workflow": {
+      "attempt": 1,
+      "run_id": 1
+    }
+  },
+  "mcp_suite": {
+    "reason": "workflow cita MCP; suíte específica não é executada pelo pytest",
+    "status": "declared",
+    "workflows": [
+      ".github/workflows/dot-ci-advisory.yml",
+      ".github/workflows/github-audit-mcp-lock.yml",
+      ".github/workflows/github-audit-mcp.yml",
+      ".github/workflows/session-review.yml",
+      ".github/workflows/solo-audit-attestation.yml"
+    ]
+  },
+  "reconciliation": {
+    "entries": [
+      {
+        "evidence": [
+          "entregar-issue/references/controller-baseline-controls.json",
+          "entregar-issue/tests/test_controller_baseline.py"
+        ],
+        "issue": 112,
+        "note": "o mapeamento cobre os controles que governam esta baseline; a governança completa da suíte permanece escopo da #112",
+        "relevance": "mapeia os testes de recusa da baseline a risco e oráculo, com o resultado de execução lido do JUnit",
+        "status": "covered",
+        "title": "governança de testes (GROUND-TEST-001)"
+      },
+      {
+        "evidence": [
+          "entregar-issue/scripts/report_controller_baseline.py",
+          "entregar-issue/tests/test_controller_baseline.py",
+          "entregar-issue/references/controller-baseline-controls.json"
+        ],
+        "issue": 241,
+        "note": "a pré-validação é o próprio caminho de recusa do relatório: nada é publicado quando a amostra não fecha",
+        "relevance": "o relatório confere digest, totais e IDs do JUnit, o orçamento de contexto do pacote e a execução dos controles antes de publicar",
+        "status": "covered",
+        "title": "Pré-validar pacote, JUnit e matriz de evidências antes da auditoria independente"
+      },
+      {
+        "evidence": [
+          "entregar-issue/scripts/report_controller_baseline.py",
+          "entregar-issue/tests/test_controller_baseline.py"
+        ],
+        "issue": 179,
+        "note": "checkout_binding compara HEAD/tree com a identidade e recusa divergência; não há alegação de fidelidade de caminho a corrigir",
+        "relevance": "a baseline não usa o check benchmark-path-fidelity: a identidade do material é conferida por SHA e tree do checkout, não por caminho",
+        "status": "not-applicable",
+        "title": "evitar benchmark-path-fidelity falso positivo para baseline Git e candidato visual"
+      }
+    ],
+    "status": "declared"
+  },
+  "report": "controller-baseline",
+  "schema_version": 1,
+  "suite": {
+    "cases": 4133,
+    "cases_without_time": 0,
+    "counts": {
+      "errors": 0,
+      "failures": 0,
+      "passed": 4132,
+      "skipped": 1,
+      "tests": 4133
+    },
+    "declared_tests": 4209,
+    "hotspots": [
+      {
+        "id": "tests.test_eval_harness::test_closed_provider_streams_still_kill_running_process",
+        "module": "tests.test_eval_harness",
+        "seconds": 57.144
+      },
+      {
+        "id": "tests.test_eval_harness::test_timeout_kills_descendant_after_provider_leader_exits",
+        "module": "tests.test_eval_harness",
+        "seconds": 57.112
+      },
+      {
+        "id": "higienizar-repositorio.tests.test_hygiene_profile::test_repository_tree_passes_the_gate",
+        "module": "higienizar-repositorio.tests.test_hygiene_profile",
+        "seconds": 29.476
+      },
+      {
+        "id": "higienizar-repositorio.tests.test_hygiene_profile::test_generator_partial_write_leaves_no_work_item",
+        "module": "higienizar-repositorio.tests.test_hygiene_profile",
+        "seconds": 15.039
+      },
+      {
+        "id": "higienizar-repositorio.tests.test_hygiene_profile::test_repository_work_items_match_the_scan",
+        "module": "higienizar-repositorio.tests.test_hygiene_profile",
+        "seconds": 14.816
+      },
+      {
+        "id": "higienizar-repositorio.tests.test_hygiene_profile::test_generator_refuses_output_that_cannot_be_created",
+        "module": "higienizar-repositorio.tests.test_hygiene_profile",
+        "seconds": 14.551
+      },
+      {
+        "id": "tests.test_eval_harness::test_provider_stdout_is_reassembled_incrementally",
+        "module": "tests.test_eval_harness",
+        "seconds": 10.604
+      },
+      {
+        "id": "entregar-issue.tests.test_handoff_postcondition::test_official_critical_postcondition_replays_historical_gate_before_final_handoff[first-escape]",
+        "module": "entregar-issue.tests.test_handoff_postcondition",
+        "seconds": 5.276
+      },
+      {
+        "id": "entregar-issue.tests.test_handoff_postcondition::test_official_critical_postcondition_replays_historical_gate_before_final_handoff[previous-snapshot]",
+        "module": "entregar-issue.tests.test_handoff_postcondition",
+        "seconds": 4.048
+      },
+      {
+        "id": "entregar-issue.tests.test_publish_actions_handoff::test_first_critical_reaudit_handoff_proves_material_parent_absence[critical-targeted]",
+        "module": "entregar-issue.tests.test_publish_actions_handoff",
+        "seconds": 3.479
+      }
+    ],
+    "modules": [
+      {
+        "cases": 114,
+        "module": "tests.test_eval_harness",
+        "seconds": 136.752,
+        "share": 0.2857,
+        "without_time": 0
+      },
+      {
+        "cases": 224,
+        "module": "higienizar-repositorio.tests.test_hygiene_profile",
+        "seconds": 82.763,
+        "share": 0.1729,
+        "without_time": 0
+      },
+      {
+        "cases": 19,
+        "module": "entregar-issue.tests.test_handoff_postcondition",
+        "seconds": 59.476,
+        "share": 0.1242,
+        "without_time": 0
+      },
+      {
+        "cases": 88,
+        "module": "entregar-issue.tests.test_publish_actions_handoff",
+        "seconds": 50.821,
+        "share": 0.1062,
+        "without_time": 0
+      },
+      {
+        "cases": 47,
+        "module": "entregar-issue.tests.test_codebase_grounding",
+        "seconds": 30.271,
+        "share": 0.0632,
+        "without_time": 0
+      },
+      {
+        "cases": 27,
+        "module": "entregar-issue.tests.test_bind_grounding_execution",
+        "seconds": 8.856,
+        "share": 0.0185,
+        "without_time": 0
+      },
+      {
+        "cases": 16,
+        "module": "entregar-issue.tests.test_handoff_certificate_contract",
+        "seconds": 8.368,
+        "share": 0.0175,
+        "without_time": 0
+      },
+      {
+        "cases": 15,
+        "module": "entregar-issue.tests.test_canonical_rejection_terminal",
+        "seconds": 7.787,
+        "share": 0.0163,
+        "without_time": 0
+      },
+      {
+        "cases": 73,
+        "module": "tests.test_main_evidence_isolation",
+        "seconds": 6.947,
+        "share": 0.0145,
+        "without_time": 0
+      },
+      {
+        "cases": 22,
+        "module": "entregar-issue.tests.test_canonical_rejection_compatibility",
+        "seconds": 5.14,
+        "share": 0.0107,
+        "without_time": 0
+      },
+      {
+        "cases": 36,
+        "module": "entregar-issue.tests.test_handoff_postcondition_records",
+        "seconds": 4.867,
+        "share": 0.0102,
+        "without_time": 0
+      },
+      {
+        "cases": 21,
+        "module": "auditar-issue.tests.test_controller_audit_result",
+        "seconds": 4.379,
+        "share": 0.0091,
+        "without_time": 0
+      },
+      {
+        "cases": 12,
+        "module": "entregar-issue.tests.test_canonical_rejection_anchor",
+        "seconds": 4.336,
+        "share": 0.0091,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "auditar-issue.tests.test_external_audit",
+        "seconds": 4.175,
+        "share": 0.0087,
+        "without_time": 0
+      },
+      {
+        "cases": 53,
+        "module": "entregar-issue.tests.test_produce_actions_handoff_evidence",
+        "seconds": 3.295,
+        "share": 0.0069,
+        "without_time": 0
+      },
+      {
+        "cases": 51,
+        "module": "tests.test_lint_gate",
+        "seconds": 3.215,
+        "share": 0.0067,
+        "without_time": 0
+      },
+      {
+        "cases": 27,
+        "module": "entregar-issue.tests.test_terminal_handoff_contract",
+        "seconds": 3.185,
+        "share": 0.0067,
+        "without_time": 0
+      },
+      {
+        "cases": 30,
+        "module": "entregar-issue.tests.test_certificate_postcondition_replay",
+        "seconds": 3.085,
+        "share": 0.0064,
+        "without_time": 0
+      },
+      {
+        "cases": 14,
+        "module": "entregar-issue.tests.test_benchmark_validator_cli_regression",
+        "seconds": 2.502,
+        "share": 0.0052,
+        "without_time": 0
+      },
+      {
+        "cases": 20,
+        "module": "entregar-issue.tests.test_code_growth",
+        "seconds": 2.26,
+        "share": 0.0047,
+        "without_time": 0
+      },
+      {
+        "cases": 19,
+        "module": "tests.test_audit_completeness_gate",
+        "seconds": 2.234,
+        "share": 0.0047,
+        "without_time": 0
+      },
+      {
+        "cases": 10,
+        "module": "auditar-issue.tests.test_certified_delivery_preflight",
+        "seconds": 2.195,
+        "share": 0.0046,
+        "without_time": 0
+      },
+      {
+        "cases": 23,
+        "module": "entregar-issue.tests.test_resolve_trusted_audit_transport",
+        "seconds": 2.191,
+        "share": 0.0046,
+        "without_time": 0
+      },
+      {
+        "cases": 215,
+        "module": "tests.test_auditor_registry_policy",
+        "seconds": 2.037,
+        "share": 0.0043,
+        "without_time": 0
+      },
+      {
+        "cases": 19,
+        "module": "entregar-issue.tests.test_audit_escape_prevention_contract",
+        "seconds": 1.736,
+        "share": 0.0036,
+        "without_time": 0
+      },
+      {
+        "cases": 11,
+        "module": "entregar-issue.tests.test_cross_surface_saturation",
+        "seconds": 1.68,
+        "share": 0.0035,
+        "without_time": 0
+      },
+      {
+        "cases": 16,
+        "module": "entregar-issue.tests.test_delivery_saturation_regression",
+        "seconds": 1.603,
+        "share": 0.0033,
+        "without_time": 0
+      },
+      {
+        "cases": 58,
+        "module": "entregar-issue.tests.test_runner_grounding_execution",
+        "seconds": 1.554,
+        "share": 0.0032,
+        "without_time": 0
+      },
+      {
+        "cases": 23,
+        "module": "auditar-issue.tests.test_connector_preflight",
+        "seconds": 1.54,
+        "share": 0.0032,
+        "without_time": 0
+      },
+      {
+        "cases": 72,
+        "module": "tests.test_versioning",
+        "seconds": 1.391,
+        "share": 0.0029,
+        "without_time": 0
+      },
+      {
+        "cases": 13,
+        "module": "entregar-issue.tests.test_requirement_attack_saturation",
+        "seconds": 1.315,
+        "share": 0.0027,
+        "without_time": 0
+      },
+      {
+        "cases": 37,
+        "module": "entregar-issue.tests.test_first_audit_escape_bootstrap",
+        "seconds": 1.261,
+        "share": 0.0026,
+        "without_time": 0
+      },
+      {
+        "cases": 12,
+        "module": "entregar-issue.tests.test_skill_genericity",
+        "seconds": 1.23,
+        "share": 0.0026,
+        "without_time": 0
+      },
+      {
+        "cases": 20,
+        "module": "entregar-issue.tests.test_evidence_source_locations",
+        "seconds": 1.166,
+        "share": 0.0024,
+        "without_time": 0
+      },
+      {
+        "cases": 12,
+        "module": "tests.test_restore_ci_git_bundle",
+        "seconds": 1.06,
+        "share": 0.0022,
+        "without_time": 0
+      },
+      {
+        "cases": 186,
+        "module": "tests.test_verify_solo_audit_attestation",
+        "seconds": 1.035,
+        "share": 0.0022,
+        "without_time": 0
+      },
+      {
+        "cases": 49,
+        "module": "tests.test_session_review_workflows",
+        "seconds": 1.028,
+        "share": 0.0021,
+        "without_time": 0
+      },
+      {
+        "cases": 12,
+        "module": "tests.test_session_review_dossier",
+        "seconds": 0.964,
+        "share": 0.002,
+        "without_time": 0
+      },
+      {
+        "cases": 8,
+        "module": "auditar-issue.tests.test_reaudit_readiness_contract",
+        "seconds": 0.961,
+        "share": 0.002,
+        "without_time": 0
+      },
+      {
+        "cases": 10,
+        "module": "entregar-issue.tests.test_delivery_target_binding",
+        "seconds": 0.846,
+        "share": 0.0018,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "entregar-issue.tests.test_canonical_path_escape",
+        "seconds": 0.81,
+        "share": 0.0017,
+        "without_time": 0
+      },
+      {
+        "cases": 533,
+        "module": "tests.test_audit_verdict_header",
+        "seconds": 0.8,
+        "share": 0.0017,
+        "without_time": 0
+      },
+      {
+        "cases": 56,
+        "module": "tests.test_session_certificate_event",
+        "seconds": 0.704,
+        "share": 0.0015,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "entregar-issue.tests.test_controller_context",
+        "seconds": 0.632,
+        "share": 0.0013,
+        "without_time": 0
+      },
+      {
+        "cases": 166,
+        "module": "tests.test_release_handoff",
+        "seconds": 0.618,
+        "share": 0.0013,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "corrigir-ci.tests.test_delivery_recovery_envelope_contract",
+        "seconds": 0.602,
+        "share": 0.0013,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_specification_closure_pipeline",
+        "seconds": 0.521,
+        "share": 0.0011,
+        "without_time": 0
+      },
+      {
+        "cases": 24,
+        "module": "tests.test_main_native_session_route",
+        "seconds": 0.519,
+        "share": 0.0011,
+        "without_time": 0
+      },
+      {
+        "cases": 183,
+        "module": "tests.test_dependency_locks",
+        "seconds": 0.514,
+        "share": 0.0011,
+        "without_time": 0
+      },
+      {
+        "cases": 9,
+        "module": "entregar-issue.tests.test_handoff_recovery_classifier",
+        "seconds": 0.498,
+        "share": 0.001,
+        "without_time": 0
+      },
+      {
+        "cases": 49,
+        "module": "entregar-issue.tests.test_controller_baseline",
+        "seconds": 0.469,
+        "share": 0.001,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "entregar-issue.tests.test_retention_coverage_contract",
+        "seconds": 0.463,
+        "share": 0.001,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "tests.test_reachability",
+        "seconds": 0.446,
+        "share": 0.0009,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "auditar-issue.tests.test_large_artifact_consumption",
+        "seconds": 0.434,
+        "share": 0.0009,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "auditar-issue.tests.test_evidence_profile_preflight",
+        "seconds": 0.407,
+        "share": 0.0009,
+        "without_time": 0
+      },
+      {
+        "cases": 117,
+        "module": "entregar-issue.tests.test_issue_acceptance_criteria_reconciliation",
+        "seconds": 0.381,
+        "share": 0.0008,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "auditar-issue.tests.test_issue_local_scope_contract",
+        "seconds": 0.378,
+        "share": 0.0008,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "entregar-issue.tests.test_quantitative_evidence_freshness",
+        "seconds": 0.355,
+        "share": 0.0007,
+        "without_time": 0
+      },
+      {
+        "cases": 121,
+        "module": "tests.test_session_review_runner",
+        "seconds": 0.325,
+        "share": 0.0007,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "entregar-issue.tests.test_composition_contract",
+        "seconds": 0.308,
+        "share": 0.0006,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "entregar-issue.tests.test_result_only_pr_recovery",
+        "seconds": 0.308,
+        "share": 0.0006,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "auditar-issue.tests.test_audit_remediation_gate_replay",
+        "seconds": 0.303,
+        "share": 0.0006,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_audit_remediation_gate_replay",
+        "seconds": 0.301,
+        "share": 0.0006,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "entregar-issue.tests.test_atomic_obligation_saturation",
+        "seconds": 0.297,
+        "share": 0.0006,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "entregar-issue.tests.test_learning_generalization",
+        "seconds": 0.294,
+        "share": 0.0006,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "auditar-issue.tests.test_delivery_saturation_preflight",
+        "seconds": 0.288,
+        "share": 0.0006,
+        "without_time": 0
+      },
+      {
+        "cases": 43,
+        "module": "tests.test_dot_ci_advisory",
+        "seconds": 0.284,
+        "share": 0.0006,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "corrigir-ci.tests.test_ci_terminal_state_guard",
+        "seconds": 0.266,
+        "share": 0.0006,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "entregar-issue.tests.test_controller_performance_contract",
+        "seconds": 0.245,
+        "share": 0.0005,
+        "without_time": 0
+      },
+      {
+        "cases": 66,
+        "module": "tests.test_validation_parity",
+        "seconds": 0.234,
+        "share": 0.0005,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "entregar-issue.tests.test_validate_delivery_completion",
+        "seconds": 0.232,
+        "share": 0.0005,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "tests.test_package_chatgpt_skill",
+        "seconds": 0.216,
+        "share": 0.0005,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "auditar-issue.tests.test_handoff_base_origin",
+        "seconds": 0.211,
+        "share": 0.0004,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "entregar-issue.tests.test_independent_rejection_closure",
+        "seconds": 0.21,
+        "share": 0.0004,
+        "without_time": 0
+      },
+      {
+        "cases": 11,
+        "module": "tests.test_v030_002_cases",
+        "seconds": 0.198,
+        "share": 0.0004,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "corrigir-ci.tests.test_handoff_target_binding_guard",
+        "seconds": 0.191,
+        "share": 0.0004,
+        "without_time": 0
+      },
+      {
+        "cases": 14,
+        "module": "entregar-issue.tests.test_runtime_graph",
+        "seconds": 0.179,
+        "share": 0.0004,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "auditar-issue.tests.test_audit_transport_native_contract",
+        "seconds": 0.173,
+        "share": 0.0004,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "auditar-issue.tests.test_handoff_recovery_scope",
+        "seconds": 0.15,
+        "share": 0.0003,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "tests.test_risk_saturation_target_binding",
+        "seconds": 0.145,
+        "share": 0.0003,
+        "without_time": 0
+      },
+      {
+        "cases": 11,
+        "module": "tests.test_review_packet_preflight",
+        "seconds": 0.137,
+        "share": 0.0003,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "auditar-issue.tests.test_rejection_continuity",
+        "seconds": 0.13,
+        "share": 0.0003,
+        "without_time": 0
+      },
+      {
+        "cases": 14,
+        "module": "entregar-issue.tests.test_deterministic_planning",
+        "seconds": 0.13,
+        "share": 0.0003,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "entregar-issue.tests.test_delivery_native_audit_contract",
+        "seconds": 0.128,
+        "share": 0.0003,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_issue_pr_scope_identity",
+        "seconds": 0.119,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "auditar-issue.tests.test_normative_section_coverage",
+        "seconds": 0.118,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "entregar-issue.tests.test_finalize_after_ci_contract",
+        "seconds": 0.08,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 38,
+        "module": "entregar-issue.tests.test_prepare_actions_handoff",
+        "seconds": 0.08,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "entregar-issue.tests.test_benchmark_source_context",
+        "seconds": 0.077,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "auditar-issue.tests.test_rejection_identity_contract",
+        "seconds": 0.074,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 73,
+        "module": "tests.test_external_homologation",
+        "seconds": 0.072,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "entregar-issue.tests.test_ecosystem_contracts",
+        "seconds": 0.071,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 24,
+        "module": "entregar-issue.tests.test_require_actions_handoff_certificate",
+        "seconds": 0.068,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 31,
+        "module": "entregar-issue.tests.test_validate_native_actions_evidence",
+        "seconds": 0.068,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 14,
+        "module": "tests.test_catalog_governance",
+        "seconds": 0.065,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "tests.test_native_audit_workflows",
+        "seconds": 0.065,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_run_attested_gate",
+        "seconds": 0.055,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 16,
+        "module": "tests.test_reference_indexes",
+        "seconds": 0.053,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 70,
+        "module": "tests.test_session_review",
+        "seconds": 0.053,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 53,
+        "module": "tests.test_session_review_parity_dispatch",
+        "seconds": 0.053,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_merge_audit_escape_patterns",
+        "seconds": 0.051,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 7,
+        "module": "tests.test_platform_adapters",
+        "seconds": 0.048,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 16,
+        "module": "tests.test_context_budget",
+        "seconds": 0.047,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 12,
+        "module": "tests.test_issue_templates",
+        "seconds": 0.041,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 21,
+        "module": "entregar-issue.tests.test_handoff_merge_preview",
+        "seconds": 0.039,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_node_test_execution_reporter",
+        "seconds": 0.038,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 91,
+        "module": "tests.test_verify_independent_pr_audit",
+        "seconds": 0.036,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 40,
+        "module": "design-interface.tests.test_design_system_resolution",
+        "seconds": 0.033,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 53,
+        "module": "tests.test_plan_session_ruleset_m2",
+        "seconds": 0.03,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_publisher_git_evidence_boundary",
+        "seconds": 0.028,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 11,
+        "module": "tests.test_external_homologation_documentation",
+        "seconds": 0.028,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "tests.test_solo_audit_attestation_workflow",
+        "seconds": 0.026,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "tests.test_authenticated_mixed_session",
+        "seconds": 0.024,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "tests.test_semantic_saturation_domain_neutral",
+        "seconds": 0.017,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 24,
+        "module": "tests.test_configurar_ruleset",
+        "seconds": 0.016,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 20,
+        "module": "tests.test_technical_artifact_origin",
+        "seconds": 0.016,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "entregar-issue.tests.test_post_ci_refreeze_contract",
+        "seconds": 0.012,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "entregar-issue.tests.test_large_artifact_transport",
+        "seconds": 0.011,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 7,
+        "module": "auditar-issue.tests.test_report_order_contract",
+        "seconds": 0.007,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "entregar-issue.tests.test_build_test_candidate_index",
+        "seconds": 0.006,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "entregar-issue.tests.test_vitest_execution_reports",
+        "seconds": 0.006,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 10,
+        "module": "entregar-issue.tests.test_runner_grounding_provenance",
+        "seconds": 0.005,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "auditar-issue.tests.test_controller_mode_contract",
+        "seconds": 0.004,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "auditar-issue.tests.test_audit_escape_feedback",
+        "seconds": 0.002,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "auditar-issue.tests.test_result_only_handoff_contract",
+        "seconds": 0.002,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "corrigir-ci.tests.test_controller_separation_contract",
+        "seconds": 0.002,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_controller_github_actions_policy",
+        "seconds": 0.002,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "entregar-issue.tests.test_performance_critical_path_contract",
+        "seconds": 0.002,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_shift_left_audit_contract",
+        "seconds": 0.002,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_single_invocation_controller",
+        "seconds": 0.002,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "tests.test_review_context_origin",
+        "seconds": 0.002,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "auditar-issue.tests.test_code_growth_audit_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "auditar-issue.tests.test_contract_manifest_consistency",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "auditar-issue.tests.test_documentation_semantic_drift_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "auditar-issue.tests.test_input_parser_audit_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "auditar-issue.tests.test_public_boundary_escape_controls",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "corrigir-ci.tests.test_handoff_recertification_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "design-interface.tests.test_contract_sync",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "documentacao-repositorio.tests.test_delivery_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_audit_escape_closure_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "entregar-issue.tests.test_ci_autopilot_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_connector_only_handoff_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 7,
+        "module": "entregar-issue.tests.test_delivery_efficiency_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_documentation_semantic_drift_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_evidence_effect_scope_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_input_parser_skill_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_original_pr_preservation_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "entregar-issue.tests.test_throughput_quality_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "fluxos-conversacionais.tests.test_delivery_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "revisar-issue.tests.test_delivery_contract",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 9,
+        "module": "tests.test_authenticated_runner_git_snapshot",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 31,
+        "module": "tests.test_verify_web_external_audit",
+        "seconds": 0.001,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "auditar-issue.tests.test_gate_preflight_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "auditar-issue.tests.test_provenance_noop_evidence_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "auditar-issue.tests.test_provider_call_and_secret_audit_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "auditar-issue.tests.test_runtime_resource_resolution_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "auditar-issue.tests.test_targeted_remediation_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "corrigir-ci.tests.test_ci_ownership_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "design-interface.tests.test_audience_semantics",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "design-interface.tests.test_controller_resume_hints_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "documentacao-repositorio.tests.test_controller_resume_hints_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "documentacao-repositorio.tests.test_semantic_transition_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_ci_ownership_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "entregar-issue.tests.test_independent_rejection_handoff_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_internal_delegation_ownership",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_provenance_noop_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "entregar-issue.tests.test_provider_call_governance_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_public_boundary_high_risk_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "entregar-issue.tests.test_risk_inference_lexical_precision",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "entregar-issue.tests.test_universal_post_write_handoff_guard",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_untrusted_input_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "entregar-issue.tests.test_validate_delivery_obligations",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 11,
+        "module": "entregar-issue.tests.test_validate_finding_completion",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "fluxos-conversacionais.tests.test_controller_resume_hints_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "fluxos-conversacionais.tests.test_restart_idempotency_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "revisar-issue.tests.test_controller_resume_hints_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "revisar-issue.tests.test_invariant_taxonomy",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      }
+    ],
+    "subtests_declared": null,
+    "sum_case_seconds": 478.718
+  },
+  "unknowns": [
+    "budget-unknown:audit",
+    "budget-unknown:correction",
+    "budget-unknown:review",
+    "declared-tests-above-cases: 76 declarados a mais sem recibo de subtestes",
+    "flow-identity: fixture de modelo sem SHA do material",
+    "flow-observation: cenários são fixture, não sessão real",
+    "merge-preview: merge preview não declarado; HEAD e merge SHA não são equivalentes por presunção",
+    "subtest-identity: subtestes sem contagem própria no recibo de fatos",
+    "wall_comparison: tempo de parede não instrumentado"
+  ],
+  "wall_comparison": {
+    "reason": "tempo de parede não instrumentado",
+    "status": "UNKNOWN"
+  },
+  "workflows": [
+    {
+      "authority": {
+        "permissions": {
+          "contents": "read",
+          "issues": "read",
+          "pull-requests": "read"
+        }
+      },
+      "command": "python -m pytest -vv --junitxml=\"$EVIDENCE_DIR/pytest-exact-head.xml\"",
+      "gate": false,
+      "isolation": {
+        "container": false,
+        "container_image": null,
+        "runs_on": "UNKNOWN"
+      },
+      "job": "collect",
+      "junit_configured": true,
+      "kind": "direct",
+      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "merge_preview_sha": null,
+      "ownership": "handoff",
+      "purpose": "coleta de evidência de handoff com pytest exato no HEAD via workflow reutilizável",
+      "runner": "pytest",
+      "step": "with.test-command",
+      "triggers": [
+        "pull_request"
+      ],
+      "workflow": ".github/workflows/handoff-evidence.yml",
+      "workflow_sha256": "sha256:f47392ce7b906ed527cd4aea92b4ae9e42753d21c12febec822a068e0704504f"
+    },
+    {
+      "authority": {
+        "permissions": {
+          "contents": "read",
+          "issues": "read",
+          "pull-requests": "read"
+        }
+      },
+      "command": "set -euo pipefail trusted=\"$GITHUB_WORKSPACE/trusted-main-tooling\" test \"$(git -C \"$trusted\" rev-parse HEAD)\" = \"$BASE_SHA\" locks=\"$RUNNER_TEMP/main-locks\" wheels=\"$RUNNER_TEMP/main-wheels\" mkdir -p \"$locks/entregar-issue\" \"$locks/auditar-issue\" \"$wheels\" for file in requirements.lock.txt entregar-issue/requirements-dev.lock.txt auditar-issue/requirements-dev.lock.txt; do cp -- \"$trusted/$file\" \"$locks/$file\" done python -m pip --isolated download --require-hashes --only-binary=:all: --dest \"$wheels\" \\ -r \"$locks/requirements.lock.txt\" -r \"$locks/entregar-issue/requirements-dev.lock.txt\" \\ -r \"$locks/auditar-issue/requirements-dev.lock.txt\" image=$(python -I -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])[\"IMAGE\"])' \"$trusted/scripts/run_main_evidence_tests.py\") /usr/bin/docker pull --platform linux/amd64 \"$image\"",
+      "gate": false,
+      "isolation": {
+        "container": false,
+        "container_image": null,
+        "runs_on": "ubuntu-24.04"
+      },
+      "job": "collect",
+      "junit_configured": false,
+      "kind": "indirect",
+      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "merge_preview_sha": null,
+      "ownership": "main-native-evidence",
+      "purpose": "coletor protegido de evidência nativa da main, com pytest isolado em container",
+      "runner": "isolated-pytest-collector",
+      "step": "Stage wheels only from protected base locks and pull pinned runtime",
+      "triggers": [
+        "pull_request"
+      ],
+      "workflow": ".github/workflows/main-native-evidence.yml",
+      "workflow_sha256": "sha256:2a9985135babf0050873e42c24f70bd691efaf46062ea544301f9eb41c059a7e"
+    },
+    {
+      "authority": {
+        "permissions": {
+          "contents": "read",
+          "issues": "read",
+          "pull-requests": "read"
+        }
+      },
+      "command": "set -euo pipefail test \"$(git -C material rev-parse HEAD)\" = \"$MATERIAL_SHA\" python -I \"$GITHUB_WORKSPACE/trusted-main-tooling/scripts/run_main_evidence_tests.py\" \\ --material material --locks \"$RUNNER_TEMP/main-locks\" --wheelhouse \"$RUNNER_TEMP/main-wheels\" \\ --evidence \"$EVIDENCE_DIR\" --head \"$MATERIAL_SHA\"",
+      "gate": false,
+      "isolation": {
+        "container": false,
+        "container_image": null,
+        "runs_on": "ubuntu-24.04"
+      },
+      "job": "collect",
+      "junit_configured": false,
+      "kind": "indirect",
+      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "merge_preview_sha": null,
+      "ownership": "main-native-evidence",
+      "purpose": "coletor protegido de evidência nativa da main, com pytest isolado em container",
+      "runner": "isolated-pytest-collector",
+      "step": "Run exact material tests in isolated no-network runtime",
+      "triggers": [
+        "pull_request"
+      ],
+      "workflow": ".github/workflows/main-native-evidence.yml",
+      "workflow_sha256": "sha256:2a9985135babf0050873e42c24f70bd691efaf46062ea544301f9eb41c059a7e"
+    },
+    {
+      "authority": {
+        "permissions": {
+          "contents": "read",
+          "issues": "read",
+          "pull-requests": "read"
+        }
+      },
+      "command": "set -euo pipefail scripts=\"$GITHUB_WORKSPACE/trusted-main-tooling/entregar-issue/scripts\" command=$(python -I -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])[\"TEST_COMMAND\"])' \"$GITHUB_WORKSPACE/trusted-main-tooling/scripts/run_main_evidence_tests.py\") python \"$scripts/prepare_actions_handoff.py\" --phase record-tests --root material --out \"$EVIDENCE_DIR\" \\ --test-command \"$command\" --exit-code 0 python \"$scripts/build_test_candidate_index.py\" --junit \"$EVIDENCE_DIR/pytest-exact-head.xml\" \\ --head-sha \"$MATERIAL_SHA\" --out \"$EVIDENCE_DIR/test-candidate-index.json\"",
+      "gate": false,
+      "isolation": {
+        "container": false,
+        "container_image": null,
+        "runs_on": "ubuntu-24.04"
+      },
+      "job": "collect",
+      "junit_configured": false,
+      "kind": "indirect",
+      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "merge_preview_sha": null,
+      "ownership": "main-native-evidence",
+      "purpose": "coletor protegido de evidência nativa da main, com pytest isolado em container",
+      "runner": "isolated-pytest-collector",
+      "step": "Record technical test facts and candidate controls",
+      "triggers": [
+        "pull_request"
+      ],
+      "workflow": ".github/workflows/main-native-evidence.yml",
+      "workflow_sha256": "sha256:2a9985135babf0050873e42c24f70bd691efaf46062ea544301f9eb41c059a7e"
+    },
+    {
+      "authority": {
+        "permissions": {
+          "contents": "read",
+          "issues": "read",
+          "pull-requests": "read"
+        }
+      },
+      "command": "set -euo pipefail test \"$(git -C trusted-main-validator rev-parse HEAD)\" = \"$BASE_SHA\" python -I \"$GITHUB_WORKSPACE/trusted-main-validator/scripts/run_main_evidence_tests.py\" \\ --verify --head \"$MATERIAL_SHA\" --evidence \"$RUNNER_TEMP/main-native-evidence\" python \"$GITHUB_WORKSPACE/trusted-main-validator/entregar-issue/scripts/validate_native_actions_evidence.py\" \\ --root material --event \"$GITHUB_EVENT_PATH\" --base-ref main --evidence-dir \"$RUNNER_TEMP/main-native-evidence\"",
+      "gate": false,
+      "isolation": {
+        "container": false,
+        "container_image": null,
+        "runs_on": "ubuntu-24.04"
+      },
+      "job": "verify",
+      "junit_configured": false,
+      "kind": "indirect",
+      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "merge_preview_sha": null,
+      "ownership": "main-native-evidence",
+      "purpose": "coletor protegido de evidência nativa da main, com pytest isolado em container",
+      "runner": "isolated-pytest-collector",
+      "step": "Verify authenticated exact-main evidence, without approving",
+      "triggers": [
+        "pull_request"
+      ],
+      "workflow": ".github/workflows/main-native-evidence.yml",
+      "workflow_sha256": "sha256:2a9985135babf0050873e42c24f70bd691efaf46062ea544301f9eb41c059a7e"
+    },
+    {
+      "authority": {
+        "permissions": {
+          "contents": "read",
+          "issues": "read",
+          "pull-requests": "read"
+        }
+      },
+      "command": "pytest (texto declarado)",
+      "gate": false,
+      "isolation": {
+        "container": false,
+        "container_image": null,
+        "runs_on": "UNKNOWN"
+      },
+      "job": "workflow-level",
+      "junit_configured": true,
+      "kind": "declared",
+      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "merge_preview_sha": null,
+      "ownership": "handoff",
+      "purpose": "workflow reutilizável que executa o comando de teste declarado e publica JUnit de evidência",
+      "runner": "pytest",
+      "step": "texto do workflow",
+      "triggers": [
+        "workflow_call"
+      ],
+      "workflow": ".github/workflows/reusable-handoff.yml",
+      "workflow_sha256": "sha256:7dcbec8378a18925a23e0ff2e31609139a257a2debb1e2c079574d46c61c8665"
+    },
+    {
+      "authority": {
+        "permissions": {
+          "contents": "read"
+        }
+      },
+      "command": "pytest (texto declarado)",
+      "gate": true,
+      "isolation": {
+        "container": false,
+        "container_image": null,
+        "runs_on": "UNKNOWN"
+      },
+      "job": "workflow-level",
+      "junit_configured": false,
+      "kind": "declared",
+      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "merge_preview_sha": null,
+      "ownership": "validate",
+      "purpose": "validação oficial em push e pull_request: catálogo, contratos, docs, higiene, reachability, budget, lint e suíte",
+      "runner": "pytest",
+      "step": "texto do workflow",
+      "triggers": [
+        "pull_request",
+        "push"
+      ],
+      "workflow": ".github/workflows/validate.yml",
+      "workflow_sha256": "sha256:1029c927c97983dc482609c187ff944f8384d95a8c256e19e458cc98a3d937dd"
+    }
+  ]
+}

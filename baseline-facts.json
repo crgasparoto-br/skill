@@ -1,0 +1,9 @@
+{
+  "subject_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+  "junit_sha256": "ba173323c4aa56fd930bf15e0abb96283399fa698712ab792cda530f18d89d22",
+  "command": "python -m pytest -q --junitxml=junit.xml",
+  "exit_code": 0,
+  "pytest_seconds": null,
+  "run_id": 1,
+  "attempt": 1
+}

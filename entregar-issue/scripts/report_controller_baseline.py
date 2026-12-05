@@ -64,7 +64,7 @@ RECONCILIATION_STATUSES = {"covered", "partial", "not-applicable", "deferred"}
 # Candidatos de custo nomeados pela auditoria da rodada 2: a medição só existe quando o
 # módulo correspondente aparece no JUnit; ausência é UNKNOWN, nunca zero.
 CANDIDATES = (
-    ("eval-harness", "evals"),
+    ("eval-harness", "eval_harness"),
     ("hygiene", "hygiene"),
     ("semantic-mutation-saturation", "semantic_mutation"),
     ("handoff-postcondition", "handoff"),
@@ -292,7 +292,13 @@ def case_status(element: ET.Element) -> str:
 def module_of(classname: str, file_name: str | None) -> str:
     if file_name:
         return file_name.replace("\\", "/")
-    return classname.rpartition(".")[0] or classname or "unknown"
+    # Sem atributo `file`, o classname é o caminho do módulo; quando termina em classe de teste
+    # (inicial maiúscula), o módulo é o prefixo. Cortar sempre o último componente transformaria
+    # toda a suíte em um único módulo "tests" e esconderia o custo por arquivo.
+    head, _, last = classname.rpartition(".")
+    if head and last[:1].isupper():
+        return head
+    return classname or "unknown"
 
 
 def parse_time(raw: str | None, case_id: str) -> float | None:

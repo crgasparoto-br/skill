@@ -495,11 +495,11 @@ class Round3BindingTest(unittest.TestCase):
 """
         (self.root / "junit.xml").write_text(no_time, encoding="utf-8")
         payload = self.report()
-        module = next(row for row in payload["suite"]["modules"] if row["module"] == "beta")
+        module = next(row for row in payload["suite"]["modules"] if row["module"] == "beta.test_none")
         self.assertIsNone(module["seconds"])
         self.assertIsNone(module["share"])
         markdown = baseline.markdown(payload)
-        self.assertIn("| `beta` | 1 | UNKNOWN | UNKNOWN |", markdown)
+        self.assertIn("| `beta.test_none` | 1 | UNKNOWN | UNKNOWN |", markdown)
         self.assertIn("Total declarado x casos lidos: consistente", markdown)
 
     def test_declared_tests_above_cases_is_recorded(self):
@@ -526,7 +526,7 @@ class Round3BindingTest(unittest.TestCase):
 
     def test_candidates_measure_named_modules(self):
         suite = {"modules": [
-            {"module": "evals/test_harness.py", "cases": 2, "seconds": 1.5},
+            {"module": "tests/test_eval_harness.py", "cases": 2, "seconds": 1.5},
             {"module": "tests/test_hygiene_gate.py", "cases": 1, "seconds": 0.5},
         ]}
         rows = {row["candidate"]: row for row in baseline.candidate_costs(suite)}
