@@ -1,16 +1,16 @@
 {
-  "subject_sha": "61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d",
-  "tree_sha": "52193bb7e8cf1db1cb83c6d423208b188e655b5a",
-  "junit_sha256": "1f0365d8538cbc03b7f326368003993a891081c04714abccd4bb57419e89b005",
+  "subject_sha": "c3391b354025b46ddfa26165128187a9360074fa",
+  "tree_sha": "8624e847ca0c3c4c32a7f382ab3b79202c9c26ec",
+  "junit_sha256": "7ef4c063fc1f576fdb3f6927f5f991b238a2829fc16bf774e75020e2f5d54c09",
   "command": "python -m pytest -q --junitxml=junit.xml",
   "exit_code": 0,
-  "pytest_seconds": 339.575,
+  "pytest_seconds": 375.675,
   "counts": {
-    "passed": 4174,
+    "passed": 4194,
     "subtests": 76
   },
   "subtests": 76,
-  "run_id": 47512554767,
+  "run_id": 47518257847,
   "attempt": 1,
   "workflow": "Measure controller baseline"
 }

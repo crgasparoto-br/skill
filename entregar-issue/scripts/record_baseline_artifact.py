@@ -18,7 +18,7 @@ import subprocess
 from pathlib import Path
 
 REPO = "crgasparoto-br/skill"
-ARTIFACT_NAME = "controller-baseline"
+ARTIFACT_PREFIX = "controller-baseline"
 FILES = ("junit.xml", "baseline.json", "baseline.md", "baseline-facts.json", "baseline-identity.json")
 
 
@@ -44,9 +44,11 @@ def main() -> int:
     directory = Path(args.dir).resolve()
     run = gh_api(f"actions/runs/{args.run}")
     artifacts = gh_api(f"actions/runs/{args.run}/artifacts")["artifacts"]
-    matches = [item for item in artifacts if item.get("name") == ARTIFACT_NAME and not item.get("expired")]
+    # O upload acrescenta run e SHA ao nome; o prefixo é estável e o run já foi conferido.
+    matches = [item for item in artifacts if str(item.get("name", "")).startswith(ARTIFACT_PREFIX)
+               and not item.get("expired")]
     if len(matches) != 1:
-        raise SystemExit(f"record-baseline-artifact: esperado um artefato {ARTIFACT_NAME}, encontrado {len(matches)}")
+        raise SystemExit(f"record-baseline-artifact: esperado um artefato {ARTIFACT_PREFIX}, encontrado {len(matches)}")
     artifact = matches[0]
     identity_path = directory / "baseline-identity.json"
     identity = json.loads(identity_path.read_text(encoding="utf-8"))

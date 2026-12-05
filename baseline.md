@@ -1,11 +1,11 @@
 # Baseline de eficiência — ci-baseline-245
 
 - Repositório: `crgasparoto-br/skill`
-- Material: `61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d` (tree `52193bb7e8cf1db1cb83c6d423208b188e655b5a`)
+- Material: `c3391b354025b46ddfa26165128187a9360074fa` (tree `8624e847ca0c3c4c32a7f382ab3b79202c9c26ec`)
 - Base: `develop` em `55109d288d75f10f953846369fdf18212f19a570`
 - Proveniência: `observed`; runner `github-hosted`
 - Comando: `python -m pytest -q --junitxml=junit.xml`
-- Checkout: `verified`; JUnit `sha256:1f0365d8538cbc03b7f326368003993a891081c04714abccd4bb57419e89b005`
+- Checkout: `verified`; JUnit `sha256:7ef4c063fc1f576fdb3f6927f5f991b238a2829fc16bf774e75020e2f5d54c09`
 - Ambiente: `declared`; merge preview: `UNKNOWN`
 
 ## Custo de contexto
@@ -73,7 +73,7 @@ Control planes: 8; referências: 107; carga inicial: 166457 bytes; exceções: 7
 | `entregar-issue/references/connector-only-handoff.md` | 7104 | 17408 | 0.41 | não |
 | `entregar-issue/references/controller-adversarial-evidence.md` | 6996 | 17408 | 0.40 | não |
 | `entregar-issue/references/controller-audit-contract.md` | 4303 | 17408 | 0.25 | não |
-| `entregar-issue/references/controller-execution-efficiency.md` | 16370 | 17408 | 0.94 | não |
+| `entregar-issue/references/controller-execution-efficiency.md` | 17389 | 17408 | 1.00 | não |
 | `entregar-issue/references/controller-input-parser-controls.md` | 956 | 17408 | 0.05 | não |
 | `entregar-issue/references/controller-loop-protocol.md` | 3636 | 17408 | 0.21 | não |
 | `entregar-issue/references/controller-result-template.md` | 2724 | 17408 | 0.16 | não |
@@ -132,31 +132,31 @@ Control planes: 8; referências: 107; carga inicial: 166457 bytes; exceções: 7
 
 ## Suíte
 
-Casos: 4174 (passados 4174, falhas 0, erros 0, skips 0); soma dos casos: 335.308 s; subtestes declarados: 76; casos sem tempo: 0.
+Casos: 4194 (passados 4194, falhas 0, erros 0, skips 0); soma dos casos: 369.427 s; subtestes declarados: 76; casos sem tempo: 0.
 Total declarado x casos lidos: explicado por 76 subtestes declarados no recibo.
 
 | Módulo | Casos | Segundos | Participação |
 | --- | ---: | ---: | ---: |
-| `tests.test_eval_harness` | 114 | 130.476 | 0.39 |
-| `tests.test_semantic_mutation_saturation_gate` | 32 | 38.658 | 0.12 |
-| `higienizar-repositorio.tests.test_hygiene_profile` | 224 | 36.185 | 0.11 |
-| `entregar-issue.tests.test_handoff_postcondition` | 19 | 30.83 | 0.09 |
-| `entregar-issue.tests.test_publish_actions_handoff` | 88 | 26.242 | 0.08 |
-| `entregar-issue.tests.test_codebase_grounding` | 47 | 13.928 | 0.04 |
-| `entregar-issue.tests.test_handoff_certificate_contract` | 16 | 4.192 | 0.01 |
-| `entregar-issue.tests.test_canonical_rejection_terminal` | 15 | 3.745 | 0.01 |
-| `entregar-issue.tests.test_bind_grounding_execution` | 27 | 3.424 | 0.01 |
-| `tests.test_main_evidence_isolation` | 73 | 3.228 | 0.01 |
+| `tests.test_eval_harness` | 114 | 131.403 | 0.36 |
+| `tests.test_semantic_mutation_saturation_gate` | 32 | 42.996 | 0.12 |
+| `higienizar-repositorio.tests.test_hygiene_profile` | 224 | 42.578 | 0.12 |
+| `entregar-issue.tests.test_handoff_postcondition` | 19 | 35.318 | 0.10 |
+| `entregar-issue.tests.test_publish_actions_handoff` | 88 | 30.844 | 0.08 |
+| `entregar-issue.tests.test_codebase_grounding` | 47 | 16.513 | 0.04 |
+| `entregar-issue.tests.test_handoff_certificate_contract` | 16 | 5.075 | 0.01 |
+| `entregar-issue.tests.test_bind_grounding_execution` | 27 | 4.541 | 0.01 |
+| `entregar-issue.tests.test_canonical_rejection_terminal` | 15 | 4.37 | 0.01 |
+| `tests.test_main_evidence_isolation` | 73 | 4.099 | 0.01 |
 
-Tempo de parede: 339.575 s; sobrecarga 4.267 s; relação parede/soma 1.0127; estado serial.
+Tempo de parede: 375.675 s; sobrecarga 6.248 s; relação parede/soma 1.0169; estado serial.
 
 ## Orçamentos por fase
 
 | Fase | Dono | Limite | Unidade | Consumo | Referência | Estado | Fonte |
 | --- | --- | ---: | --- | ---: | ---: | --- | --- |
 | context-load | entregar-issue | 262144 | bytes | 166457 | — | within | carga inicial das control planes medidas pelo relatório; teto declarado de 256 KiB |
-| suite-cases | validate | 5000 | cases | 4174 | 3689 | within | teto declarado; referência histórica de 3689 casos no run 46415950120 é comparada com o consumo do material medido |
-| suite-seconds | validate | 600 | seconds | 335.308 | 417.57 | within | teto declarado; referência histórica de 417,57 s de pytest no run 46415950120 é comparada com o consumo do material medido |
+| suite-cases | validate | 5000 | cases | 4194 | 3689 | within | teto declarado; referência histórica de 3689 casos no run 46415950120 é comparada com o consumo do material medido |
+| suite-seconds | validate | 600 | seconds | 369.427 | 417.57 | within | teto declarado; referência histórica de 417,57 s de pytest no run 46415950120 é comparada com o consumo do material medido |
 | flow-cycles | entregar-issue | 12 | cycles | UNKNOWN | — | UNKNOWN | ciclos por tarefa não são instrumentados pelo relatório; ausência é UNKNOWN, não zero |
 | retry-attempts | entregar-issue | 6 | attempts | UNKNOWN | — | UNKNOWN | tentativas de retry não são instrumentadas; os cenários de fluxo são fixture declarada |
 | observations | entregar-issue | 40 | observations | UNKNOWN | — | UNKNOWN | observações de sessão não são contadas pelo relatório |
@@ -171,12 +171,29 @@ Tempo de parede: 339.575 s; sobrecarga 4.267 s; relação parede/soma 1.0127; es
 
 | Candidato | Casos | Segundos | Estado |
 | --- | ---: | ---: | --- |
-| eval-harness | 114 | 130.476 | measured |
-| hygiene | 224 | 36.185 | measured |
-| semantic-mutation-saturation | 32 | 38.658 | measured |
-| handoff-postcondition | 522 | 68.433 | measured |
-| codebase-grounding | 47 | 13.928 | measured |
-| publisher | 2 | 0.023 | measured |
+| eval-harness | 114 | 131.403 | measured |
+| hygiene | 224 | 42.578 | measured |
+| semantic-mutation-saturation | 32 | 42.996 | measured |
+| handoff-postcondition | 522 | 79.184 | measured |
+| codebase-grounding | 47 | 16.513 | measured |
+| publisher | 2 | 0.018 | measured |
+
+## Hotspots com risco
+
+| Caso | Segundos | Participação | Risco | Ação | Motivo |
+| --- | ---: | ---: | --- | --- | --- |
+| `tests.test_eval_harness::test_closed_provider_streams_still_kill_running_process` | 57.135 | 0.36 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
+| `tests.test_eval_harness::test_timeout_kills_descendant_after_provider_leader_exits` | 57.106 | 0.36 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
+| `higienizar-repositorio.tests.test_hygiene_profile::test_repository_tree_passes_the_gate` | 14.739 | 0.12 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
+| `tests.test_eval_harness::test_provider_stdout_is_reassembled_incrementally` | 10.384 | 0.36 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
+| `higienizar-repositorio.tests.test_hygiene_profile::test_repository_work_items_match_the_scan` | 7.566 | 0.12 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
+| `higienizar-repositorio.tests.test_hygiene_profile::test_generator_refuses_output_that_cannot_be_created` | 7.512 | 0.12 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
+| `higienizar-repositorio.tests.test_hygiene_profile::test_generator_partial_write_leaves_no_work_item` | 7.485 | 0.12 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
+| `tests.test_semantic_mutation_saturation_gate::test_valid_language_neutral_gate` | 4.404 | 0.12 | obligatory | keep | gate de saturação semântica |
+| `entregar-issue.tests.test_handoff_postcondition::test_official_critical_postcondition_replays_historical_gate_before_final_handoff[first-escape]` | 3.203 | 0.10 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
+| `tests.test_semantic_mutation_saturation_gate::test_malformed_evidence_and_path_traversal_block` | 2.515 | 0.12 | obligatory | keep | gate de saturação semântica |
+
+Obrigatório é mantido; desperdício é candidato à #247; sem regra declarada não é removido por custo.
 
 ## Reconciliação das issues
 
@@ -188,12 +205,12 @@ Tempo de parede: 339.575 s; sobrecarga 4.267 s; relação parede/soma 1.0127; es
 
 ## Cenários de fluxo (fixture)
 
-| Cenário | Eventos | Passos materiais | Repetição evitável | Retomada | Espera obrigatória | Limite |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| normal | 4 | 4 | 0 | 0 | 0 | 0 |
-| remediation | 5 | 3 | 1 | 0 | 0 | 0 |
-| recovery | 5 | 2 | 0 | 1 | 1 | 0 |
-| limit | 3 | 0 | 0 | 0 | 0 | 1 |
+| Cenário | Eventos | Passos materiais | Repetição evitável | Retomada | Espera obrigatória | Limite | Releitura | Reconsulta | Desvio | Roteamento | Recorrência | Eventos desconhecidos |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | nenhum |
+| remediation | 7 | 3 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | nenhum |
+| recovery | 6 | 2 | 0 | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | nenhum |
+| limit | 5 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 1 | 0 | [5] |
 
 Fixture declarada: não é observação de sessão real nem prova de economia.
 
@@ -204,7 +221,6 @@ Fixture declarada: não é observação de sessão real nem prova de economia.
 | `.github/workflows/controller-baseline.yml` | `measure` | Run skill tests and measure controller baseline | indirect | sim | medição da baseline em workflow sob demanda: executa a suíte uma única vez, cronometrada, e publica JSON, Markdown, JUnit e recibos do SHA medido | False | ubuntu-latest |
 | `.github/workflows/handoff-evidence.yml` | `collect` | with.test-command | direct | sim | coleta de evidência de handoff com pytest exato no HEAD via workflow reutilizável; produz o check obrigatório collect | True | UNKNOWN |
 | `.github/workflows/main-native-evidence.yml` | `collect` | Run exact material tests in isolated no-network runtime | indirect | não | coletor protegido de evidência nativa da main, com pytest executado por script próprio em job sem rede (sem container declarado) | False | ubuntu-24.04 |
-| `.github/workflows/main-native-evidence.yml` | `verify` | Verify authenticated exact-main evidence, without approving | indirect | não | coletor protegido de evidência nativa da main, com pytest executado por script próprio em job sem rede (sem container declarado) | False | ubuntu-24.04 |
 | `.github/workflows/reusable-handoff.yml` | `workflow-level` | texto do workflow | declared | sim | workflow reutilizável que executa o comando de teste declarado no HEAD e publica JUnit de evidência | True | UNKNOWN |
 | `.github/workflows/validate.yml` | `validate` | Run skill tests | direct | não | validação oficial em push e pull_request: catálogo, contratos, docs, higiene, reachability, budget, lint e suíte | True | ubuntu-latest |
 
@@ -212,24 +228,42 @@ Suíte MCP: `declared` (workflow cita MCP; suíte específica não é executada 
 
 ## Histórico declarado (não é coorte medida)
 
-| Observação | Fonte | Material |
-| --- | --- | --- |
-| validate-46415950120 | https://github.com/crgasparoto-br/skill/actions/runs/46415950120 | `34cd305bec95ff6de2065aa127550796dce22906` |
-| run-46339077927 | https://github.com/crgasparoto-br/skill/actions/runs/46339077927 | `40bb54dd257b8f3732b4e252e57d46875491790e` |
-| run-46252397976 | https://github.com/crgasparoto-br/skill/actions/runs/46252397976 | `b37dd1b0951b3c698c4cdd6d397d06c0539b8604` |
-| pr-234-junit-15375211195 | https://github.com/crgasparoto-br/skill/actions/runs/46411288673/artifacts/15375211195 | `0d5cde421834c14e19a49ce7663b9933e0dc926f` |
-| snapshot-2026-11-30 | https://github.com/crgasparoto-br/skill/compare/main...develop | `UNKNOWN` |
+| Observação | Fonte | Material | Disposição |
+| --- | --- | --- | --- |
+| validate-46415950120 | https://github.com/crgasparoto-br/skill/actions/runs/46415950120 | `34cd305bec95ff6de2065aa127550796dce22906` | informs-budget |
+| run-46339077927 | https://github.com/crgasparoto-br/skill/actions/runs/46339077927 | `40bb54dd257b8f3732b4e252e57d46875491790e` | superseded |
+| run-46252397976 | https://github.com/crgasparoto-br/skill/actions/runs/46252397976 | `b37dd1b0951b3c698c4cdd6d397d06c0539b8604` | superseded |
+| pr-234-junit-15375211195 | https://github.com/crgasparoto-br/skill/actions/runs/46411288673/artifacts/15375211195 | `0d5cde421834c14e19a49ce7663b9933e0dc926f` | not-comparable |
+| snapshot-2026-11-30 | https://github.com/crgasparoto-br/skill/compare/main...develop | `UNKNOWN` | context-only |
+
+## Coortes e checkpoints
+
+| Coorte | Estado | Material | Motivo |
+| --- | --- | --- | --- |
+| ci-baseline-245 | measured | `c3391b354025b46ddfa26165128187a9360074fa` | — |
+| g0-pre-migration | pending | `None` | identidade registrada no G0; amostra anterior não recuperável sem reexecutar auditoria |
+| post-246 | pending | `None` | coleta só após a intervenção da #246 |
+| post-247 | pending | `None` | coleta só após os blocos da #247 |
+| post-g5 | pending | `None` | coleta só após G5, quando observável e comparável |
+| main-promotion | pending | `None` | isolamento do efeito de promoção pertence à #248 |
+
+| Checkpoint | Coorte | Estado | Motivo |
+| --- | --- | --- | --- |
+| #246 | post-246 | pending | sem amostra coletada; ausência não vira zero |
+| #247 | post-247 | pending | sem amostra coletada; efeito pode ser combinado |
+| G5 | post-g5 | pending | sem amostra coletada; G0 permanece somente leitura |
 
 ## Registro G0 (#119)
 
 Status: `observed`.
 
-Workflows: 15; disparo manual: ['.github/workflows/controller-baseline.yml', '.github/workflows/dependency-audit.yml', '.github/workflows/github-audit-mcp-lock.yml', '.github/workflows/github-audit-mcp.yml']; checks obrigatórios: 2; runs observados: 7; reexecuções: UNKNOWN: cobertura limitada aos runs observados; nenhum declara attempt > 1, o que não prova ausência de reexecução no histórico; segundos de jobs: 3076.0.
+Workflows: 15; disparo manual: ['.github/workflows/controller-baseline.yml', '.github/workflows/dependency-audit.yml', '.github/workflows/github-audit-mcp-lock.yml', '.github/workflows/github-audit-mcp.yml']; checks obrigatórios: 2; runs observados: 7; reexecuções: UNKNOWN: cobertura limitada aos runs observados; nenhum declara attempt > 1, o que não prova ausência de reexecução no histórico; segundos de jobs: None (UNKNOWN).
 
 ## UNKNOWN
 
-- `budget-source-divergent:suite-cases:485`
-- `budget-source-divergent:suite-seconds:-82.262`
+- `artifact: identidade sem artefato oficial; vínculo JUnit/run não provado`
+- `budget-source-divergent:suite-cases:505`
+- `budget-source-divergent:suite-seconds:-48.143`
 - `budget-unknown:audit`
 - `budget-unknown:correction`
 - `budget-unknown:flow-cycles`
@@ -239,6 +273,24 @@ Workflows: 15; disparo manual: ['.github/workflows/controller-baseline.yml', '.g
 - `budget-unknown:pr-substitution`
 - `budget-unknown:retry-attempts`
 - `budget-unknown:review`
+- `checkpoint-pending:#246`
+- `checkpoint-pending:#247`
+- `checkpoint-pending:G5`
+- `cohort-pending:g0-pre-migration`
+- `cohort-pending:main-promotion`
+- `cohort-pending:post-246`
+- `cohort-pending:post-247`
+- `cohort-pending:post-g5`
 - `flow-identity: fixture de modelo sem SHA do material`
 - `flow-observation: cenários são fixture, não sessão real`
+- `flow-unknown-event:limit:1`
+- `g0: accumulated_job_seconds UNKNOWN (job sem duração observada)`
+- `hotspot-risk-unknown:entregar-issue.tests.test_handoff_postcondition::test_official_critical_postcondition_replays_historical_gate_before_final_handoff[first-escape]`
+- `hotspot-risk-unknown:higienizar-repositorio.tests.test_hygiene_profile::test_generator_partial_write_leaves_no_work_item`
+- `hotspot-risk-unknown:higienizar-repositorio.tests.test_hygiene_profile::test_generator_refuses_output_that_cannot_be_created`
+- `hotspot-risk-unknown:higienizar-repositorio.tests.test_hygiene_profile::test_repository_tree_passes_the_gate`
+- `hotspot-risk-unknown:higienizar-repositorio.tests.test_hygiene_profile::test_repository_work_items_match_the_scan`
+- `hotspot-risk-unknown:tests.test_eval_harness::test_closed_provider_streams_still_kill_running_process`
+- `hotspot-risk-unknown:tests.test_eval_harness::test_provider_stdout_is_reassembled_incrementally`
+- `hotspot-risk-unknown:tests.test_eval_harness::test_timeout_kills_descendant_after_provider_leader_exits`
 - `merge-preview: merge preview não declarado; HEAD e merge SHA não são equivalentes por presunção`

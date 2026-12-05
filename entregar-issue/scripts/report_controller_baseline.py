@@ -235,8 +235,9 @@ def checkout_binding(root: Path, identity: dict[str, Any]) -> dict[str, Any]:
             "identity-diverges-from-checkout: "
             f"material {subject} não é ancestral do checkout {head}"
         )
-    return {"status": "stored-record", "head": head, "tree": tree, "subject_sha": subject,
-            "subject_tree": subject_tree,
+    # O HEAD do checkout muda a cada commit e não é o material medido: registrá-lo faria a
+    # reprodução divergir do baseline versionado a cada commit posterior. Fica o material provado.
+    return {"status": "stored-record", "subject_sha": subject, "subject_tree": subject_tree,
             "reason": "baseline gravada em commit posterior; o material medido é ancestral do HEAD"}
 
 
