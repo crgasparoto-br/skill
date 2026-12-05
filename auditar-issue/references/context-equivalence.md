@@ -81,9 +81,9 @@ Cada linha declara a fonte anterior, o destino novo, o gatilho que faz o destino
 | --- | --- | --- | --- |
 | Objetivo, Validade e Origem da entrega | `SKILL.md` | sempre | testes de contrato do repositorio |
 | Padrao obrigatorio da resposta | `SKILL.md` | emissao do parecer | `test_report_order_contract.py` |
-| Carregamento progressivo | `SKILL.md` com as quatro referencias novas | abertura | `scripts/validate_reachability.py` |
+| Carregamento progressivo | `SKILL.md` com as quatro referencias novas | abertura | validador de alcance do repositorio de skills |
 | Fechamento de achados anteriores | `SKILL.md` | findings anteriores | `references/finding-disposition-contract.md` |
-| Etapas 1 a 7 do fluxo | `SKILL.md` e `references/stage-context.md` matriz por etapa | cada etapa | `scripts/validate_reachability.py` e testes de contrato |
+| Etapas 1 a 7 do fluxo | `SKILL.md` e `references/stage-context.md` matriz por etapa | cada etapa | validador de alcance do repositorio e testes de contrato |
 | Pacote neutro e escapes | `SKILL.md` | pacote independente ou escape | `references/audit-escape-feedback.md` |
 | Limitacoes | `SKILL.md` | prova impossivel | invariante 22 |
 | Versao contratual e portao de release | `SKILL.md` | resultado final | `contracts/version.json` |
