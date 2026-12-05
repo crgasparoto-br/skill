@@ -139,4 +139,6 @@ A medição roda no workflow próprio `.github/workflows/controller-baseline.yml
 
 ### Consumo canônico
 
+A baseline medida fica versionada na raiz (`baseline.json`, `baseline.md`, `junit.xml`, `baseline-identity.json`, `baseline-facts.json`). A reprodução local é `python entregar-issue/scripts/report_controller_baseline.py --root . --identity baseline-identity.json --junit junit.xml --facts baseline-facts.json` com as fixtures de `references/`; como o commit que grava a baseline é posterior ao material, o checkout é aceito como `stored-record` somente quando o SHA medido é ancestral e a árvore declarada confere.
+
 `scripts/report_controller_efficiency.py --baseline baseline.json` consome o relatório sem recomputar nem declarar ganho, e preserva os KPIs existentes. A #247 seleciona otimizações por custo e risco a partir dessa saída; a #248 compara workload equivalente com a baseline preservada.
