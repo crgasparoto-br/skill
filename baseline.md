@@ -5,7 +5,7 @@
 - Base: `develop` em `55109d288d75f10f953846369fdf18212f19a570`
 - Proveniência: `observed`; runner `github-hosted`
 - Comando: `python -m pytest -q --junitxml=junit.xml`
-- Checkout: `verified`; JUnit `sha256:7ef4c063fc1f576fdb3f6927f5f991b238a2829fc16bf774e75020e2f5d54c09`
+- Checkout: `stored-record`; JUnit `sha256:7ef4c063fc1f576fdb3f6927f5f991b238a2829fc16bf774e75020e2f5d54c09`
 - Ambiente: `declared`; merge preview: `UNKNOWN`
 
 ## Custo de contexto
@@ -261,7 +261,6 @@ Workflows: 15; disparo manual: ['.github/workflows/controller-baseline.yml', '.g
 
 ## UNKNOWN
 
-- `artifact: identidade sem artefato oficial; vínculo JUnit/run não provado`
 - `budget-source-divergent:suite-cases:505`
 - `budget-source-divergent:suite-seconds:-48.143`
 - `budget-unknown:audit`
