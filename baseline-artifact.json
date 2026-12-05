@@ -1,0 +1,19 @@
+{
+  "artifact": {
+    "digest": "sha256:8663d8e03481358cfb1d3ed6fab0a4dd194f4978b480117a53b85da1d6165f4e",
+    "id": 15931927339,
+    "size_in_bytes": 94360
+  },
+  "attempt": 1,
+  "files": {
+    "baseline-facts.json": "sha256:39bfa2b190cc91813ed4c043aa3cc7829b22f0dd5fc4482541557507732e6987",
+    "baseline-identity.json": "sha256:353b9d5e13f5a50f26fb151e7149ce0627b7de1a822a2c5665d998f96f101ee4",
+    "baseline.json": "sha256:6aade627379741b74cec72bad3d0287a3bdb29db00c3300a967790dadb32450c",
+    "baseline.md": "sha256:1f920d9c6208ed6bb34ad8a7f0acf080cc58f6354d04a92a92293f38d3177b1a",
+    "junit.xml": "sha256:7ef4c063fc1f576fdb3f6927f5f991b238a2829fc16bf774e75020e2f5d54c09"
+  },
+  "head_sha": "c3391b354025b46ddfa26165128187a9360074fa",
+  "run_id": 47518257847,
+  "schema_version": 1,
+  "source": "gh api actions/runs/47518257847 e actions/runs/47518257847/artifacts"
+}

@@ -77,7 +77,21 @@ python higienizar-repositorio/scripts/validate_hygiene.py --root .
 python scripts/validate_release_handoff.py --root .
 python scripts/validate_workflow_classification.py --root .
 python scripts/lock_dependencies.py --root . --check  # resolucao real: exige rede
-python -m pytest -q
+python scripts/run_tests_ci.py --root . --workers 4 --require-clean
+```
+
+A execução otimizada da suíte é `scripts/run_tests_ci.py`, que confere os lockfiles, grava bytecode em
+prefixo externo (`PYTHONPYCACHEPREFIX`), usa `TMPDIR` fora do repositório, roda `pytest-xdist -n N --dist loadfile`
+com `-p no:cacheprovider` e remove os diretórios temporários ao final. `--require-clean` reprova `.pytest_cache`,
+`.ruff_cache` ou qualquer saída de `git status --porcelain --untracked-files=all`; `--workers 1` e `--serial`
+executam sem paralelismo; sem `--workers`, o padrão é `min(4, cpus)`. O workflow de validação usa o runner com
+`--workers 4 --require-clean`; como o pacote de parecer recusa alteração em workflow obrigatório, a troca do
+passo é feita numa janela de ruleset coordenada pelo proprietário.
+
+A medição da baseline é um passo adicional, fora da sequência do `validate.yml`, executado sob demanda pelo workflow `.github/workflows/controller-baseline.yml` (a suíte é executada uma única vez, dentro da própria medição):
+
+```bash
+python scripts/measure_controller_baseline_ci.py --root .
 ```
 
 Quando um contrato canônico ou uma fonte declarada em [config/shared-files.json](config/shared-files.json) for alterada, regenerar as cópias antes de validar:

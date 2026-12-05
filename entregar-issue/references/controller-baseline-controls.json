@@ -1,0 +1,234 @@
+{
+  "schema_version": 1,
+  "source": "#112 — governança de testes (GROUND-TEST-001); mapeamento ampliado na rodada 4 da #245",
+  "controls": [
+    {
+      "area": "contexto medido",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_measures_context_suite_and_workflows",
+      "risk": "baseline sem medição de control planes",
+      "oracle": "bytes, casos e workflows são lidos das fontes reais"
+    },
+    {
+      "area": "parede ausente",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_missing_wall_time_is_unknown_not_zero",
+      "risk": "ausência de tempo virar zero",
+      "oracle": "parede ausente é UNKNOWN, não ganho"
+    },
+    {
+      "area": "sobreposição",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_wall_below_case_sum_is_overlap_not_gain",
+      "risk": "paralelismo virar ganho de tempo",
+      "oracle": "parede menor que a soma é sobreposição"
+    },
+    {
+      "area": "dupla contagem",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_duplicate_case_id_is_rejected",
+      "risk": "mesmo caso somado duas vezes",
+      "oracle": "ID repetido reprova a amostra"
+    },
+    {
+      "area": "totais de falha",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_declared_failure_totals_must_match_parsed_cases",
+      "risk": "zero declarado esconder falha",
+      "oracle": "falhas declaradas precisam fechar com os casos"
+    },
+    {
+      "area": "subtestes sem recibo",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_declared_tests_above_cases_do_not_become_subtests_without_facts",
+      "risk": "diferença declarada virar subteste inventado",
+      "oracle": "diferença sem recibo fica UNKNOWN"
+    },
+    {
+      "area": "subtestes com recibo",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_facts_supply_the_subtest_count",
+      "risk": "contagem de subtestes sem fonte",
+      "oracle": "recibo de fatos fornece a contagem"
+    },
+    {
+      "area": "zero explícito",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_explicit_zero_failures_cannot_hide_failed_cases",
+      "risk": "atributo zero esconder caso com falha",
+      "oracle": "caso com falha contradiz o total declarado"
+    },
+    {
+      "area": "tempos ausentes",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_absent_times_are_unknown_not_zero",
+      "risk": "tempo ausente virar zero",
+      "oracle": "soma indisponível é UNKNOWN"
+    },
+    {
+      "area": "ambiente divergente",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_divergent_environment_is_rejected",
+      "risk": "medição local apresentada como remota",
+      "oracle": "runtime local precisa coincidir com a identidade"
+    },
+    {
+      "area": "remoto sem recibo",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_github_hosted_requires_facts",
+      "risk": "execução remota sem recibo",
+      "oracle": "GitHub-hosted exige recibo de fatos"
+    },
+    {
+      "area": "run divergente",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_github_hosted_facts_bind_the_run",
+      "risk": "recibo de outro run",
+      "oracle": "run_id do recibo precisa coincidir"
+    },
+    {
+      "area": "merge preview ausente",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_merge_preview_absence_is_unknown",
+      "risk": "presumir igualdade de HEAD e merge",
+      "oracle": "ausência de merge preview é UNKNOWN"
+    },
+    {
+      "area": "G0 ausente",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_g0_absence_is_unknown_and_observed_requires_fields",
+      "risk": "reconstruir G0 sem fonte",
+      "oracle": "G0 ausente é UNKNOWN somente leitura"
+    },
+    {
+      "area": "histórico observado",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_history_must_be_declared_not_observed",
+      "risk": "histórico virar coorte medida",
+      "oracle": "observação histórica precisa se declarar declared"
+    },
+    {
+      "area": "comando reutilizável",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_declared_test_command_of_reusable_workflow_is_inventoried",
+      "risk": "suíte em workflow reutilizável ficar invisível",
+      "oracle": "comando de teste declarado é inventariado"
+    },
+    {
+      "area": "runner indireto",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_quoted_indirect_runner_is_inventoried",
+      "risk": "coletor indireto ficar invisível",
+      "oracle": "script coletor é classificado como indireto"
+    },
+    {
+      "area": "MCP sem suíte",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_mcp_suite_without_workflow_step_is_unknown",
+      "risk": "MCP declarado virar teste executado",
+      "oracle": "MCP sem passo de suíte é UNKNOWN"
+    },
+    {
+      "area": "controles executados",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_controls_map_tests_to_execution",
+      "risk": "controle apontar teste inexistente",
+      "oracle": "teste do controle é conferido no JUnit"
+    },
+    {
+      "area": "total abaixo",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_declared_total_below_parsed_cases_is_rejected",
+      "risk": "total declarado menor que os casos",
+      "oracle": "total abaixo dos casos reprova"
+    },
+    {
+      "area": "artefato stale",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_stale_artifact_digest_is_rejected",
+      "risk": "JUnit de outro run somado à baseline",
+      "oracle": "digest do JUnit difere do artefato declarado"
+    },
+    {
+      "area": "outro HEAD",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_facts_from_another_head_are_rejected",
+      "risk": "recibo de outro material",
+      "oracle": "subject_sha do recibo precisa coincidir"
+    },
+    {
+      "area": "digest do JUnit",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_facts_junit_digest_must_match_read_bytes",
+      "risk": "recibo apontar outro JUnit",
+      "oracle": "junit_sha256 precisa coincidir com os bytes lidos"
+    },
+    {
+      "area": "execução falha",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_failed_execution_is_not_a_baseline",
+      "risk": "suíte falha virar baseline",
+      "oracle": "exit_code diferente de zero reprova"
+    },
+    {
+      "area": "workflow inexistente",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_workflow_map_cannot_reference_missing_workflow",
+      "risk": "mapa apontar workflow ausente",
+      "oracle": "caminho do mapa precisa existir"
+    },
+    {
+      "area": "propósito declarado",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_workflow_map_supplies_declared_purpose",
+      "risk": "workflow sem propósito",
+      "oracle": "propósito declarado remove o UNKNOWN"
+    },
+    {
+      "area": "fluxo fixture",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_flows_are_reported_as_fixture_and_unknown_observation",
+      "risk": "fixture virar observação real",
+      "oracle": "fluxo é declarado fixture"
+    },
+    {
+      "area": "determinismo",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_report_is_deterministic",
+      "risk": "relatório variar sem mudança de fonte",
+      "oracle": "duas execuções produzem o mesmo JSON"
+    },
+    {
+      "area": "identidade incompleta",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_missing_identity_field_is_rejected",
+      "risk": "medir sem identidade completa",
+      "oracle": "campo obrigatório ausente reprova"
+    },
+    {
+      "area": "tempo negativo",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_negative_time_is_rejected",
+      "risk": "tempo negativo distorcer soma",
+      "oracle": "tempo negativo reprova"
+    },
+    {
+      "area": "exceção de contexto",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_allowance_must_be_an_actual_measurement",
+      "risk": "exceção de orçamento sem medição",
+      "oracle": "exceção precisa coincidir com os bytes medidos"
+    },
+    {
+      "area": "cenários de fluxo",
+      "test": "entregar-issue.tests.test_controller_baseline.FlowScenarioTest::test_scenarios_classify_required_work_and_avoidable_repetition",
+      "risk": "retry evitável virar passo material",
+      "oracle": "retry sem nova hipótese é repetição evitável"
+    },
+    {
+      "area": "fluxo de outro material",
+      "test": "entregar-issue.tests.test_controller_baseline.FlowScenarioTest::test_scenarios_from_another_material_are_rejected",
+      "risk": "cenário de outro SHA",
+      "oracle": "subject_sha do fluxo precisa coincidir"
+    },
+    {
+      "area": "cenários duplicados",
+      "test": "entregar-issue.tests.test_controller_baseline.FlowScenarioTest::test_duplicate_scenario_ids_are_rejected",
+      "risk": "cenário contado duas vezes",
+      "oracle": "id de cenário precisa ser único"
+    },
+    {
+      "area": "checkout divergente",
+      "test": "entregar-issue.tests.test_controller_baseline.CheckoutBindingTest::test_divergent_checkout_is_rejected",
+      "risk": "relatório de outro checkout atribuído ao SHA",
+      "oracle": "HEAD/tree do checkout precisam coincidir ou ser ancestral"
+    },
+    {
+      "area": "CLI JSON e Markdown",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineCliTest::test_cli_writes_json_and_markdown",
+      "risk": "saída sem diagnóstico humano",
+      "oracle": "CLI grava JSON determinístico e Markdown"
+    },
+    {
+      "area": "coorte misturada",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineCliTest::test_cli_rejects_mixed_cohort",
+      "risk": "medições de coortes diferentes somadas",
+      "oracle": "cohort divergente reprova"
+    },
+    {
+      "area": "baseline consumida",
+      "test": "entregar-issue.tests.test_controller_performance_contract::test_efficiency_report_consumes_controller_baseline",
+      "risk": "consumidor ignorar a baseline",
+      "oracle": "resumo consome coorte, SHAs, casos e parede"
+    }
+  ]
+}

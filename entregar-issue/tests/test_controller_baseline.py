@@ -1,0 +1,1022 @@
+"""Controles do baseline de eficiência (#245).
+
+Os casos positivos provam a medição das fontes reais; os negativos provam que a
+amostra é recusada quando a identidade diverge, o artefato é stale, um ID aparece
+duas vezes, os totais declarados não fecham, a coorte é misturada ou uma métrica
+não instrumentada seria convertida em zero.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import report_controller_baseline as baseline  # noqa: E402 - caminho da skill fora do pacote raiz
+
+SUBJECT = "a" * 40
+TREE = "b" * 40
+BASE = "c" * 40
+WORKFLOW = """name: Validate
+on:
+  push:
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Structure and tests
+        run: python -m pytest -q --junitxml=result.xml
+      - name: Lint only
+        run: python scripts/validate_lint.py --root .
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Isolated collector
+        run: python -I trusted/scripts/run_main_evidence_tests.py --evidence result
+"""
+JUNIT = """<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="3" failures="0" errors="0" skipped="1" time="4.0">
+    <testcase classname="tests.test_alpha" name="test_ok" time="1.0"/>
+    <testcase classname="tests.test_alpha" name="test_param[a]" time="2.5"/>
+    <testcase classname="tests.test_beta" name="test_skip" time="0.5"><skipped/></testcase>
+  </testsuite>
+</testsuites>
+"""
+SKILL = "## objetivo\n\ncontrol plane sintetico\n"
+REFERENCE = "## guia\n\nreferencia sintetica\n"
+
+
+def identity(**changes):
+    value = {
+        "schema_version": 1,
+        "repository": "example/repo",
+        "cohort": "engineering-baseline",
+        "subject_sha": SUBJECT,
+        "tree_sha": TREE,
+        "base_ref": "develop",
+        "base_sha": BASE,
+        "command": "python -m pytest -q",
+        "environment": {"runner": "local", **baseline.runtime_environment()},
+        "provenance": "fixture",
+        "wall_seconds": 5.0,
+    }
+    value.update(changes)
+    return value
+
+
+def build_root(directory: Path, *, allowance: bool = True) -> Path:
+    root = directory / "repo"
+    (root / "config").mkdir(parents=True)
+    (root / "alpha" / "references").mkdir(parents=True)
+    (root / ".github" / "workflows").mkdir(parents=True)
+    (root / "alpha" / "SKILL.md").write_text(SKILL, encoding="utf-8")
+    (root / "alpha" / "references" / "guide.md").write_text(REFERENCE, encoding="utf-8")
+    (root / ".github" / "workflows" / "validate.yml").write_text(WORKFLOW, encoding="utf-8")
+    (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (root / "junit.xml").write_text(JUNIT, encoding="utf-8")
+    config = {
+        "schema_version": 1,
+        "system": "context-budget",
+        "discovery": {"control_plane": ["*/SKILL.md"], "reference": ["*/references/**/*.md"]},
+        "defaults": {
+            "control_plane": {"max_bytes": 32, "max_line_chars": 80},
+            "reference": {"max_bytes": 200, "max_line_chars": 80},
+        },
+        "allowances": {},
+    }
+    if allowance:
+        config["allowances"]["alpha/SKILL.md"] = {
+            "max_bytes": len(SKILL.encode()), "max_line_chars": 100, "reason": "control plane sintetico maior que o teto",
+        }
+    (root / "config" / "context-budget.json").write_text(json.dumps(config), encoding="utf-8")
+    return root
+
+
+def write_json(path: Path, value) -> Path:
+    path.write_text(json.dumps(value), encoding="utf-8")
+    return path
+
+
+class BaselineReportTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = build_root(Path(self.directory.name))
+
+    def report(self, identity_value=None, *, facts=None, mapping=None, flows=None):
+        return baseline.build_report(
+            self.root,
+            identity_value or identity(),
+            self.root / "junit.xml",
+            facts,
+            self.root / "config" / "context-budget.json",
+            mapping,
+            flows,
+        )
+
+    def test_measures_context_suite_and_workflows(self):
+        payload = self.report()
+        context = payload["context_cost"]
+        self.assertEqual(context["control_planes"], 1)
+        self.assertEqual(context["references"], 1)
+        self.assertEqual(context["initial_load_bytes"], len(SKILL.encode()))
+        self.assertEqual(context["exceptions"], ["alpha/SKILL.md"])
+        self.assertEqual(context["exceeding"], [])
+        suite = payload["suite"]
+        self.assertEqual(suite["cases"], 3)
+        self.assertEqual(suite["counts"], {"tests": 3, "passed": 2, "failures": 0, "errors": 0, "skipped": 1})
+        self.assertEqual(suite["sum_case_seconds"], 4.0)
+        self.assertEqual(suite["hotspots"][0]["id"], "tests.test_alpha::test_param[a]")
+        self.assertEqual(payload["wall_comparison"]["status"], "serial")
+        self.assertEqual(payload["wall_comparison"]["overhead_seconds"], 1.0)
+        self.assertEqual(len(payload["workflows"]), 2)
+        self.assertEqual([row["kind"] for row in payload["workflows"]], ["direct", "indirect"])
+        self.assertEqual(payload["workflows"][1]["runner"], "isolated-pytest-collector")
+        self.assertTrue(payload["workflows"][0]["junit_configured"])
+        self.assertEqual(payload["workflows"][0]["purpose"], "UNKNOWN")
+        self.assertIn("workflow-purpose:.github/workflows/validate.yml", payload["unknowns"])
+        self.assertEqual(payload["binding"]["checkout"]["status"], "unavailable")
+
+    def test_missing_wall_time_is_unknown_not_zero(self):
+        value = identity()
+        value.pop("wall_seconds")
+        payload = self.report(value)
+        self.assertEqual(payload["wall_comparison"]["status"], "UNKNOWN")
+        self.assertNotIn("wall_seconds", payload["wall_comparison"])
+        self.assertIn("wall_comparison: tempo de parede não instrumentado", payload["unknowns"])
+
+    def test_wall_below_case_sum_is_overlap_not_gain(self):
+        payload = self.report(identity(wall_seconds=1.0))
+        self.assertEqual(payload["wall_comparison"]["status"], "parallel-or-overlap")
+        self.assertLess(payload["wall_comparison"]["overhead_seconds"], 0)
+
+    def test_duplicate_case_id_is_rejected(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace("test_param[a]", "test_ok"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "ID de caso repetido"):
+            self.report()
+
+    def test_declared_failure_totals_must_match_parsed_cases(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace('failures="0"', 'failures="9"'), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "total declarado de failures"):
+            self.report()
+
+    def test_declared_tests_above_cases_do_not_become_subtests_without_facts(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace('tests="3"', 'tests="99999"'), encoding="utf-8")
+        payload = self.report()
+        self.assertEqual(payload["suite"]["cases"], 3)
+        self.assertEqual(payload["suite"]["declared_tests"], 99999)
+        self.assertIsNone(payload["suite"]["subtests_declared"])
+        self.assertIn("subtest-identity: subtestes sem contagem própria no recibo de fatos", payload["unknowns"])
+
+    def test_facts_supply_the_subtest_count(self):
+        facts = write_json(Path(self.directory.name) / "facts.json", {"subtests": 4, "exit_code": 0})
+        payload = self.report(facts=facts)
+        self.assertEqual(payload["suite"]["subtests_declared"], 4)
+        self.assertNotIn("subtest-identity: subtestes sem contagem própria no recibo de fatos", payload["unknowns"])
+
+    def test_explicit_zero_failures_cannot_hide_failed_cases(self):
+        failed = JUNIT.replace('failures="0"', 'failures="0"').replace(
+            '<testcase classname="tests.test_alpha" name="test_ok" time="1.0"/>',
+            '<testcase classname="tests.test_alpha" name="test_ok" time="1.0"><failure message="x"/></testcase>')
+        (self.root / "junit.xml").write_text(failed, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "total declarado de failures"):
+            self.report()
+
+    def test_absent_times_are_unknown_not_zero(self):
+        no_time = JUNIT.replace(' time="4.0"', '').replace(' time="1.0"', '').replace(' time="2.5"', '').replace(' time="0.5"', '')
+        (self.root / "junit.xml").write_text(no_time, encoding="utf-8")
+        payload = self.report()
+        self.assertIsNone(payload["suite"]["sum_case_seconds"])
+        self.assertEqual(payload["wall_comparison"]["status"], "UNKNOWN")
+        self.assertIn("wall_comparison: soma de casos indisponível: nenhum caso traz tempo", payload["unknowns"])
+
+    def test_divergent_environment_is_rejected(self):
+        value = identity(environment={"runner": "local", "os": "windows-x86", "python": "2.7"})
+        with self.assertRaisesRegex(ValueError, "environment-mismatch"):
+            self.report(value)
+
+    def test_github_hosted_requires_facts(self):
+        value = identity(environment={"runner": "github-hosted", "os": "ubuntu-24.04", "python": "3.12.3"},
+                         workflow={"run_id": 1, "attempt": 1})
+        with self.assertRaisesRegex(ValueError, "exige recibo de fatos"):
+            self.report(value)
+
+    def test_github_hosted_facts_bind_the_run(self):
+        value = identity(environment={"runner": "github-hosted", "os": "ubuntu-24.04", "python": "3.12.3"},
+                         workflow={"run_id": 1, "attempt": 1})
+        facts = write_json(Path(self.directory.name) / "facts.json", {"run_id": 2, "attempt": 1})
+        with self.assertRaisesRegex(ValueError, "run_id difere"):
+            self.report(value, facts=facts)
+
+    def test_merge_preview_absence_is_unknown(self):
+        payload = self.report()
+        self.assertEqual(payload["binding"]["merge_preview"]["status"], "UNKNOWN")
+        self.assertIn("merge-preview: merge preview não declarado; HEAD e merge SHA não são equivalentes por presunção", payload["unknowns"])
+
+    def test_g0_absence_is_unknown_and_observed_requires_fields(self):
+        payload = self.report()
+        self.assertEqual(payload["g0"]["status"], "UNKNOWN")
+        self.assertTrue(payload["g0"]["read_only"])
+        with self.assertRaisesRegex(ValueError, "campo ausente"):
+            baseline.g0_record({"schema_version": 1, "status": "observed"})
+
+    def test_history_must_be_declared_not_observed(self):
+        with self.assertRaisesRegex(ValueError, "não pode se declarar observed"):
+            baseline.history_baseline({"schema_version": 1, "observations": [
+                {"id": "run-1", "source": "https://example.invalid", "provenance": "observed"},
+            ]})
+
+    def test_declared_test_command_of_reusable_workflow_is_inventoried(self):
+        reusable = """name: Reusable
+on:
+  workflow_call:
+    inputs:
+      test-command:
+        default: 'python -m pytest -vv --junitxml=evidence.xml'
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    with:
+      test-command: python -m pytest -q
+    steps:
+      - name: Run
+        run: bash -c "$TEST_COMMAND"
+"""
+        (self.root / ".github" / "workflows" / "reusable.yml").write_text(reusable, encoding="utf-8")
+        rows = baseline.workflow_inventory(self.root, None)
+        declared = [row for row in rows if row["workflow"].endswith("reusable.yml")]
+        self.assertEqual(declared[0]["step"], "with.test-command")
+        self.assertEqual(declared[0]["kind"], "direct")
+
+    def test_quoted_indirect_runner_is_inventoried(self):
+        payload = self.report()
+        self.assertEqual([row["kind"] for row in payload["workflows"]], ["direct", "indirect"])
+
+    def test_mcp_suite_without_workflow_step_is_unknown(self):
+        payload = self.report()
+        self.assertEqual(payload["mcp_suite"]["status"], "UNKNOWN")
+        self.assertIn("mcp-suite: nenhum passo MCP declarado nos workflows lidos", payload["unknowns"])
+
+    def test_controls_map_tests_to_execution(self):
+        controls = {"schema_version": 1, "controls": [
+            {"area": "suite", "test": "tests.test_alpha::test_ok", "risk": "dupla contagem", "oracle": "JUnit"},
+        ]}
+        payload = baseline.controls_mapping(controls, {"tests.test_alpha::test_ok"})
+        self.assertTrue(payload["controls"][0]["test_executed"])
+
+    def test_declared_total_below_parsed_cases_is_rejected(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace('tests="3"', 'tests="2"'), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "menor que os casos lidos"):
+            self.report()
+
+    def test_stale_artifact_digest_is_rejected(self):
+        value = identity(artifact={"id": 7, "digest": "sha256:" + "0" * 64})
+        with self.assertRaisesRegex(ValueError, "artifact-record: identidade com artefato exige registro"):
+            self.report(value)
+
+    def test_facts_from_another_head_are_rejected(self):
+        facts = write_json(Path(self.directory.name) / "facts.json", {"subject_sha": "d" * 40})
+        with self.assertRaisesRegex(ValueError, "facts-identity-mismatch"):
+            self.report(facts=facts)
+
+    def test_facts_junit_digest_must_match_read_bytes(self):
+        facts = write_json(Path(self.directory.name) / "facts.json", {"junit_sha256": "0" * 64})
+        with self.assertRaisesRegex(ValueError, "junit_sha256"):
+            self.report(facts=facts)
+
+    def test_failed_execution_is_not_a_baseline(self):
+        facts = write_json(Path(self.directory.name) / "facts.json", {"exit_code": 1})
+        with self.assertRaisesRegex(ValueError, "não terminou com sucesso"):
+            self.report(facts=facts)
+
+    def test_workflow_map_cannot_reference_missing_workflow(self):
+        with self.assertRaisesRegex(ValueError, "caminhos inexistentes"):
+            self.report(mapping={".github/workflows/missing.yml": {"purpose": "x"}})
+
+    def test_workflow_map_supplies_declared_purpose(self):
+        payload = self.report(mapping={
+            ".github/workflows/validate.yml": {"purpose": "official validation", "ownership": "validate"},
+        })
+        self.assertEqual(payload["workflows"][0]["purpose"], "official validation")
+        self.assertNotIn("workflow-purpose:.github/workflows/validate.yml", payload["unknowns"])
+
+    def test_flows_are_reported_as_fixture_and_unknown_observation(self):
+        flows = {"schema_version": 1, "subject_sha": SUBJECT, "scenarios": [
+            {"id": "normal", "events": [{"kind": "plan", "fingerprint": "a"}]},
+        ]}
+        payload = self.report(flows=flows)
+        self.assertEqual(payload["flows"]["provenance"], "fixture")
+        self.assertIn("flow-observation: cenários são fixture, não sessão real", payload["unknowns"])
+
+    def test_report_is_deterministic(self):
+        first = json.dumps(self.report(), sort_keys=True)
+        second = json.dumps(self.report(), sort_keys=True)
+        self.assertEqual(first, second)
+
+    def test_missing_identity_field_is_rejected(self):
+        value = identity()
+        value.pop("tree_sha")
+        with self.assertRaisesRegex(ValueError, "campos ausentes"):
+            self.report(value)
+
+    def test_negative_time_is_rejected(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace('time="1.0"', 'time="-1.0"'), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "tempo negativo"):
+            self.report()
+
+    def test_allowance_must_be_an_actual_measurement(self):
+        payload = self.report()
+        row = next(item for item in payload["context_cost"]["entries"] if item["path"] == "alpha/SKILL.md")
+        self.assertTrue(row["allowance_matches"])
+
+
+class FlowScenarioTest(unittest.TestCase):
+    def scenarios(self):
+        return {
+            "schema_version": 1,
+            "subject_sha": SUBJECT,
+            "scenarios": [
+                {"id": "normal", "events": [
+                    {"kind": "plan", "fingerprint": "a"},
+                    {"kind": "check", "fingerprint": "a"},
+                    {"kind": "suite", "fingerprint": "a"},
+                    {"kind": "publish", "fingerprint": "a"},
+                ]},
+                {"id": "remediation", "retry_limit": 2, "events": [
+                    {"kind": "check", "fingerprint": "a"},
+                    {"kind": "retry", "fingerprint": "a"},
+                    {"kind": "check", "fingerprint": "b"},
+                    {"kind": "retry", "fingerprint": "b", "new_input": True},
+                    {"kind": "publish", "fingerprint": "b"},
+                ]},
+                {"id": "recovery", "events": [
+                    {"kind": "check", "fingerprint": "a"},
+                    {"kind": "wait", "fingerprint": "a"},
+                    {"kind": "resume", "fingerprint": "a", "checkpoint": "step-3"},
+                    {"kind": "reuse", "fingerprint": "a"},
+                    {"kind": "publish", "fingerprint": "a"},
+                ]},
+                {"id": "limit", "retry_limit": 1, "events": [
+                    {"kind": "retry", "fingerprint": "a", "attempt": 2},
+                    {"kind": "resume", "fingerprint": "a"},
+                    {"kind": "mystery"},
+                ]},
+            ],
+        }
+
+    def test_scenarios_classify_required_work_and_avoidable_repetition(self):
+        result = baseline.flow_baseline(self.scenarios(), identity())
+        rows = {row["id"]: row for row in result["scenarios"]}
+        self.assertEqual(result["provenance"], "fixture")
+        self.assertEqual(rows["normal"]["material_steps"], 4)
+        self.assertEqual(rows["normal"]["avoidable_repetition"], 0)
+        self.assertEqual(rows["remediation"]["avoidable_repetition"], 1)
+        self.assertEqual(rows["remediation"]["material_steps"], 3)
+        self.assertEqual(rows["recovery"]["recovery"], 1)
+        self.assertEqual(rows["recovery"]["required_wait"], 1)
+        self.assertEqual(rows["recovery"]["reuse"], 1)
+        self.assertEqual(rows["limit"]["limit_reached"], 1)
+        self.assertEqual(rows["limit"]["counts"]["resume-without-checkpoint"], 1)
+        self.assertEqual(rows["limit"]["counts"]["unknown-event"], 1)
+
+    def test_scenarios_from_another_material_are_rejected(self):
+        flows = self.scenarios()
+        flows["subject_sha"] = "d" * 40
+        with self.assertRaisesRegex(ValueError, "flows-identity-mismatch"):
+            baseline.flow_baseline(flows, identity())
+
+    def test_duplicate_scenario_ids_are_rejected(self):
+        flows = self.scenarios()
+        flows["scenarios"].append(dict(flows["scenarios"][0]))
+        with self.assertRaisesRegex(ValueError, "id único"):
+            baseline.flow_baseline(flows, identity())
+
+
+class CheckoutBindingTest(unittest.TestCase):
+    def test_divergent_checkout_is_rejected(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+            (root / "file.txt").write_text("x\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "material"], cwd=root, check=True)
+            head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+            tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=root, text=True).strip()
+            self.assertEqual(baseline.checkout_binding(root, identity(subject_sha=head, tree_sha=tree))["status"], "verified")
+            with self.assertRaisesRegex(ValueError, "identity-diverges-from-checkout"):
+                baseline.checkout_binding(root, identity())
+
+
+class BaselineCliTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = build_root(Path(self.directory.name))
+        self.identity = write_json(Path(self.directory.name) / "identity.json", identity())
+
+    def run_cli(self, *extra):
+        return subprocess.run([
+            sys.executable, str(SCRIPTS / "report_controller_baseline.py"),
+            "--root", str(self.root), "--identity", str(self.identity),
+            "--junit", str(self.root / "junit.xml"), "--out", str(Path(self.directory.name) / "out.json"),
+            "--diagnosis", str(Path(self.directory.name) / "out.md"), *extra,
+        ], capture_output=True, text=True, check=False)
+
+    def test_cli_writes_json_and_markdown(self):
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads((Path(self.directory.name) / "out.json").read_text())
+        self.assertEqual(payload["report"], "controller-baseline")
+        markdown = (Path(self.directory.name) / "out.md").read_text()
+        self.assertIn("# Baseline de eficiência — engineering-baseline", markdown)
+        self.assertIn("## UNKNOWN", markdown)
+
+    def test_cli_rejects_mixed_cohort(self):
+        result = self.run_cli("--cohort", "post-246")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("mixed-cohort", result.stderr)
+        self.assertFalse((Path(self.directory.name) / "out.json").exists())
+
+
+class Round3BindingTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = build_root(Path(self.directory.name))
+
+    def report(self, identity_value=None, *, flows=None, mapping=None, budgets=None, recon=None, g0=None):
+        return baseline.build_report(
+            self.root, identity_value or identity(), self.root / "junit.xml", None,
+            self.root / "config" / "context-budget.json", mapping, flows, g0, None, None, budgets, recon,
+        )
+
+    def test_merge_preview_records_head_and_unresolved_trees(self):
+        value = identity(head_sha="d" * 40, merge_preview_sha="e" * 40)
+        preview = self.report(value)["binding"]["merge_preview"]
+        self.assertEqual(preview["status"], "declared")
+        self.assertTrue(preview["differs_from_head"])
+        self.assertTrue(preview["head_differs_from_merge"])
+        self.assertEqual(preview["tree_equality"], "UNKNOWN")
+        self.assertIn("merge-preview: árvores não resolvidas no checkout; igualdade de tree não é presumida",
+                      self.report(value)["unknowns"])
+
+    def test_github_hosted_facts_require_subject_and_digest(self):
+        value = identity(environment={"runner": "github-hosted", "os": "linux-x86_64", "python": "3.12.3"},
+                         workflow={"run_id": 1, "attempt": 1})
+        facts = write_json(Path(self.directory.name) / "facts.json", {"run_id": 1, "attempt": 1})
+        with self.assertRaisesRegex(ValueError, "exige subject_sha"):
+            baseline.build_report(self.root, value, self.root / "junit.xml", facts,
+                                  self.root / "config" / "context-budget.json", None)
+
+    def test_flow_template_without_subject_is_a_declared_model(self):
+        flows = {"schema_version": 1, "scenarios": [
+            {"id": "normal", "events": [{"kind": "plan", "fingerprint": "a"}]},
+        ]}
+        payload = self.report(flows=flows)
+        self.assertTrue(payload["flows"]["template"])
+        self.assertIn("flow-identity: fixture de modelo sem SHA do material", payload["unknowns"])
+
+    def test_module_without_time_is_unknown_not_zero(self):
+        no_time = """<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="2" failures="0" errors="0" skipped="0" time="1.0">
+    <testcase classname="alpha.test_ok" name="test_ok" time="1.0"/>
+    <testcase classname="beta.test_none" name="test_none"/>
+  </testsuite>
+</testsuites>
+"""
+        (self.root / "junit.xml").write_text(no_time, encoding="utf-8")
+        payload = self.report()
+        module = next(row for row in payload["suite"]["modules"] if row["module"] == "beta.test_none")
+        self.assertIsNone(module["seconds"])
+        self.assertIsNone(module["share"])
+        markdown = baseline.markdown(payload)
+        self.assertIn("| `beta.test_none` | 1 | UNKNOWN | UNKNOWN |", markdown)
+        self.assertIn("Total declarado x casos lidos: consistente", markdown)
+
+    def test_declared_tests_above_cases_is_recorded(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace('tests="3"', 'tests="99999"'), encoding="utf-8")
+        payload = self.report()
+        self.assertEqual(payload["declared_discrepancy"]["status"], "UNKNOWN")
+        self.assertEqual(payload["declared_discrepancy"]["difference"], 99996)
+        self.assertIn("declared-tests-above-cases: 99996 declarados a mais sem recibo de subtestes", payload["unknowns"])
+
+    def test_budgets_mark_within_exceeded_and_unknown(self):
+        budgets = {"schema_version": 1, "budgets": [
+            {"phase": "context", "ownership": "skill", "unit": "bytes", "limit": 10000,
+             "measure": "initial_load_bytes", "source": "teto sintetico"},
+            {"phase": "suite", "ownership": "validate", "unit": "seconds", "limit": 1,
+             "measure": "suite_seconds", "source": "teto sintetico"},
+            {"phase": "audit", "ownership": "audit", "unit": "seconds", "limit": 10,
+             "measure": "UNKNOWN", "source": "nao cronometrado"},
+        ]}
+        report = baseline.budgets_report(budgets, {"initial_load_bytes": 100}, {"cases": 3, "sum_case_seconds": 4.0})
+        statuses = {row["phase"]: row["status"] for row in report["rows"]}
+        self.assertEqual(statuses, {"context": "within", "suite": "exceeded", "audit": "UNKNOWN"})
+        with self.assertRaisesRegex(ValueError, "phase, ownership e source"):
+            baseline.budgets_report({"schema_version": 1, "budgets": [{"phase": "x"}]}, {}, {})
+
+    def test_candidates_measure_named_modules(self):
+        suite = {"modules": [
+            {"module": "tests/test_eval_harness.py", "cases": 2, "seconds": 1.5},
+            {"module": "tests/test_hygiene_gate.py", "cases": 1, "seconds": 0.5},
+        ]}
+        rows = {row["candidate"]: row for row in baseline.candidate_costs(suite)}
+        self.assertEqual(rows["eval-harness"]["status"], "measured")
+        self.assertEqual(rows["eval-harness"]["seconds"], 1.5)
+        self.assertEqual(rows["hygiene"]["cases"], 1)
+        self.assertEqual(rows["publisher"]["status"], "UNKNOWN")
+        self.assertIsNone(rows["publisher"]["seconds"])
+
+    def test_workflow_rows_carry_material_isolation_authority_and_gate(self):
+        payload = self.report(identity(merge_preview_sha=SUBJECT), mapping={
+            ".github/workflows/validate.yml": {"purpose": "official validation", "ownership": "validate", "gate": True, "material": "merge"},
+        })
+        row = payload["workflows"][0]
+        self.assertEqual(row["material_sha"], SUBJECT)
+        self.assertEqual(row["material_source"], "merge")
+        without = self.report(mapping={
+            ".github/workflows/validate.yml": {"purpose": "official validation", "ownership": "validate", "gate": True, "material": "merge"},
+        })
+        self.assertEqual(without["workflows"][0]["material_sha"], "UNKNOWN")
+        self.assertTrue(row["workflow_sha256"].startswith("sha256:"))
+        self.assertEqual(row["isolation"]["runs_on"], "ubuntu-latest")
+        self.assertFalse(row["isolation"]["container"])
+        self.assertEqual(row["authority"]["permissions"], "UNKNOWN")
+        self.assertTrue(row["gate"])
+
+    def test_workflow_gate_must_be_boolean(self):
+        with self.assertRaisesRegex(ValueError, "gate deve ser booleano"):
+            self.report(mapping={".github/workflows/validate.yml": {"purpose": "x", "gate": "yes"}})
+
+    def test_reconciliation_requires_all_three_issues(self):
+        entry = {"issue": 112, "title": "t", "relevance": "r", "status": "covered", "evidence": ["a.py"]}
+        with self.assertRaisesRegex(ValueError, "#112, #179 e #241"):
+            baseline.reconciliation_record({"schema_version": 1, "entries": [entry]})
+        complete = {"schema_version": 1, "entries": [
+            entry,
+            {**entry, "issue": 179, "status": "not-applicable"},
+            {**entry, "issue": 241, "status": "partial"},
+        ]}
+        payload = self.report(recon=complete)
+        self.assertEqual(payload["reconciliation"]["status"], "declared")
+        self.assertIn("reconciliation:#241:partial", payload["unknowns"])
+
+    def test_g0_observed_requires_workflows_checks_and_runs(self):
+        with self.assertRaisesRegex(ValueError, "campo ausente: workflows"):
+            baseline.g0_record({"schema_version": 1, "status": "observed", "source": "x",
+                                "identity": {}, "availability": {}})
+
+    def test_cli_accepts_budgets_and_reconciliation(self):
+        root = Path(self.directory.name)
+        budgets = write_json(root / "budgets.json", {"schema_version": 1, "budgets": [
+            {"phase": "context", "ownership": "skill", "unit": "bytes", "limit": 10000,
+             "measure": "initial_load_bytes", "source": "teto sintetico"},
+        ]})
+        recon = write_json(root / "recon.json", {"schema_version": 1, "entries": [
+            {"issue": 112, "title": "t", "relevance": "r", "status": "covered", "evidence": ["a.py"]},
+            {"issue": 179, "title": "t", "relevance": "r", "status": "not-applicable", "evidence": ["a.py"]},
+            {"issue": 241, "title": "t", "relevance": "r", "status": "covered", "evidence": ["a.py"]},
+        ]})
+        result = subprocess.run([
+            sys.executable, str(SCRIPTS / "report_controller_baseline.py"),
+            "--root", str(self.root), "--identity", str(write_json(root / "identity.json", identity())),
+            "--junit", str(self.root / "junit.xml"), "--budgets", str(budgets),
+            "--reconciliation", str(recon), "--out", str(root / "out.json"),
+        ], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads((root / "out.json").read_text())
+        self.assertEqual(payload["budgets"]["rows"][0]["status"], "within")
+        self.assertEqual(payload["reconciliation"]["status"], "declared")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class Round4BindingTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = build_root(Path(self.directory.name))
+
+    def report(self, identity_value=None, *, facts=None, mapping=None, budgets=None, g0=None):
+        return baseline.build_report(
+            self.root, identity_value or identity(), self.root / "junit.xml", facts,
+            self.root / "config" / "context-budget.json", mapping, None, g0, None, None, budgets, None,
+        )
+
+    def test_junit_with_another_subject_is_rejected(self):
+        embedded = JUNIT.replace(
+            '<testsuite name="pytest"',
+            f'<testsuite name="pytest"><properties><property name="skill.subject_sha" value="{"d" * 40}"/></properties>',
+        )
+        (self.root / "junit.xml").write_text(embedded, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "junit-subject-mismatch"):
+            self.report()
+
+    def test_github_hosted_requires_subject_inside_junit(self):
+        import hashlib
+        value = identity(environment={"runner": "github-hosted", "os": "ubuntu-24.04", "python": "3.12.3"},
+                         workflow={"run_id": 1, "attempt": 1})
+        digest = hashlib.sha256((self.root / "junit.xml").read_bytes()).hexdigest()
+        facts = write_json(Path(self.directory.name) / "facts.json", {
+            "subject_sha": SUBJECT, "junit_sha256": digest, "exit_code": 0, "run_id": 1, "attempt": 1,
+        })
+        with self.assertRaisesRegex(ValueError, "exige o SHA medido dentro do JUnit"):
+            self.report(value, facts=facts)
+
+    def test_subtests_from_facts_explain_declared_total(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace('tests="3"', 'tests="7"'), encoding="utf-8")
+        facts = write_json(Path(self.directory.name) / "facts.json", {"subtests": 4, "exit_code": 0})
+        payload = self.report(facts=facts)
+        self.assertEqual(payload["declared_discrepancy"]["status"], "subtests-declared")
+        self.assertEqual(payload["declared_discrepancy"]["subtests"], 4)
+        self.assertNotIn("declared-tests-above-cases: 4 declarados a mais sem recibo de subtestes", payload["unknowns"])
+
+    def test_budget_reference_divergence_is_recorded(self):
+        budgets = {"schema_version": 1, "budgets": [
+            {"phase": "suite", "ownership": "validate", "unit": "cases", "limit": 5000,
+             "measure": "suite_cases", "source": "referencia historica", "reference_value": 2},
+        ]}
+        report = baseline.budgets_report(budgets, {"initial_load_bytes": 100}, {"cases": 3, "sum_case_seconds": 4.0})
+        row = report["rows"][0]
+        self.assertEqual(row["reference_delta"], 1)
+        self.assertEqual(row["source_consistency"], "divergent")
+
+    def test_measured_workflow_row_has_junit_and_head_material(self):
+        workflow = """name: Measure
+on:
+  workflow_dispatch:
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run suite and measure
+        run: python scripts/measure_controller_baseline_ci.py --root .
+"""
+        (self.root / ".github" / "workflows" / "measure.yml").write_text(workflow, encoding="utf-8")
+        head = "e" * 40
+        payload = self.report(identity(head_sha=head), mapping={
+            ".github/workflows/measure.yml": {"purpose": "measure", "gate": False, "material": "head"},
+        })
+        row = next(item for item in payload["workflows"] if item["workflow"].endswith("measure.yml"))
+        self.assertEqual(row["kind"], "indirect")
+        self.assertEqual(row["runner"], "measured-suite")
+        self.assertTrue(row["junit_configured"])
+        self.assertEqual(row["material_sha"], head)
+        self.assertEqual(row["material_source"], "head")
+
+    def test_g0_rejects_hash_that_does_not_match_checkout(self):
+        g0 = self.g0_payload("sha256:" + "0" * 64)
+        with self.assertRaisesRegex(ValueError, "hash de .* difere do arquivo"):
+            baseline.g0_record(g0, self.root, identity())
+
+    def test_g0_rejects_captured_at_before_material(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "material"], cwd=self.root, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=self.root, text=True).strip()
+        g0 = self.g0_payload(baseline.sha256((self.root / ".github" / "workflows" / "validate.yml").read_bytes()),
+                             captured_at="2000-01-01T00:00:00Z")
+        with self.assertRaisesRegex(ValueError, "antecede o commit do workflow registrado"):
+            baseline.g0_record(g0, self.root, identity(subject_sha=head, tree_sha=tree))
+
+    def g0_payload(self, digest, captured_at="2030-01-01T00:00:00Z"):
+        return {
+            "schema_version": 1, "status": "observed", "captured_at": captured_at,
+            "source": "gh api", "identity": {"develop": {"sha": SUBJECT, "tree": TREE},
+                                            "main": {"sha": BASE, "tree": TREE}},
+            "availability": {"runs": "observed"},
+            "workflows": {
+                "files": [{
+                    "path": ".github/workflows/validate.yml", "sha256": digest,
+                    "triggers": ["workflow_dispatch"], "dispatch": True,
+                }],
+                "dispatch": [".github/workflows/validate.yml"],
+                "dispatch_reason": "a medição roda no workflow sob demanda",
+                "measurement": ".github/workflows/validate.yml",
+                "gate": ".github/workflows/validate.yml",
+            },
+            "checks": {"required": [{"ruleset": 1, "name": "Protect develop", "contexts": ["Structure and tests"]}]},
+            "runs": {"observed": [{
+                "id": 1, "head_sha": SUBJECT, "event": "push", "conclusion": "success",
+                "jobs": [{"id": 2, "name": "validate", "started_at": "2030-01-01T00:00:00Z",
+                          "completed_at": "2030-01-01T00:01:40Z"}],
+            }]},
+            "provenance": {"captured_by": "gh api"},
+        }
+
+
+class StoredBaselineTest(unittest.TestCase):
+    def test_ancestor_commit_is_a_stored_record_not_a_divergence(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+            (root / "file.txt").write_text("x\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "material"], cwd=root, check=True)
+            subject = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+            tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=root, text=True).strip()
+            (root / "baseline.json").write_text("{}\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "stored baseline"], cwd=root, check=True)
+            binding = baseline.checkout_binding(root, identity(subject_sha=subject, tree_sha=tree))
+            self.assertEqual(binding["status"], "stored-record")
+            self.assertEqual(binding["subject_sha"], subject)
+            with self.assertRaisesRegex(ValueError, "tree declarada"):
+                baseline.checkout_binding(root, identity(subject_sha=subject, tree_sha="f" * 40))
+
+
+class Round5FailClosedTest(unittest.TestCase):
+    """Controles negativos da rodada 5: ausência nunca vira zero nem sucesso."""
+
+    def setUp(self) -> None:
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = build_root(Path(self.directory.name))
+
+    def junit_with_subject(self) -> None:
+        """JUnit de execução remota: o material medido viaja dentro do XML."""
+        properties = (
+            f'<properties><property name="skill.subject_sha" value="{SUBJECT}"/>'
+            f'<property name="skill.tree_sha" value="{TREE}"/></properties>'
+        )
+        (self.root / "junit.xml").write_text(JUNIT.replace('time="4.0">', f'time="4.0">{properties}'), encoding="utf-8")
+
+    def report(self, identity_value=None, *, facts=None, flows=None, hotspots=None, cohorts=None,
+               artifact=None, mapping=None):
+        record = json.loads(Path(artifact).read_text(encoding="utf-8")) if artifact is not None else None
+        return baseline.build_report(
+            self.root, identity_value or identity(), self.root / "junit.xml", facts,
+            self.root / "config" / "context-budget.json", mapping, flows,
+            hotspots=hotspots, cohorts=cohorts, artifact=record,
+        )
+
+    def test_observed_sample_without_facts_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "amostra observada exige recibo de fatos"):
+            self.report(identity(provenance="observed"))
+
+    def test_observed_sample_without_git_checkout_is_rejected(self):
+        facts = write_json(Path(self.directory.name) / "facts.json", {"exit_code": 0})
+        with self.assertRaisesRegex(ValueError, "checkout-unavailable"):
+            self.report(identity(provenance="observed"), facts=facts)
+
+    def test_fixture_without_git_checkout_is_unknown_not_verified(self):
+        payload = self.report()
+        self.assertEqual(payload["binding"]["checkout"]["status"], "unavailable")
+        self.assertIn("checkout: checkout sem repositório Git", payload["unknowns"])
+
+    def test_g0_all_unknown_jobs_never_produce_zero_seconds(self):
+        runs = {"observed": [{
+            "id": 1, "head_sha": SUBJECT, "event": "push", "conclusion": "success",
+            "jobs": [{"id": 2, "name": "a", "conclusion": "success"},
+                     {"id": 3, "name": "b", "started_at": "2030-01-01T00:00:05Z", "completed_at": "2030-01-01T00:00:01Z"}],
+        }]}
+        rows, seconds, status = baseline.g0_runs(runs)
+        self.assertIsNone(seconds)
+        self.assertEqual(status, "UNKNOWN")
+        self.assertEqual([job["duration_status"] for job in rows[0]["jobs"]], ["UNKNOWN", "clock-skew"])
+
+    def test_g0_skipped_job_is_not_counted(self):
+        runs = {"observed": [{
+            "id": 1, "head_sha": SUBJECT, "event": "push", "conclusion": "success",
+            "jobs": [{"id": 2, "name": "a", "conclusion": "success",
+                      "started_at": "2030-01-01T00:00:00Z", "completed_at": "2030-01-01T00:01:00Z"},
+                     {"id": 3, "name": "b", "conclusion": "skipped",
+                      "started_at": "2030-01-01T00:02:00Z", "completed_at": "2030-01-01T00:05:00Z"}],
+        }]}
+        rows, seconds, status = baseline.g0_runs(runs)
+        self.assertEqual(seconds, 60.0)
+        self.assertEqual(status, "observed")
+        self.assertEqual(rows[0]["jobs"][1]["duration_status"], "skipped")
+
+    def test_g0_empty_identity_is_rejected(self):
+        g0 = {"schema_version": 1, "status": "observed", "source": "x", "identity": {},
+              "availability": {}, "workflows": {"files": []}, "checks": {}, "runs": {}, "provenance": {}}
+        with self.assertRaisesRegex(ValueError, "identity não pode ser vazio"):
+            baseline.g0_record(g0)
+
+    def test_verify_mode_of_native_collector_is_not_a_suite_run(self):
+        self.assertIsNone(baseline.pytest_invocations(
+            "python -I trusted/scripts/run_main_evidence_tests.py --verify --evidence evidence"))
+        self.assertEqual(baseline.pytest_invocations(
+            "python -I trusted/scripts/run_main_evidence_tests.py --evidence evidence"),
+            ("indirect", "isolated-pytest-collector"))
+
+    def test_unknown_flow_event_is_reported_not_hidden(self):
+        flows = {"schema_version": 1, "scenarios": [
+            {"id": "limit", "events": [{"kind": "plan", "fingerprint": "a"}, {"kind": "mystery"}]},
+        ]}
+        payload = self.report(flows=flows)
+        scenario = payload["flows"]["scenarios"][0]
+        self.assertEqual(scenario["unknown_events"], [2])
+        self.assertIn("flow-unknown-event:limit:1", payload["unknowns"])
+        self.assertIn("Eventos desconhecidos", baseline.markdown(payload))
+
+    def test_trace_events_require_phase_cause_anchor_and_effect(self):
+        flows = {"schema_version": 1, "scenarios": [
+            {"id": "remediation", "events": [{"kind": "plan-deviation", "fingerprint": "a"}]},
+        ]}
+        with self.assertRaisesRegex(ValueError, "plan-deviation exige phase, cause, anchor, effect"):
+            self.report(flows=flows)
+
+    def test_flow_scenarios_classify_recurrence_and_routing_failure(self):
+        payload = self.report(flows={
+            "schema_version": 1,
+            "scenarios": [{"id": "limit", "events": [
+                {"kind": "re-read", "fingerprint": "a", "phase": "p", "cause": "c", "anchor": "a", "effect": "e"},
+                {"kind": "recurrence", "fingerprint": "a", "phase": "p", "cause": "c", "anchor": "a", "effect": "e"},
+                {"kind": "routing-failure", "fingerprint": "b", "phase": "p", "cause": "c", "anchor": "a", "effect": "e"},
+            ]}],
+        })
+        scenario = payload["flows"]["scenarios"][0]
+        self.assertEqual((scenario["re_read"], scenario["recurrence"], scenario["routing_failure"]), (1, 1, 1))
+        self.assertEqual(scenario["repeated_fingerprints"], ["a"])
+
+    def test_hotspots_receive_risk_and_unknown_is_not_removed(self):
+        risks = {"schema_version": 1, "rules": [
+            {"match": "test_param", "risk": "obligatory", "reason": "contrato"},
+        ]}
+        payload = self.report(hotspots=risks)
+        rows = {row["id"]: row for row in payload["hotspots"]["rows"]}
+        self.assertEqual(rows["tests.test_alpha::test_param[a]"]["risk"], "obligatory")
+        self.assertEqual(rows["tests.test_alpha::test_param[a]"]["action"], "keep")
+        self.assertEqual(rows["tests.test_alpha::test_ok"]["risk"], "UNKNOWN")
+        self.assertIn("hotspot-risk-unknown:tests.test_alpha::test_ok", payload["unknowns"])
+        self.assertIn("tests.test_alpha::test_ok", baseline.markdown(payload).replace("`", ""))
+
+    def test_hotspot_share_is_the_case_contribution(self):
+        payload = self.report(hotspots={"schema_version": 1, "rules": [
+            {"match": "test_ok", "risk": "obligatory", "reason": "contrato"},
+        ]})
+        row = next(item for item in payload["hotspots"]["rows"] if item["id"].endswith("test_ok"))
+        self.assertEqual(row["share"], 0.25)
+        self.assertEqual(row["module_share"], 0.875)
+
+    def test_hotspot_waste_is_a_removal_candidate_and_never_a_keep(self):
+        payload = self.report(hotspots={"schema_version": 1, "rules": [
+            {"match": "test_ok", "risk": "waste", "reason": "caminho redundante declarado"},
+        ]})
+        row = next(item for item in payload["hotspots"]["rows"] if item["id"].endswith("test_ok"))
+        self.assertEqual(row["risk"], "waste")
+        self.assertEqual(row["action"], "candidate")
+        markdown = baseline.markdown(payload)
+        self.assertIn("test_ok", markdown.replace("`", ""))
+
+    def test_all_skipped_g0_run_is_unknown_not_zero(self):
+        runs = {"observed": [{
+            "id": 1, "head_sha": SUBJECT, "event": "push", "conclusion": "success",
+            "jobs": [{"id": 2, "name": "a", "conclusion": "skipped",
+                      "started_at": "2030-01-01T00:00:00Z", "completed_at": "2030-01-01T00:01:00Z"}],
+        }]}
+        rows, seconds, status = baseline.g0_runs(runs)
+        self.assertIsNone(seconds)
+        self.assertEqual(status, "UNKNOWN")
+        self.assertEqual(rows[0]["jobs"][0]["duration_status"], "skipped")
+
+    def test_dirty_checkout_is_rejected(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "material"], cwd=self.root, check=True)
+        (self.root / "alpha" / "SKILL.md").write_text(SKILL + "alteracao nao commitada\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "checkout-dirty"):
+            self.report()
+        (self.root / "alpha" / "SKILL.md").write_text(SKILL, encoding="utf-8")
+        (self.root / "nota.txt").write_text("x\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "checkout-dirty"):
+            self.report()
+
+    def test_measurement_outputs_do_not_make_the_checkout_dirty(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "material"], cwd=self.root, check=True)
+        (self.root / "junit.xml").write_text(JUNIT + "\n", encoding="utf-8")
+        self.assertEqual(baseline.dirty_paths(self.root), [])
+
+    def test_hotspots_reject_invalid_risk_level(self):
+        with self.assertRaisesRegex(ValueError, "risk obrigatório/desperdício"):
+            self.report(hotspots={"schema_version": 1, "rules": [{"match": "x", "risk": "maybe", "reason": "r"}]})
+
+    def test_cohorts_must_declare_measured_material_and_checkpoints(self):
+        cohorts = {"schema_version": 1,
+                   "cohorts": [{"id": "engineering-baseline", "status": "measured", "material": "subject"}],
+                   "checkpoints": [
+                       {"after": "#246", "cohort": "post-246", "status": "pending", "reason": "r"},
+                       {"after": "#247", "cohort": "post-247", "status": "pending", "reason": "r"},
+                       {"after": "G5", "cohort": "post-g5", "status": "pending", "reason": "r"},
+                   ]}
+        with self.assertRaisesRegex(ValueError, "aponta coorte não declarada"):
+            self.report(cohorts=cohorts)
+        for missing in ("#246", "#247", "G5"):
+            incomplete = {**cohorts, "cohorts": cohorts["cohorts"] + [
+                {"id": "post-246", "status": "pending", "reason": "r"},
+                {"id": "post-247", "status": "pending", "reason": "r"},
+                {"id": "post-g5", "status": "pending", "reason": "r"},
+            ], "checkpoints": [item for item in cohorts["checkpoints"] if item["after"] != missing]}
+            with self.assertRaisesRegex(ValueError, "checkpoints de #246, #247 e G5"):
+                self.report(cohorts=incomplete)
+
+    def test_cohorts_mismatched_material_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "mediu outro material"):
+            baseline.cohorts_record({"schema_version": 1, "cohorts": [
+                {"id": "ci-baseline", "status": "measured", "material_sha": "d" * 40},
+            ], "checkpoints": []}, identity(cohort="ci-baseline"))
+
+    def test_cohorts_pending_are_unknowns(self):
+        payload = self.report(cohorts={"schema_version": 1,
+            "cohorts": [
+                {"id": "engineering-baseline", "status": "measured", "material": "subject"},
+                {"id": "post-246", "status": "pending", "reason": "r"},
+                {"id": "post-247", "status": "pending", "reason": "r"},
+                {"id": "post-g5", "status": "pending", "reason": "r"},
+            ],
+            "checkpoints": [
+                {"after": "#246", "cohort": "post-246", "status": "pending", "reason": "r"},
+                {"after": "#247", "cohort": "post-247", "status": "pending", "reason": "r"},
+                {"after": "G5", "cohort": "post-g5", "status": "pending", "reason": "r"},
+            ]})
+        self.assertIn("checkpoint-pending:#246", payload["unknowns"])
+        markdown = baseline.markdown(payload)
+        self.assertIn("## Coortes e checkpoints", markdown)
+        # Coorte pendente não tem material: a célula precisa dizer UNKNOWN, não `None`.
+        self.assertIn("| post-246 | pending | `UNKNOWN` |", markdown)
+        self.assertNotIn("| pending | `None` |", markdown)
+
+    def test_empty_controls_and_history_are_unknown(self):
+        self.assertEqual(baseline.controls_mapping({"schema_version": 1, "controls": []}, set())["status"], "UNKNOWN")
+        self.assertEqual(baseline.history_baseline({"schema_version": 1, "observations": []})["status"], "UNKNOWN")
+
+    def test_duplicate_control_and_history_ids_are_rejected(self):
+        control = {"area": "a", "test": "t", "risk": "r", "oracle": "o"}
+        with self.assertRaisesRegex(ValueError, "teste repetido"):
+            baseline.controls_mapping({"schema_version": 1, "controls": [control, control]}, set())
+        observation = {"id": "o", "source": "s", "provenance": "declared", "disposition": "context-only"}
+        with self.assertRaisesRegex(ValueError, "id repetido"):
+            baseline.history_baseline({"schema_version": 1, "observations": [observation, observation]})
+
+    def test_history_requires_individual_disposition(self):
+        with self.assertRaisesRegex(ValueError, "exige disposition"):
+            baseline.history_baseline({"schema_version": 1, "observations": [
+                {"id": "o", "source": "s", "provenance": "declared"},
+            ]})
+
+    def test_artifact_record_binds_run_and_junit(self):
+        self.junit_with_subject()
+        junit_digest = baseline.sha256((self.root / "junit.xml").read_bytes())
+        value = identity(environment={"runner": "github-hosted", "os": "linux-x86_64", "python": "3.12.3"},
+                         workflow={"run_id": 7, "attempt": 1},
+                         artifact={"id": 9, "digest": "sha256:" + "1" * 64})
+        facts = write_json(Path(self.directory.name) / "facts.json", {
+            "run_id": 7, "attempt": 1, "subject_sha": SUBJECT, "junit_sha256": junit_digest.removeprefix("sha256:"),
+            "exit_code": 0,
+        })
+        record = write_json(Path(self.directory.name) / "artifact.json", {
+            "schema_version": 1, "run_id": 7, "attempt": 1, "head_sha": SUBJECT,
+            "artifact": {"id": 9, "digest": "sha256:" + "1" * 64},
+            "files": {"junit.xml": junit_digest},
+        })
+        payload = self.report(value, facts=facts, artifact=record)
+        self.assertEqual(payload["binding"]["artifact"]["status"], "verified")
+        stale = write_json(Path(self.directory.name) / "stale.json", {
+            "schema_version": 1, "run_id": 7, "attempt": 1, "head_sha": SUBJECT,
+            "artifact": {"id": 9, "digest": "sha256:" + "1" * 64},
+            "files": {"junit.xml": "sha256:" + "0" * 64},
+        })
+        with self.assertRaisesRegex(ValueError, "junit.xml do artefato difere"):
+            self.report(value, facts=facts, artifact=stale)
+
+    def test_artifact_record_with_another_run_is_rejected(self):
+        self.junit_with_subject()
+        junit_digest = baseline.sha256((self.root / "junit.xml").read_bytes())
+        value = identity(environment={"runner": "github-hosted", "os": "linux-x86_64", "python": "3.12.3"},
+                         workflow={"run_id": 7, "attempt": 1},
+                         artifact={"id": 9, "digest": "sha256:" + "1" * 64})
+        facts = write_json(Path(self.directory.name) / "facts.json", {
+            "run_id": 7, "attempt": 1, "subject_sha": SUBJECT,
+            "junit_sha256": junit_digest.removeprefix("sha256:"), "exit_code": 0,
+        })
+        record = write_json(Path(self.directory.name) / "artifact.json", {
+            "schema_version": 1, "run_id": 8, "attempt": 1, "head_sha": SUBJECT,
+            "artifact": {"id": 9, "digest": "sha256:" + "1" * 64},
+            "files": {"junit.xml": junit_digest},
+        })
+        with self.assertRaisesRegex(ValueError, "run/attempt diverge"):
+            self.report(value, facts=facts, artifact=record)

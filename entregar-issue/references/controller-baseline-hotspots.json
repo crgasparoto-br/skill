@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "note": "Regras declaradas de risco: só o que tem evidência de gate/contrato é obrigatório; o que nenhuma regra alcança permanece UNKNOWN e não é removido por custo.",
+  "rules": [
+    {"match": "test_controller_performance_contract", "risk": "obligatory", "reason": "contrato de eficiência do controlador"},
+    {"match": "test_controller_baseline", "risk": "obligatory", "reason": "medição e controles da baseline"},
+    {"match": "test_semantic_mutation_saturation_gate", "risk": "obligatory", "reason": "gate de saturação semântica"},
+    {"match": "test_validation_parity", "risk": "obligatory", "reason": "paridade documental e classificação de workflow"},
+    {"match": "test_skill_genericity", "risk": "obligatory", "reason": "generacidade proíbe caminhos locais em assets"},
+    {"match": "test_handoff_postcondition", "risk": "obligatory", "reason": "postcondição obrigatória do handoff"},
+    {"match": "test_hygiene_profile", "risk": "obligatory", "reason": "gate de higiene do repositório"}
+  ]
+}

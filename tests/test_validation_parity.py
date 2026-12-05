@@ -21,13 +21,15 @@ import yaml
 
 from scripts.validate_workflow_classification import (
     ALLOWED_USES,
+    BASELINE_WORKFLOW,
     NON_VALIDATION_STEPS,
     VALIDATION_SCRIPTS,
     WORKFLOW,
+    block_parity_problems,
     classification_problems,
     command_problems,
     is_validation,
-    markdown_commands,
+    markdown_blocks,
     normalize,
     step_problems,
     validate_workflow_classification,
@@ -57,11 +59,25 @@ def workflow_with(tmp_path: Path, snippet: str) -> Path:
 
 
 def test_local_validation_sequence_matches_the_ci_workflow() -> None:
-    """A sequência documentada é a executada, e o validador é quem confere isso na sequência."""
+    """A sequência documentada é a executada; a medição fica em bloco próprio."""
     ci = workflow_commands(ROOT / WORKFLOW, ROOT)
+    measurement = [c for c in workflow_commands(ROOT / BASELINE_WORKFLOW, ROOT) if "measure_controller_baseline_ci.py" in c]
     assert ci, "o workflow não declara nenhum comando de validação"
+    assert measurement, "o workflow de medição não declara o comando de medição"
     for document in ("README.md", "AGENTS.md"):
-        assert markdown_commands(ROOT / document, ROOT) == ci, f"{document} diverge do CI"
+        blocks = markdown_blocks(ROOT / document, ROOT)
+        assert block_parity_problems(ci, measurement, blocks) == [], f"{document} diverge do CI"
+        assert [command for block in blocks for command in block] == ci + measurement
+
+
+def test_measurement_in_the_same_block_as_the_ci_is_rejected() -> None:
+    """Achatamento deixaria passar a medição dentro da sequência do validate.yml."""
+    ci = ["python scripts/validate_docs.py --root ."]
+    measurement = ["python scripts/measure_controller_baseline_ci.py --root ."]
+    assert block_parity_problems(ci, measurement, [ci + measurement])
+    assert any("dentro do bloco" in problem for problem in block_parity_problems(ci, measurement, [ci + measurement]))
+    assert block_parity_problems(ci, measurement, [ci, measurement]) == []
+    assert block_parity_problems(ci, measurement, [ci])
 
 
 def test_closure_check_is_part_of_the_compared_sequence() -> None:
@@ -190,8 +206,19 @@ def test_validator_accepts_the_repository_and_rejects_a_divergent_sequence(tmp_p
     (tree / "scripts").mkdir(parents=True)
     (tree / "scripts" / "validate_docs.py").write_text("print('ok')\n", encoding="utf-8")
     (tree / ".github" / "workflows" / "validate.yml").write_text(TEMPLATE, encoding="utf-8")
+    (tree / "scripts" / "measure_controller_baseline_ci.py").write_text("print('ok')\n", encoding="utf-8")
+    baseline_workflow = (
+        "name: Measure\non:\n  workflow_dispatch:\njobs:\n  measure:\n"
+        "    runs-on: ubuntu-latest\n    steps:\n"
+        "      - name: medir\n        run: python scripts/measure_controller_baseline_ci.py --root .\n"
+    )
+    (tree / ".github" / "workflows" / "controller-baseline.yml").write_text(baseline_workflow, encoding="utf-8")
+    documented = (
+        "```bash\npython scripts/validate_docs.py --root .\n```\n\n"
+        "```bash\npython scripts/measure_controller_baseline_ci.py --root .\n```\n"
+    )
     for document in ("README.md", "AGENTS.md"):
-        (tree / document).write_text("```bash\npython scripts/validate_docs.py --root .\n```\n", encoding="utf-8")
+        (tree / document).write_text(documented, encoding="utf-8")
     assert validate_workflow_classification(tree) == []
     (tree / "README.md").write_text("```bash\npython scripts/validate_outro.py --root .\n```\n", encoding="utf-8")
     problems = validate_workflow_classification(tree)
@@ -251,6 +278,7 @@ def test_composite_commands_are_not_classifiable(command: str) -> None:
         "python scripts/validate_docs.py --root . > /tmp/saida.txt 2>&1",
         "python scripts/validate_docs.py --root . 2>&1",
         "python -m pytest -q",
+        "python scripts/run_tests_ci.py --root . --workers 4 --require-clean",
         "python -m pip install --require-hashes -r requirements.lock.txt",
         "python evals/run_evals.py --root . --report /tmp/relatorio.json > /tmp/saida.json",
     ],

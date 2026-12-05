@@ -232,7 +232,10 @@
       "controls": [
         "PERF-STAGE-ATTR-001",
         "PERF-CRITICAL-WORK-001",
-        "PERF-BENCH-PATH-001"
+        "PERF-BENCH-PATH-001",
+        "PERF-BENCH-NOISE-001",
+        "PERF-BENCH-DECISION-001",
+        "PERF-BENCH-COHORT-001"
       ],
       "invalidates": [
         "final-gate",
