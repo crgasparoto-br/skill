@@ -126,7 +126,7 @@ Execução `github-hosted` exige o recibo de fatos com run/attempt amarrando o J
 
 ### Caminho em GitHub Actions
 
-`scripts/measure_controller_baseline_ci.py --root .` gera identidade e recibo a partir do próprio run (SHA, árvore, base, run/attempt), amarra o JUnit lido e delega ao relatório; o passo "Measure controller baseline" do workflow de validação publica `baseline.json` e `baseline.md` como artefato do SHA. O mesmo comando é a última linha da sequência documentada em README e AGENTS.
+o script de CI `measure_controller_baseline_ci.py` (raiz do repositório, fora do pacote da skill) gera identidade e recibo a partir do próprio run (SHA, árvore, base, run/attempt), amarra o JUnit lido e delega ao relatório; o passo "Measure controller baseline" do workflow de validação publica `baseline.json` e `baseline.md` como artefato do SHA. O mesmo comando é a última linha da sequência documentada em README e AGENTS.
 
 ### Consumo canônico
 
