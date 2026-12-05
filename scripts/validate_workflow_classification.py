@@ -352,11 +352,6 @@ def markdown_blocks(path: Path, root: Path | None = None) -> list[list[str]]:
     return blocks
 
 
-def markdown_commands(path: Path, root: Path | None = None) -> list[str]:
-    """Comandos de validação do documento, na ordem dos blocos, para inspeção."""
-    return [command for block in markdown_blocks(path, root) for command in block]
-
-
 def block_parity_problems(ci: list[str], measurement: list[str], blocks: list[list[str]]) -> list[str]:
     """A sequência do CI e a da medição ocupam blocos próprios e distintos."""
     problems: list[str] = []
