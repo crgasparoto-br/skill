@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "status": "observed",
-  "captured_at": "2026-12-05T09:30:50Z",
+  "captured_at": "2026-12-05T09:44:46Z",
   "source": "gh api repos/crgasparoto-br/skill (branches, rulesets, actions/runs) e leitura local dos workflows — somente leitura, sem execução de workflow",
   "identity": {
     "develop": {
@@ -33,7 +33,7 @@
   "workflows": {
     "files": [
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/dependency-audit.yml",
+        "path": ".github/workflows/dependency-audit.yml",
         "sha256": "sha256:142ea624c96ba50b3dce284ad861a6e7013346415ba04f559f51b2f1f8ef3fb5",
         "triggers": [
           "pull_request",
@@ -49,7 +49,7 @@
         "gate": false
       },
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/dot-ci-advisory.yml",
+        "path": ".github/workflows/dot-ci-advisory.yml",
         "sha256": "sha256:f80a41818665d7dc0ec7f80faa7c5884c744a69f8ad94eaa6760698b0b1bb3e4",
         "triggers": [
           "workflow_run"
@@ -66,7 +66,7 @@
         "gate": false
       },
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/github-audit-mcp-lock.yml",
+        "path": ".github/workflows/github-audit-mcp-lock.yml",
         "sha256": "sha256:192704bdcdd5e9ff6cbd658a4de2cbd11f3c0175567d4d97e491757c6c34ea7b",
         "triggers": [
           "pull_request",
@@ -81,7 +81,7 @@
         "gate": false
       },
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/github-audit-mcp.yml",
+        "path": ".github/workflows/github-audit-mcp.yml",
         "sha256": "sha256:c62a0d30ab903fa806d0d503f60f96cb514da40db3e95676ce156ae8c1a57300",
         "triggers": [
           "pull_request",
@@ -97,7 +97,7 @@
         "gate": false
       },
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/handoff-evidence.yml",
+        "path": ".github/workflows/handoff-evidence.yml",
         "sha256": "sha256:f47392ce7b906ed527cd4aea92b4ae9e42753d21c12febec822a068e0704504f",
         "triggers": [
           "pull_request"
@@ -113,7 +113,7 @@
         "gate": false
       },
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/independent-audit-gate.yml",
+        "path": ".github/workflows/independent-audit-gate.yml",
         "sha256": "sha256:2acf2ff1fefadfcc0536892b8f90fc7386820af2b9a3d0fb094551f0f4d9f25e",
         "triggers": [
           "pull_request_review"
@@ -130,7 +130,7 @@
         "gate": false
       },
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/main-native-evidence.yml",
+        "path": ".github/workflows/main-native-evidence.yml",
         "sha256": "sha256:2a9985135babf0050873e42c24f70bd691efaf46062ea544301f9eb41c059a7e",
         "triggers": [
           "pull_request"
@@ -146,7 +146,7 @@
         "gate": false
       },
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/prepare-neutral-audit-packet.yml",
+        "path": ".github/workflows/prepare-neutral-audit-packet.yml",
         "sha256": "sha256:7e78ceb90a39814da9b970e4b7ecfe983aa79c0845c0c060d3fd531da4ca1d34",
         "triggers": [
           "issue_comment",
@@ -165,7 +165,7 @@
         "gate": false
       },
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/publish-handoff.yml",
+        "path": ".github/workflows/publish-handoff.yml",
         "sha256": "sha256:2057f6a8db8bcb966c54289cb14ee906e316dc09a3124d7c46429859c5d3cd8a",
         "triggers": [
           "workflow_run"
@@ -181,7 +181,7 @@
         "gate": false
       },
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/reusable-handoff.yml",
+        "path": ".github/workflows/reusable-handoff.yml",
         "sha256": "sha256:7dcbec8378a18925a23e0ff2e31609139a257a2debb1e2c079574d46c61c8665",
         "triggers": [
           "workflow_call"
@@ -197,7 +197,7 @@
         "gate": false
       },
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/reusable-publish-handoff.yml",
+        "path": ".github/workflows/reusable-publish-handoff.yml",
         "sha256": "sha256:11ee9c2ca696c5743d7abd753c52dc5a348af719390bb3e57d7a72a477577deb",
         "triggers": [
           "workflow_call"
@@ -213,7 +213,7 @@
         "gate": false
       },
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/session-review.yml",
+        "path": ".github/workflows/session-review.yml",
         "sha256": "sha256:0614685b55f367c24bfb7e1975a1151f614440eb5c3d70cf7a5f2c8b927b04a6",
         "triggers": [
           "issue_comment",
@@ -235,7 +235,7 @@
         "gate": false
       },
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/solo-audit-attestation.yml",
+        "path": ".github/workflows/solo-audit-attestation.yml",
         "sha256": "sha256:7e3ebd558e7ea47edcb66ccf984d0e44ed536bd88f22f6acc5d0933f74e81841",
         "triggers": [
           "issue_comment",
@@ -258,7 +258,7 @@
         "gate": false
       },
       {
-        "path": "/home/ubuntu/wt-245/.github/workflows/validate.yml",
+        "path": ".github/workflows/validate.yml",
         "sha256": "sha256:1029c927c97983dc482609c187ff944f8384d95a8c256e19e458cc98a3d937dd",
         "triggers": [
           "pull_request",
@@ -274,9 +274,9 @@
       }
     ],
     "dispatch": [
-      "/home/ubuntu/wt-245/.github/workflows/dependency-audit.yml",
-      "/home/ubuntu/wt-245/.github/workflows/github-audit-mcp-lock.yml",
-      "/home/ubuntu/wt-245/.github/workflows/github-audit-mcp.yml"
+      ".github/workflows/dependency-audit.yml",
+      ".github/workflows/github-audit-mcp-lock.yml",
+      ".github/workflows/github-audit-mcp.yml"
     ],
     "dispatch_reason": "workflows com workflow_dispatch podem ser disparados manualmente, mas nenhum deles é caminho de baseline: a medição só roda no validate.yml",
     "gate": ".github/workflows/validate.yml"
