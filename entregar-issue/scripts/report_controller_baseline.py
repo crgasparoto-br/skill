@@ -52,6 +52,12 @@ HOTSPOT_LIMIT = 10
 CONTEXT_CONFIG = Path("config") / "context-budget.json"
 WORKFLOWS = Path(".github") / "workflows"
 JUNIT_OPTIONS = ("--junitxml", "--junit-xml")
+# Arquivos que a própria medição e o relatório gravam na raiz: eles não tornam o checkout sujo,
+# mas qualquer outra alteração pendente impede provar que o material lido é o declarado.
+MEASUREMENT_OUTPUTS = {
+    "junit.xml", "baseline.json", "baseline.md", "baseline-facts.json",
+    "baseline-identity.json", "baseline-artifact.json",
+}
 # Coletores declarados que executam pytest fora do passo visível: a presença do script conta como
 # invocação indireta, e o tipo fica registrado em vez de somar o passo como se fosse direto.
 INDIRECT_RUNNERS = {
@@ -212,6 +218,11 @@ def checkout_binding(root: Path, identity: dict[str, Any]) -> dict[str, Any]:
     tree = git_output(root, "rev-parse", "HEAD^{tree}")
     if head is None or tree is None:
         return {"status": "unavailable", "reason": "git indisponível no ambiente"}
+    dirty = dirty_paths(root)
+    if dirty:
+        # Arquivo modificado fora das saídas da medição pode ser exatamente o que foi lido; sem
+        # árvore limpa, a tree declarada não prova o conteúdo medido.
+        raise ValueError(f"checkout-dirty: alterações pendentes fora da medição: {', '.join(dirty)}")
     if head == identity["subject_sha"] and tree == identity["tree_sha"]:
         return {"status": "verified", "head": head, "tree": tree}
     # Um baseline durável é gravado em um commit posterior ao material medido: o commit do
@@ -239,6 +250,20 @@ def checkout_binding(root: Path, identity: dict[str, Any]) -> dict[str, Any]:
     # reprodução divergir do baseline versionado a cada commit posterior. Fica o material provado.
     return {"status": "stored-record", "subject_sha": subject, "subject_tree": subject_tree,
             "reason": "baseline gravada em commit posterior; o material medido é ancestral do HEAD"}
+
+
+def dirty_paths(root: Path) -> list[str]:
+    """Caminhos alterados no checkout, excluindo as saídas da própria medição."""
+    status = git_output(root, "status", "--porcelain", "--untracked-files=all")
+    if status is None:
+        raise ValueError("checkout-unavailable: git status indisponível")
+    paths = []
+    for line in status.splitlines():
+        parts = line.split(maxsplit=1)
+        path = parts[1].strip().strip('"') if len(parts) == 2 else line.strip()
+        if path not in MEASUREMENT_OUTPUTS:
+            paths.append(path)
+    return sorted(paths)
 
 
 def _is_ancestor(root: Path, subject: str) -> bool | None:
@@ -503,9 +528,11 @@ def hotspot_report(suite: dict[str, Any], risks: dict[str, Any] | None) -> dict[
     for hotspot in suite["hotspots"]:
         rule = next((item for item in rules if item["match"] in hotspot["id"]), None)
         module = modules.get(hotspot["module"], {})
+        total = suite["sum_case_seconds"]
         rows.append({
             "id": hotspot["id"], "module": hotspot["module"], "seconds": hotspot["seconds"],
-            "share": module.get("share"),
+            "share": round(hotspot["seconds"] / total, 4) if total else None,
+            "module_share": module.get("share"),
             "risk": rule["risk"] if rule else "UNKNOWN",
             "reason": rule["reason"] if rule else "nenhuma regra declarada alcança o caso",
             "action": {"obligatory": "keep", "waste": "candidate"}.get(rule["risk"], "UNKNOWN") if rule else "UNKNOWN",
@@ -896,6 +923,7 @@ def g0_runs(runs: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None, str
     rows: list[dict[str, Any]] = []
     total = 0.0
     complete = True
+    observed_jobs = 0
     for run in observed:
         if not isinstance(run, dict) or not positive_int(run.get("id")) or not SHA.fullmatch(str(run.get("head_sha", ""))):
             raise ValueError("g0: cada run exige id positivo e head_sha de 40 hex")
@@ -908,6 +936,10 @@ def g0_runs(runs: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None, str
         for job in jobs:
             if not isinstance(job, dict) or not positive_int(job.get("id")) or not non_empty(job.get("name")):
                 raise ValueError(f"g0: job do run {run['id']} exige id positivo e name")
+            if job.get("conclusion") == "skipped":
+                # Job pulado não consumiu runner: os marcos dele não entram na soma.
+                job_rows.append({**job, "duration_seconds": None, "duration_status": "skipped"})
+                continue
             started = job.get("started_at")
             completed = job.get("completed_at")
             if not non_empty(started) or not non_empty(completed):
@@ -922,17 +954,14 @@ def g0_runs(runs: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None, str
                 job_rows.append({**job, "duration_seconds": None, "duration_status": "clock-skew"})
                 complete = False
                 continue
-            if job.get("conclusion") == "skipped":
-                # Job pulado não consumiu runner: contá-lo somaria tempo que não existiu.
-                job_rows.append({**job, "duration_seconds": None, "duration_status": "skipped"})
-                continue
             duration = round(end_at - start_at, 3)
+            observed_jobs += 1
             total += duration
             job_rows.append({**job, "duration_seconds": duration, "duration_status": "observed"})
         rows.append({**run, "jobs": job_rows})
     # Um único job sem duração torna a soma parcial; publicar a soma parcial como custo acumulado
     # seria uma métrica fabricada, então o total fica UNKNOWN com o estado explícito.
-    status = "observed" if rows and complete else "UNKNOWN"
+    status = "observed" if rows and complete and observed_jobs else "UNKNOWN"
     return rows, (round(total, 3) if status == "observed" else None), status
 
 

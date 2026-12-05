@@ -26,8 +26,10 @@ from scripts.validate_workflow_classification import (
     VALIDATION_SCRIPTS,
     WORKFLOW,
     classification_problems,
+    block_parity_problems,
     command_problems,
     is_validation,
+    markdown_blocks,
     markdown_commands,
     normalize,
     step_problems,
@@ -64,7 +66,19 @@ def test_local_validation_sequence_matches_the_ci_workflow() -> None:
     assert ci, "o workflow não declara nenhum comando de validação"
     assert measurement, "o workflow de medição não declara o comando de medição"
     for document in ("README.md", "AGENTS.md"):
-        assert markdown_commands(ROOT / document, ROOT) == ci + measurement, f"{document} diverge do CI"
+        blocks = markdown_blocks(ROOT / document, ROOT)
+        assert block_parity_problems(ci, measurement, blocks) == [], f"{document} diverge do CI"
+        assert [command for block in blocks for command in block] == ci + measurement
+
+
+def test_measurement_in_the_same_block_as_the_ci_is_rejected() -> None:
+    """Achatamento deixaria passar a medição dentro da sequência do validate.yml."""
+    ci = ["python scripts/validate_docs.py --root ."]
+    measurement = ["python scripts/measure_controller_baseline_ci.py --root ."]
+    assert block_parity_problems(ci, measurement, [ci + measurement])
+    assert any("dentro do bloco" in problem for problem in block_parity_problems(ci, measurement, [ci + measurement]))
+    assert block_parity_problems(ci, measurement, [ci, measurement]) == []
+    assert block_parity_problems(ci, measurement, [ci])
 
 
 def test_closure_check_is_part_of_the_compared_sequence() -> None:

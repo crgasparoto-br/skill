@@ -366,7 +366,11 @@ def block_parity_problems(ci: list[str], measurement: list[str], blocks: list[li
         problems.append(f"sequencia do validate.yml declarada em {len(ci_indexes)} blocos, esperado 1")
     if len(measurement_indexes) != 1:
         problems.append(f"sequencia de medicao declarada em {len(measurement_indexes)} blocos, esperado 1")
-    if ci_indexes and measurement_indexes and ci_indexes[0] == measurement_indexes[0]:
+    same_block = [
+        index for index, block in enumerate(blocks)
+        if set(ci) <= set(block) and set(measurement) <= set(block)
+    ]
+    if same_block:
         problems.append("medicao declarada dentro do bloco do validate.yml")
     expected = ci + measurement
     declared = [command for block in blocks for command in block]

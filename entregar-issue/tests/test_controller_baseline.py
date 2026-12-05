@@ -859,6 +859,47 @@ class Round5FailClosedTest(unittest.TestCase):
         self.assertIn("hotspot-risk-unknown:tests.test_alpha::test_ok", payload["unknowns"])
         self.assertIn("tests.test_alpha::test_ok", baseline.markdown(payload).replace("`", ""))
 
+    def test_hotspot_share_is_the_case_contribution(self):
+        payload = self.report(hotspots={"schema_version": 1, "rules": [
+            {"match": "test_ok", "risk": "obligatory", "reason": "contrato"},
+        ]})
+        row = next(item for item in payload["hotspots"]["rows"] if item["id"].endswith("test_ok"))
+        self.assertEqual(row["share"], 0.25)
+        self.assertEqual(row["module_share"], 0.875)
+
+    def test_all_skipped_g0_run_is_unknown_not_zero(self):
+        runs = {"observed": [{
+            "id": 1, "head_sha": SUBJECT, "event": "push", "conclusion": "success",
+            "jobs": [{"id": 2, "name": "a", "conclusion": "skipped",
+                      "started_at": "2030-01-01T00:00:00Z", "completed_at": "2030-01-01T00:01:00Z"}],
+        }]}
+        rows, seconds, status = baseline.g0_runs(runs)
+        self.assertIsNone(seconds)
+        self.assertEqual(status, "UNKNOWN")
+
+    def test_dirty_checkout_is_rejected(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "material"], cwd=self.root, check=True)
+        (self.root / "alpha" / "SKILL.md").write_text(SKILL + "alteracao nao commitada\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "checkout-dirty"):
+            self.report()
+        (self.root / "alpha" / "SKILL.md").write_text(SKILL, encoding="utf-8")
+        (self.root / "nota.txt").write_text("x\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "checkout-dirty"):
+            self.report()
+
+    def test_measurement_outputs_do_not_make_the_checkout_dirty(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "material"], cwd=self.root, check=True)
+        (self.root / "junit.xml").write_text(JUNIT + "\n", encoding="utf-8")
+        self.assertEqual(baseline.dirty_paths(self.root), [])
+
     def test_hotspots_reject_invalid_risk_level(self):
         with self.assertRaisesRegex(ValueError, "risk obrigatório/desperdício"):
             self.report(hotspots={"schema_version": 1, "rules": [{"match": "x", "risk": "maybe", "reason": "r"}]})
