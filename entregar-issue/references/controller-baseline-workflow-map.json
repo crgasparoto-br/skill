@@ -23,5 +23,10 @@
     "purpose": "auditoria MCP fora do pytest; não é suíte de testes do repositório",
     "ownership": "github-audit-mcp",
     "gate": false
+  },
+  ".github/workflows/controller-baseline.yml": {
+    "purpose": "medição da baseline em workflow próprio: executa a suíte cronometrada e publica baseline.json/baseline.md como artefato do SHA",
+    "ownership": "controller-baseline",
+    "gate": false
   }
 }

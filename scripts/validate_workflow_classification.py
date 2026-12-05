@@ -78,7 +78,6 @@ NON_VALIDATION_STEPS = (
     "python scripts/package_chatgpt_skill.py auditar-issue --output dist/auditar-issue-skill.zip",
     # Mede a baseline de eficiência do material; não aprova nem reprova o repositório, então
     # também não entra na comparação da sequência documentada.
-    "python scripts/measure_controller_baseline_ci.py --root . --run-pytest",
 )
 # Módulos que a sequência executa com `python -m`. Qualquer outro módulo é passo não classificado.
 ALLOWED_MODULES = ("pip", "pytest")

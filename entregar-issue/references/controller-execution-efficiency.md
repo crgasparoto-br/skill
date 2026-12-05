@@ -133,7 +133,9 @@ Quando a identidade declara `head_sha` e `merge_preview_sha`, o relatório regis
 
 ### Caminho em GitHub Actions
 
-O script de CI `measure_controller_baseline_ci.py` (raiz do repositório, fora do pacote da skill) executa a suíte com `--run-pytest`, mede o tempo de parede com relógio monotônico e registra o código de saída observado no recibo de fatos: a execução não é declarada bem-sucedida por presunção. A identidade vem do run (`GITHUB_SHA` como material lido, `GITHUB_EVENT_PATH` como HEAD da PR e merge preview quando difere, árvore e base resolvidas), o ambiente é o runtime observado e o recibo remoto exige subject_sha, digest do JUnit e exit_code. O passo "Run skill tests and measure controller baseline" publica `baseline.json` e `baseline.md` como artefato do SHA; a suíte roda dentro da medição para que o mesmo processo observe tempo e código de saída, e o comando é a última linha da sequência documentada em README e AGENTS.
+O script de CI `measure_controller_baseline_ci.py` (raiz do repositório, fora do pacote da skill) executa a suíte com `--run-pytest`, mede o tempo de parede com relógio monotônico e registra o código de saída observado no recibo de fatos: a execução não é declarada bem-sucedida por presunção. A identidade vem do run (`GITHUB_SHA` como material lido, `GITHUB_EVENT_PATH` como HEAD da PR e merge preview quando difere, árvore e base resolvidas), o ambiente é o runtime observado e o recibo remoto exige subject_sha, digest do JUnit e exit_code.
+
+A medição roda no workflow próprio `.github/workflows/controller-baseline.yml` (passo "Run skill tests and measure controller baseline"), e não no workflow de validação: o workflow obrigatório "Structure and tests" não pode ser alterado pela PR que ele mesmo valida, e o pacote de auditoria recusa essa alteração. O workflow próprio publica `baseline.json` e `baseline.md` como artefato do SHA; a suíte roda dentro da medição para que o mesmo processo observe tempo e código de saída, e o comando é a última linha da sequência documentada em README e AGENTS.
 
 ### Consumo canônico
 

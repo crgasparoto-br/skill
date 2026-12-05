@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "status": "observed",
-  "captured_at": "2026-12-05T09:44:46Z",
+  "captured_at": "2026-12-05T10:03:55Z",
   "source": "gh api repos/crgasparoto-br/skill (branches, rulesets, actions/runs) e leitura local dos workflows — somente leitura, sem execução de workflow",
   "identity": {
     "develop": {
@@ -32,6 +32,21 @@
   },
   "workflows": {
     "files": [
+      {
+        "path": ".github/workflows/controller-baseline.yml",
+        "sha256": "sha256:00b0f95b7720f470ae2d7117cba5bb1f92b823231072135adb7c2599d10d5803",
+        "triggers": [
+          "pull_request",
+          "push"
+        ],
+        "permissions": {
+          "contents": "read"
+        },
+        "jobs": 1,
+        "pytest_steps": 1,
+        "dispatch": false,
+        "gate": false
+      },
       {
         "path": ".github/workflows/dependency-audit.yml",
         "sha256": "sha256:142ea624c96ba50b3dce284ad861a6e7013346415ba04f559f51b2f1f8ef3fb5",
@@ -259,7 +274,7 @@
       },
       {
         "path": ".github/workflows/validate.yml",
-        "sha256": "sha256:1029c927c97983dc482609c187ff944f8384d95a8c256e19e458cc98a3d937dd",
+        "sha256": "sha256:b5b17ddfd9ef479f65a97e32f112488a42104eb4346fc6aabdb6e335710b3c86",
         "triggers": [
           "pull_request",
           "push"
