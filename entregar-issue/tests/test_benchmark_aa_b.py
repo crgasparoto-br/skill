@@ -10,6 +10,7 @@ sobrepostos sao recusados.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import subprocess
 import sys
@@ -295,6 +296,11 @@ class BenchmarkEvaluationTest(unittest.TestCase):
         self.assertIn("Meta de reducao de 10%", markdown)
         self.assertNotIn("30%", markdown)
 
+    def test_absolute_delta_is_reported(self) -> None:
+        report = bench.evaluate(base_plan(GAIN))
+        self.assertAlmostEqual(report["metrics"][0]["delta_absolute"], -120.0)
+        self.assertIn("Delta abs.", bench.render_markdown(report))
+
     def test_plan_digest_is_reported(self) -> None:
         plan = base_plan(GAIN)
         report = bench.evaluate(plan, "plan.json")
@@ -400,6 +406,22 @@ class BenchmarkPlanValidationTest(unittest.TestCase):
             report = bench.evaluate(plan)
             self.assertEqual(report["verdict"], "rejected", key)
 
+    def test_null_relevance_is_rejected(self) -> None:
+        plan = base_plan(GAIN)
+        plan["metrics"][0]["relevance"] = None
+        self.assertTrue(any("relevance" in error for error in errors_of(plan)))
+
+    def test_zero_coverage_is_rejected(self) -> None:
+        plan = base_plan(GAIN)
+        plan["quality"]["coverage"].update({"baseline_cases": 0, "candidate_cases": 0})
+        self.assertTrue(any("coverage" in error for error in errors_of(plan)))
+
+    def test_arbitrary_adversarial_label_is_rejected(self) -> None:
+        plan = base_plan(GAIN)
+        plan["quality"]["adversarial_controls"] = ["x"]
+        report = bench.evaluate(plan)
+        self.assertEqual(report["verdict"], "rejected")
+
     def test_weak_evidence_text_is_rejected(self) -> None:
         for key in ("semantic_evidence", "junit_evidence", "control_map"):
             plan = base_plan(GAIN)
@@ -425,11 +447,24 @@ class BenchmarkPlanValidationTest(unittest.TestCase):
 
 
 class BenchmarkCliTest(unittest.TestCase):
-    def run_cli(self, plan: object) -> subprocess.CompletedProcess[str]:
+    def run_cli(self, plan: object, *, evidence: bool = True, tamper: str | None = None) -> subprocess.CompletedProcess[str]:
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         base = Path(directory.name)
         plan_path = base / "plan.json"
+        if evidence and isinstance(plan, dict):
+            for owner, key in (
+                (plan.get("quality", {}), "semantic_evidence"), (plan.get("quality", {}), "junit_evidence"),
+                (plan.get("quality", {}), "control_map"), (plan.get("promotion", {}), "evidence"),
+            ):
+                path, _, _digest = str(owner.get(key, "")).partition("#sha256:")
+                if path:
+                    target = base / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(key, encoding="utf-8")
+                    owner[key] = path + "#sha256:" + hashlib.sha256(target.read_bytes()).hexdigest()
+            if tamper:
+                plan["quality"][tamper] = plan["quality"][tamper].split("#")[0] + "#sha256:" + "0" * 64
         plan_path.write_text(json.dumps(plan), encoding="utf-8")
         return subprocess.run(
             [sys.executable, str(SCRIPTS / "benchmark_aa_b.py"), "--plan", str(plan_path),
@@ -441,6 +476,12 @@ class BenchmarkCliTest(unittest.TestCase):
         self.assertEqual(self.run_cli(base_plan(GAIN)).returncode, 0)
         self.assertEqual(self.run_cli(base_plan([460.0, 462.0, 459.0, 461.0, 460.0, 458.0])).returncode, 2)
         self.assertEqual(self.run_cli(base_plan(None)).returncode, 3)
+
+    def test_missing_evidence_file_is_rejected(self) -> None:
+        self.assertEqual(self.run_cli(base_plan(GAIN), evidence=False).returncode, 2)
+
+    def test_tampered_evidence_digest_is_rejected(self) -> None:
+        self.assertEqual(self.run_cli(base_plan(GAIN), tamper="junit_evidence").returncode, 2)
 
     def test_non_object_plan_is_rejected_not_crashed(self) -> None:
         result = self.run_cli([])

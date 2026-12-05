@@ -196,7 +196,7 @@ def validate_metric_fields(metric: dict[str, Any], label: str, errors: list[str]
     if metric.get("provenance") not in PROVENANCES:
         errors.append(f"{label}.provenance invalido")
     relevance = metric.get("relevance")
-    if relevance is not None and (not is_number(relevance) or not 0 < relevance < 1):
+    if "relevance" in metric and not (is_number(relevance) and 0 < relevance < 1):
         errors.append(f"{label}.relevance precisa ser numero entre 0 e 1")
     reference = metric.get("baseline_reference")
     if reference is not None and (
@@ -251,7 +251,9 @@ def validate_quality_evidence(quality: dict[str, Any], quality_errors: list[str]
         if not evidence(quality.get(key)):
             quality_errors.append(f"quality.{key} precisa ser arquivo#sha256:<hex>")
     adversarial = quality.get("adversarial_controls")
-    if not isinstance(adversarial, list) or not adversarial or not all(text(item) for item in adversarial):
+    if not isinstance(adversarial, list) or not adversarial or not all(
+        isinstance(item, str) and re.fullmatch(r"#[1-9][0-9]*/[a-z0-9][a-z0-9-]*", item) for item in adversarial
+    ):
         quality_errors.append("quality.adversarial_controls precisa listar controles executados")
     elif len(set(adversarial)) != len(adversarial):
         quality_errors.append("quality.adversarial_controls tem duplicata")
@@ -279,10 +281,10 @@ def validate_quality(quality: Any, errors: list[str], quality_errors: list[str])
         return {"status": "declared"}
     baseline_cases = coverage.get("baseline_cases")
     candidate_cases = coverage.get("candidate_cases")
-    if not isinstance(baseline_cases, int) or isinstance(baseline_cases, bool) or baseline_cases < 0:
-        errors.append("quality.coverage.baseline_cases invalido")
-    if not isinstance(candidate_cases, int) or isinstance(candidate_cases, bool) or candidate_cases < 0:
-        errors.append("quality.coverage.candidate_cases invalido")
+    if not isinstance(baseline_cases, int) or isinstance(baseline_cases, bool) or baseline_cases <= 0:
+        errors.append("quality.coverage.baseline_cases precisa ser inteiro positivo")
+    if not isinstance(candidate_cases, int) or isinstance(candidate_cases, bool) or candidate_cases <= 0:
+        errors.append("quality.coverage.candidate_cases precisa ser inteiro positivo")
     equivalent = coverage.get("equivalent")
     if not flag(equivalent):
         errors.append("quality.coverage.equivalent precisa ser booleano")
@@ -474,10 +476,8 @@ def validate_plan(plan: Any) -> tuple[list[str], list[str], dict[str, Any]]:
     quality_errors: list[str] = []
     if not isinstance(plan, dict):
         return ["plano precisa ser objeto JSON"], [], {}
-    if plan.get("schema_version") != 1:
-        errors.append("schema_version precisa ser 1")
-    if not text(plan.get("issue")):
-        errors.append("issue obrigatoria")
+    errors += ["schema_version precisa ser 1"] if plan.get("schema_version") != 1 else []
+    errors += ["issue obrigatoria"] if not text(plan.get("issue")) else []
     if plan.get("claim") not in CLAIMS:
         errors.append("claim precisa ser real-execution ou fixture-validation")
     baseline = validate_arm("baseline", plan.get("baseline"), errors)

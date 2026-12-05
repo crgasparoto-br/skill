@@ -31,30 +31,30 @@
 
 - Rodadas: 6; ruido: aa; relevancia: 0.05.
 - material se |delta| >= max(ruido A/A, dispersao MAD escalada de todos os bracos, relevancia pre-declarada).
-- Cache `UNKNOWN`; paralelismo `UNKNOWN`; cache e paralelismo precisam ser iguais; efeito deles nao e atribuido a otimizacao.
+- Cache `UNKNOWN`; paralelismo `UNKNOWN`; cache e paralelismo precisam ser iguais; efeito deles nao e atribuido a otimizacao; relevance da metrica pode substituir a global e o limiar efetivo aparece na tabela.
 
 ## Metricas
 
-| Metrica | Fonte | Cenario | Primaria | Mediana A1 | Mediana A2 | Mediana B | Delta | Ruido A/A | Dispersao | Limiar | Classificacao | Aceito |
-| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
-| `suite.wall_seconds` | suite | normal | True | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `suite.sum_case_seconds` | suite | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `suite.cases` | suite | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `suite.skipped` | suite | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `context.initial_load_bytes` | context | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `quality.control_overhead_seconds` | quality | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `context.repeated_commands` | context | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `workflow.accumulated_minutes` | workflow | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `workflow.reexecutions` | workflow | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `workflow.transient_error.seconds` | workflow | transient-error | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `workflow.uncertain_write.seconds` | workflow | uncertain-write | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `workflow.resume.seconds` | workflow | resume | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `workflow.limit_reached.seconds` | workflow | limit-reached | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `workflow.redundant_calls` | workflow | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `hotspot.tests.test_eval_harness.seconds` | suite | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `delivery.seconds` | delivery | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `promotion.seconds` | promotion | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
-| `end_to_end.seconds` | end-to-end | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| Metrica | Fonte | Cenario | Primaria | Mediana A1 | Mediana A2 | Mediana B | Delta rel. | Delta abs. | Ruido A/A | Dispersao | Limiar | Classificacao | Aceito |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| `suite.wall_seconds` | suite | normal | True | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `suite.sum_case_seconds` | suite | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `suite.cases` | suite | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `suite.skipped` | suite | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `context.initial_load_bytes` | context | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `quality.control_overhead_seconds` | quality | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `context.repeated_commands` | context | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `workflow.accumulated_minutes` | workflow | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `workflow.reexecutions` | workflow | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `workflow.transient_error.seconds` | workflow | transient-error | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `workflow.uncertain_write.seconds` | workflow | uncertain-write | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `workflow.resume.seconds` | workflow | resume | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `workflow.limit_reached.seconds` | workflow | limit-reached | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `workflow.redundant_calls` | workflow | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `hotspot.tests.test_eval_harness.seconds` | suite | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `delivery.seconds` | delivery | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `promotion.seconds` | promotion | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
+| `end_to_end.seconds` | end-to-end | normal | False | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |
 
 ## Hotspots
 
