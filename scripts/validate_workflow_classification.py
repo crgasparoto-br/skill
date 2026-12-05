@@ -23,8 +23,11 @@ do skill (`package_chatgpt_skill.py`), que produz o artefato de release, fica de
 validação. A conferência do fechamento dos lockfiles (`lock_dependencies.py --check`) entra, porque
 é o passo que prova que o lockfile é o fechamento do manifest.
 
-A checagem cobre o workflow de validação; os outros workflows do repositório são escopo de outro
-item do roadmap, que trata da pinagem completa das ações que eles usam.
+A checagem cobre o workflow de validação e o workflow de medição da baseline. A medição é um
+passo adicional documentado em bloco próprio: se ela aparecer na sequência do `validate.yml`, ou
+se o comando documentado não for o executado pelo workflow de medição, a paridade reprova. Os
+outros workflows do repositório são escopo de outro item do roadmap, que trata da pinagem
+completa das ações que eles usam.
 """
 from __future__ import annotations
 
@@ -36,6 +39,7 @@ from pathlib import Path
 import yaml
 
 WORKFLOW = Path(".github") / "workflows" / "validate.yml"
+BASELINE_WORKFLOW = Path(".github") / "workflows" / "controller-baseline.yml"
 DOCUMENTED = (Path("README.md"), Path("AGENTS.md"))
 SHELL_FENCES = {"```bash", "```sh", "```shell"}
 # Scripts de validação declarados, um a um. O nome não basta: um padrão `scripts/validate_*.py`
@@ -63,6 +67,9 @@ VALIDATION_SCRIPTS = (
     "scripts/validate_workflow_classification.py",
     "scripts/lock_dependencies.py",
     "entregar-issue/scripts/validate_skill_genericity.py",
+    # Não aprova o repositório, mas é o alvo declarado do workflow de medição; sem esta
+    # declaração o comando ficaria fora da gramática e a paridade passaria por omissão.
+    "scripts/measure_controller_baseline_ci.py",
 )
 # Ações de infraestrutura que não provam estado do repositório: preparar o ambiente e publicar o
 # artefato de release. Qualquer uso novo precisa ser classificado aqui de propósito.
@@ -339,10 +346,26 @@ def validate_workflow_classification(root: Path) -> list[str]:
     workflow = root / WORKFLOW
     if not workflow.is_file():
         return [f"workflow ausente: {WORKFLOW}"]
-    problems = classification_problems(workflow, root)
+    baseline_workflow = root / BASELINE_WORKFLOW
+    if not baseline_workflow.is_file():
+        return [f"workflow ausente: {BASELINE_WORKFLOW}"]
+    problems = classification_problems(workflow, root) + classification_problems(baseline_workflow, root)
     ci = workflow_commands(workflow, root)
+    baseline_commands = workflow_commands(baseline_workflow, root)
+    measurement = [command for command in baseline_commands if "measure_controller_baseline_ci.py" in command]
     if not ci:
         problems.append("workflow: nenhum comando de validacao declarado")
+    if not measurement:
+        problems.append(f"{BASELINE_WORKFLOW}: nenhum comando de medicao declarado")
+    # O workflow de medição prepara o ambiente com o mesmo pip do validate.yml; qualquer outra
+    # validação repetida ali seria a suíte rodando duas vezes e reprova.
+    duplicated = [
+        command for command in baseline_commands
+        if command not in measurement and "-m pip" not in command and command in ci
+    ]
+    if duplicated:
+        problems.append("workflow: medicao executa validacao repetida da sequencia oficial")
+    expected = ci + measurement
     for document in DOCUMENTED:
         path = root / document
         _text, read_problems = read_text(path)
@@ -350,10 +373,12 @@ def validate_workflow_classification(root: Path) -> list[str]:
             problems.extend(f"{document}: {problem}" for problem in read_problems)
             continue
         documented = markdown_commands(path, root)
-        if documented != ci:
-            problems.append(f"{document}: sequencia documentada diverge da executada pelo CI")
-    if len(ci) != len(set(ci)):
-        problems.append("workflow: sequencia de validacao com passo duplicado")
+        if documented != expected:
+            problems.append(
+                f"{document}: sequencia documentada diverge da executada pelos workflows de validacao e medicao"
+            )
+    if len(expected) != len(set(expected)):
+        problems.append("workflow: sequencia documentada com passo duplicado")
     return problems
 
 
@@ -367,10 +392,10 @@ def main(argv: list[str] | None = None) -> int:
         print("Classificacao de workflow falhou:")
         print("\n".join(f"- {problem}" for problem in sorted(set(problems))))
         return 1
-    steps = len(workflow_steps(root / WORKFLOW))
-    commands = len(workflow_commands(root / WORKFLOW, root))
+    steps = len(workflow_steps(root / WORKFLOW)) + len(workflow_steps(root / BASELINE_WORKFLOW))
+    commands = len(workflow_commands(root / WORKFLOW, root)) + len(workflow_commands(root / BASELINE_WORKFLOW, root))
     print(
-        f"Classificacao OK: {steps} passo(s) classificados, {commands} comando(s) de validacao "
+        f"Classificacao OK: {steps} passo(s) classificados, {commands} comando(s) de validacao e medicao "
         f"em paridade com a sequencia documentada."
     )
     return 0

@@ -175,7 +175,7 @@ class BaselineReportTest(unittest.TestCase):
         self.assertIn("subtest-identity: subtestes sem contagem própria no recibo de fatos", payload["unknowns"])
 
     def test_facts_supply_the_subtest_count(self):
-        facts = write_json(Path(self.directory.name) / "facts.json", {"subtests": 4})
+        facts = write_json(Path(self.directory.name) / "facts.json", {"subtests": 4, "exit_code": 0})
         payload = self.report(facts=facts)
         self.assertEqual(payload["suite"]["subtests_declared"], 4)
         self.assertNotIn("subtest-identity: subtestes sem contagem própria no recibo de fatos", payload["unknowns"])
@@ -538,7 +538,7 @@ class Round3BindingTest(unittest.TestCase):
 
     def test_workflow_rows_carry_material_isolation_authority_and_gate(self):
         payload = self.report(mapping={
-            ".github/workflows/validate.yml": {"purpose": "official validation", "ownership": "validate", "gate": True},
+            ".github/workflows/validate.yml": {"purpose": "official validation", "ownership": "validate", "gate": True, "material": "merge"},
         })
         row = payload["workflows"][0]
         self.assertEqual(row["material_sha"], SUBJECT)
@@ -595,3 +595,141 @@ class Round3BindingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Round4BindingTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = build_root(Path(self.directory.name))
+
+    def report(self, identity_value=None, *, facts=None, mapping=None, budgets=None, g0=None):
+        return baseline.build_report(
+            self.root, identity_value or identity(), self.root / "junit.xml", facts,
+            self.root / "config" / "context-budget.json", mapping, None, g0, None, None, budgets, None,
+        )
+
+    def test_junit_with_another_subject_is_rejected(self):
+        embedded = JUNIT.replace(
+            '<testsuite name="pytest"',
+            f'<testsuite name="pytest"><properties><property name="skill.subject_sha" value="{"d" * 40}"/></properties>',
+        )
+        (self.root / "junit.xml").write_text(embedded, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "junit-subject-mismatch"):
+            self.report()
+
+    def test_github_hosted_requires_subject_inside_junit(self):
+        import hashlib
+        value = identity(environment={"runner": "github-hosted", "os": "ubuntu-24.04", "python": "3.12.3"},
+                         workflow={"run_id": 1, "attempt": 1})
+        digest = hashlib.sha256((self.root / "junit.xml").read_bytes()).hexdigest()
+        facts = write_json(Path(self.directory.name) / "facts.json", {
+            "subject_sha": SUBJECT, "junit_sha256": digest, "exit_code": 0, "run_id": 1, "attempt": 1,
+        })
+        with self.assertRaisesRegex(ValueError, "exige o SHA medido dentro do JUnit"):
+            self.report(value, facts=facts)
+
+    def test_subtests_from_facts_explain_declared_total(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace('tests="3"', 'tests="7"'), encoding="utf-8")
+        facts = write_json(Path(self.directory.name) / "facts.json", {"subtests": 4, "exit_code": 0})
+        payload = self.report(facts=facts)
+        self.assertEqual(payload["declared_discrepancy"]["status"], "subtests-declared")
+        self.assertEqual(payload["declared_discrepancy"]["subtests"], 4)
+        self.assertNotIn("declared-tests-above-cases: 4 declarados a mais sem recibo de subtestes", payload["unknowns"])
+
+    def test_budget_reference_divergence_is_recorded(self):
+        budgets = {"schema_version": 1, "budgets": [
+            {"phase": "suite", "ownership": "validate", "unit": "cases", "limit": 5000,
+             "measure": "suite_cases", "source": "referencia historica", "reference_value": 2},
+        ]}
+        report = baseline.budgets_report(budgets, {"initial_load_bytes": 100}, {"cases": 3, "sum_case_seconds": 4.0})
+        row = report["rows"][0]
+        self.assertEqual(row["reference_delta"], 1)
+        self.assertEqual(row["source_consistency"], "divergent")
+
+    def test_measured_workflow_row_has_junit_and_head_material(self):
+        workflow = """name: Measure
+on:
+  workflow_dispatch:
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run suite and measure
+        run: python scripts/measure_controller_baseline_ci.py --root .
+"""
+        (self.root / ".github" / "workflows" / "measure.yml").write_text(workflow, encoding="utf-8")
+        head = "e" * 40
+        payload = self.report(identity(head_sha=head), mapping={
+            ".github/workflows/measure.yml": {"purpose": "measure", "gate": False, "material": "head"},
+        })
+        row = next(item for item in payload["workflows"] if item["workflow"].endswith("measure.yml"))
+        self.assertEqual(row["kind"], "indirect")
+        self.assertEqual(row["runner"], "measured-suite")
+        self.assertTrue(row["junit_configured"])
+        self.assertEqual(row["material_sha"], head)
+        self.assertEqual(row["material_source"], "head")
+
+    def test_g0_rejects_hash_that_does_not_match_checkout(self):
+        g0 = self.g0_payload("sha256:" + "0" * 64)
+        with self.assertRaisesRegex(ValueError, "hash de .* difere do arquivo"):
+            baseline.g0_record(g0, self.root, identity())
+
+    def test_g0_rejects_captured_at_before_material(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "material"], cwd=self.root, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=self.root, text=True).strip()
+        g0 = self.g0_payload(baseline.sha256((self.root / ".github" / "workflows" / "validate.yml").read_bytes()),
+                             captured_at="2000-01-01T00:00:00Z")
+        with self.assertRaisesRegex(ValueError, "antecede o commit do workflow registrado"):
+            baseline.g0_record(g0, self.root, identity(subject_sha=head, tree_sha=tree))
+
+    def g0_payload(self, digest, captured_at="2030-01-01T00:00:00Z"):
+        return {
+            "schema_version": 1, "status": "observed", "captured_at": captured_at,
+            "source": "gh api", "identity": {"develop": {"sha": SUBJECT}},
+            "availability": {"runs": "observed"},
+            "workflows": {
+                "files": [{
+                    "path": ".github/workflows/validate.yml", "sha256": digest,
+                    "triggers": ["workflow_dispatch"], "dispatch": True,
+                }],
+                "dispatch": [".github/workflows/validate.yml"],
+                "dispatch_reason": "a medição roda no workflow sob demanda",
+                "measurement": ".github/workflows/validate.yml",
+                "gate": ".github/workflows/validate.yml",
+            },
+            "checks": {"required": [{"ruleset": 1, "name": "Protect develop", "contexts": ["Structure and tests"]}]},
+            "runs": {"observed": [{
+                "id": 1, "head_sha": SUBJECT, "event": "push", "conclusion": "success",
+                "jobs": [{"id": 2, "name": "validate", "started_at": "2030-01-01T00:00:00Z",
+                          "completed_at": "2030-01-01T00:01:40Z"}],
+            }]},
+            "provenance": {"captured_by": "gh api"},
+        }
+
+
+class StoredBaselineTest(unittest.TestCase):
+    def test_ancestor_commit_is_a_stored_record_not_a_divergence(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+            (root / "file.txt").write_text("x\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "material"], cwd=root, check=True)
+            subject = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+            tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=root, text=True).strip()
+            (root / "baseline.json").write_text("{}\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "stored baseline"], cwd=root, check=True)
+            binding = baseline.checkout_binding(root, identity(subject_sha=subject, tree_sha=tree))
+            self.assertEqual(binding["status"], "stored-record")
+            self.assertEqual(binding["subject_sha"], subject)
+            with self.assertRaisesRegex(ValueError, "tree declarada"):
+                baseline.checkout_binding(root, identity(subject_sha=subject, tree_sha="f" * 40))

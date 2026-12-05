@@ -7,14 +7,15 @@ de pytest declaradas nos workflows e a identidade do material. Ausência de font
 vira `UNKNOWN` com motivo, nunca zero, aprovação ou ganho.
 
 As entradas são verificadas antes da medição: o SHA/tree da identidade precisa
-coincidir com o checkout quando ele é um repositório Git, o digest do JUnit precisa
-coincidir com a identidade declarada, o recibo de fatos (`test-execution-facts`)
-precisa apontar o mesmo HEAD, run e suíte, totais declarados precisam fechar com os
-casos lidos e um ID de caso repetido reprova a amostra. Execução local tem o
-ambiente declarado conferido com o runtime; execução GitHub-hosted exige o recibo
-de fatos que amarra o JUnit ao run/attempt. O relatório não autentica a execução:
-`provenance` distingue fixture de observação e `runner` distingue GitHub-hosted de
-execução local.
+coincidir com o checkout (ou ser um commit ancestral, quando o baseline é a
+gravação durável de um material anterior), o JUnit precisa carregar o SHA medido
+nas suas propriedades e o digest precisa coincidir com a identidade declarada, o
+recibo de fatos (`test-execution-facts`) precisa apontar o mesmo HEAD, run e
+suíte, totais declarados precisam fechar com os casos lidos e um ID de caso
+repetido reprova a amostra. Execução local tem o ambiente declarado conferido com
+o runtime; execução GitHub-hosted exige o recibo de fatos que amarra o JUnit ao
+run/attempt. O relatório não autentica a execução: `provenance` distingue fixture
+de observação e `runner` distingue GitHub-hosted de execução local.
 
 Quando a identidade declara `head_sha` (HEAD da PR) e `merge_preview_sha` (commit
 de merge), a diferença entre os três SHAs e a igualdade das árvores é registrada,
@@ -26,6 +27,7 @@ conferidos antes de serem publicados.
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import platform
@@ -52,12 +54,17 @@ WORKFLOWS = Path(".github") / "workflows"
 JUNIT_OPTIONS = ("--junitxml", "--junit-xml")
 # Coletores declarados que executam pytest fora do passo visível: a presença do script conta como
 # invocação indireta, e o tipo fica registrado em vez de somar o passo como se fosse direto.
-INDIRECT_RUNNERS = {"run_main_evidence_tests.py": "isolated-pytest-collector"}
+INDIRECT_RUNNERS = {
+    "run_main_evidence_tests.py": "isolated-pytest-collector",
+    # O script de medição executa o pytest dentro do mesmo processo cronometrado; o passo não
+    # contém a palavra `pytest`, então sem esta declaração o coletor ficaria invisível.
+    "measure_controller_baseline_ci.py": "measured-suite",
+}
 FLOW_KINDS = {"plan", "check", "suite", "publish", "wait", "reuse", "retry", "resume", "escalate", "collect", "limit"}
 MATERIAL_KINDS = {"plan", "check", "suite", "publish", "collect"}
 DEFAULT_RETRY_LIMIT = 3
 DECLARED_TOTALS = ("tests", "failures", "errors", "skipped")
-BUDGET_UNITS = ("bytes", "seconds", "cases")
+BUDGET_UNITS = ("bytes", "seconds", "cases", "cycles", "attempts", "observations", "calls")
 BUDGET_MEASURES = ("initial_load_bytes", "suite_cases", "suite_seconds", "UNKNOWN")
 RECONCILIATION_ISSUES = {112, 179, 241}
 RECONCILIATION_STATUSES = {"covered", "partial", "not-applicable", "deferred"}
@@ -194,12 +201,44 @@ def checkout_binding(root: Path, identity: dict[str, Any]) -> dict[str, Any]:
     tree = git_output(root, "rev-parse", "HEAD^{tree}")
     if head is None or tree is None:
         return {"status": "unavailable", "reason": "git indisponível no ambiente"}
-    if head != identity["subject_sha"] or tree != identity["tree_sha"]:
+    if head == identity["subject_sha"] and tree == identity["tree_sha"]:
+        return {"status": "verified", "head": head, "tree": tree}
+    # Um baseline durável é gravado em um commit posterior ao material medido: o commit do
+    # material não pode conter o próprio SHA. O checkout precisa provar que o material existe e
+    # é ancestral do HEAD, e que a árvore declarada é a árvore desse commit; caso contrário a
+    # identidade é divergente e a amostra é recusada.
+    subject = identity["subject_sha"]
+    subject_tree = git_output(root, "rev-parse", f"{subject}^{{tree}}")
+    if subject_tree is None:
         raise ValueError(
             "identity-diverges-from-checkout: "
-            f"checkout {head}/{tree} difere de {identity['subject_sha']}/{identity['tree_sha']}"
+            f"checkout {head}/{tree} difere de {subject}/{identity['tree_sha']} e o material não é ancestral"
         )
-    return {"status": "verified", "head": head, "tree": tree}
+    if subject_tree != identity["tree_sha"]:
+        raise ValueError(
+            "identity-diverges-from-checkout: "
+            f"tree declarada {identity['tree_sha']} difere da tree de {subject}: {subject_tree}"
+        )
+    if _is_ancestor(root, subject) is not True:
+        raise ValueError(
+            "identity-diverges-from-checkout: "
+            f"material {subject} não é ancestral do checkout {head}"
+        )
+    return {"status": "stored-record", "head": head, "tree": tree, "subject_sha": subject,
+            "subject_tree": subject_tree,
+            "reason": "baseline gravada em commit posterior; o material medido é ancestral do HEAD"}
+
+
+def _is_ancestor(root: Path, subject: str) -> bool | None:
+    """Resultado explícito de `merge-base --is-ancestor`, sem converter falha em sucesso."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "merge-base", "--is-ancestor", subject, "HEAD"],
+            check=False, capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.returncode == 0
 
 
 def config_digests(root: Path) -> dict[str, str]:
@@ -339,6 +378,7 @@ def parse_junit(raw: bytes) -> dict[str, Any]:
     if not cases:
         raise ValueError("junit: nenhum caso coletado; a ausência não é zero")
     declared, present = declared_totals(suites)
+    properties = junit_properties(root)
     observed = {
         "tests": len(cases),
         "passed": sum(case["status"] == "passed" for case in cases),
@@ -353,6 +393,8 @@ def parse_junit(raw: bytes) -> dict[str, Any]:
         "cases": len(cases),
         "counts": observed,
         "declared_tests": declared["tests"] if "tests" in present else None,
+        "junit_subject_sha": properties.get("skill.subject_sha"),
+        "junit_tree_sha": properties.get("skill.tree_sha"),
         # O total declarado pode incluir subtestes do pytest-subtests sem um testcase por subteste.
         # Sem recibo de fatos com a contagem própria, a diferença é registrada como UNKNOWN, nunca
         # como número de subtestes nem somada aos casos.
@@ -363,6 +405,17 @@ def parse_junit(raw: bytes) -> dict[str, Any]:
         "hotspots": [{"id": case["id"], "seconds": case["time"], "module": case["module"]} for case in hotspots],
         "_passed_ids": sorted(case["id"] for case in cases if case["status"] == "passed"),
     }
+
+
+def junit_properties(root: ET.Element) -> dict[str, str]:
+    """Propriedades gravadas no XML; o SHA medido viaja dentro do JUnit, não só no recibo."""
+    values: dict[str, str] = {}
+    for element in root.iter("property"):
+        name = element.get("name")
+        value = element.get("value")
+        if name and value is not None:
+            values[name] = value
+    return values
 
 
 def declared_totals(suites: list[ET.Element]) -> tuple[dict[str, int], set[str]]:
@@ -440,8 +493,6 @@ def validate_facts(facts: dict[str, Any], identity: dict[str, Any], junit_digest
             raise ValueError("facts-identity-mismatch: junit_sha256 difere dos bytes lidos")
     if facts.get("command") not in {None, identity["command"]}:
         raise ValueError("facts-identity-mismatch: comando difere da identidade")
-    if facts.get("exit_code") not in {None, 0}:
-        raise ValueError("facts-identity-mismatch: execução não terminou com sucesso")
     workflow = identity.get("workflow") or {}
     for key in ("run_id", "attempt"):
         if facts.get(key) is not None and facts[key] != workflow.get(key):
@@ -454,8 +505,16 @@ def validate_facts(facts: dict[str, Any], identity: dict[str, Any], junit_digest
         for key in ("subject_sha", "junit_sha256", "exit_code"):
             if facts.get(key) is None:
                 raise ValueError(f"facts-identity-mismatch: execução GitHub-hosted exige {key} no recibo")
+    if facts.get("exit_code") is None:
+        # Ausência de código de saída não é sucesso: sem a observação, o recibo não amarra a
+        # execução e a amostra não pode ser publicada como baseline.
+        raise ValueError("facts-identity-mismatch: recibo sem exit_code observado")
+    if facts["exit_code"] != 0 or isinstance(facts["exit_code"], bool):
+        raise ValueError("facts-identity-mismatch: execução não terminou com sucesso")
     if facts.get("subtests") is not None and (not isinstance(facts["subtests"], int) or isinstance(facts["subtests"], bool) or facts["subtests"] < 0):
         raise ValueError("facts-identity-mismatch: subtests deve ser inteiro não negativo")
+    if facts.get("tree_sha") is not None and facts["tree_sha"] != identity["tree_sha"]:
+        raise ValueError("facts-identity-mismatch: tree_sha difere da identidade")
     return facts
 
 
@@ -469,7 +528,12 @@ def pytest_invocations(run: str) -> tuple[str, str] | None:
     if re.search(r"(?:^|[\s;&|'\"=])pytest(?:\s|$|['\"])", run) or re.search(r"-m\s+pytest(?:\s|$|['\"])", run):
         return "direct", "pytest"
     for script, runner in INDIRECT_RUNNERS.items():
-        if re.search(rf"{re.escape(script)}(?:\s|$|['\"])", run):
+        # O script precisa ser o alvo do `python`, não um caminho lido por `-c` ou citado em
+        # argumento: ler IMAGE/TEST_COMMAND não executa a suíte e não é invocação indireta.
+        target = re.compile(
+            rf"(?:^|[\s;&|])python3?(?:\s+-[A-Za-z]+)*\s+\S*{re.escape(script)}(?:\s|$|['\"])"
+        )
+        if target.search(run) and not re.search(r"python3?\s+(?:-\S+\s+)*-c\s", run):
             return "indirect", runner
     return None
 
@@ -556,7 +620,7 @@ def step_inventory(workflow: str, job_id: str, steps: list[Any], purpose: dict[s
             "workflow": workflow, "kind": invocation[0], "runner": invocation[1],
             "job": job_id, "step": step.get("name") or f"step-{index + 1}",
             "triggers": trigger_names, "command": " ".join(run.split()),
-            "junit_configured": any(option in run for option in JUNIT_OPTIONS),
+            "junit_configured": any(option in run for option in JUNIT_OPTIONS) or invocation[1] == "measured-suite",
             "purpose": purpose.get("purpose") if purpose else "UNKNOWN",
             "ownership": purpose.get("ownership") if purpose else "UNKNOWN",
         })
@@ -613,10 +677,21 @@ def enrich_workflow_rows(rows: list[dict[str, Any]], data: dict[str, Any], raw: 
     authority = workflow_authority(data)
     digest = sha256(raw)
     gate = purpose.get("gate") if purpose and purpose.get("gate") is not None else "UNKNOWN"
+    # O material lido depende do evento: `pull_request` lê o commit de merge, workflows que fazem
+    # checkout explícito do HEAD leem o HEAD da PR. Declarar o merge para todos atribuía à
+    # evidência um material que ela não executou.
+    mode = purpose.get("material") if purpose else None
+    if identity is not None and mode == "head":
+        material, source = identity.get("head_sha") or identity["subject_sha"], "head"
+    elif identity is not None and mode == "merge":
+        material, source = identity["subject_sha"], "merge"
+    else:
+        material, source = "UNKNOWN", "UNKNOWN"
     for row in rows:
         row.update({
             "workflow_sha256": digest,
-            "material_sha": identity["subject_sha"] if identity else "UNKNOWN",
+            "material_sha": material,
+            "material_source": source,
             "merge_preview_sha": merge_preview,
             "isolation": metadata.get(row["job"], {"runs_on": "UNKNOWN", "container": False, "container_image": None}),
             "authority": authority,
@@ -707,7 +782,77 @@ def merge_preview_binding(root: Path, identity: dict[str, Any]) -> dict[str, Any
     return binding
 
 
-def g0_record(g0: dict[str, Any] | None) -> dict[str, Any]:
+def parse_timestamp(raw: Any, label: str) -> float:
+    """Timestamp ISO 8601 com fuso, convertido para segundos desde a época."""
+    if not non_empty(raw):
+        raise ValueError(f"g0: {label} deve ser timestamp ISO 8601")
+    text = str(raw).replace("Z", "+00:00")
+    try:
+        parsed = datetime.datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError(f"g0: {label} inválido: {raw}") from exc
+    if parsed.tzinfo is None:
+        raise ValueError(f"g0: {label} sem fuso horário")
+    return parsed.timestamp()
+
+
+def g0_workflows(root: Path | None, workflows: dict[str, Any]) -> tuple[list[dict[str, Any]], set[str]]:
+    """Cada hash declarado é conferido contra o arquivo do checkout, não só contra o formato."""
+    files = workflows["files"]
+    verified: list[dict[str, Any]] = []
+    dispatch: set[str] = set()
+    for item in files:
+        path = item["path"]
+        if path.startswith("/") or ".." in Path(path).parts:
+            raise ValueError(f"g0: caminho de workflow inválido: {path}")
+        if item.get("dispatch"):
+            dispatch.add(path)
+        row = {**item, "hash_status": "UNKNOWN"}
+        if root is not None:
+            candidate = root / path
+            if not candidate.is_file():
+                raise ValueError(f"g0: workflow declarado não existe no checkout: {path}")
+            actual = sha256(read_bounded(candidate))
+            if actual != item["sha256"]:
+                raise ValueError(f"g0: hash de {path} difere do arquivo do checkout")
+            row["hash_status"] = "verified"
+        verified.append(row)
+    declared_dispatch = set(workflows.get("dispatch") or [])
+    if declared_dispatch != dispatch:
+        raise ValueError("g0: workflows.dispatch difere dos disparos declarados nos arquivos")
+    return verified, dispatch
+
+
+def g0_runs(runs: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None]:
+    """Runs e jobs observados; a soma dos jobs é o custo acumulado medido, não estimado."""
+    observed = runs["observed"]
+    rows: list[dict[str, Any]] = []
+    total = 0
+    for run in observed:
+        if not isinstance(run, dict) or not positive_int(run.get("id")) or not SHA.fullmatch(str(run.get("head_sha", ""))):
+            raise ValueError("g0: cada run exige id positivo e head_sha de 40 hex")
+        if not non_empty(run.get("event")) or not non_empty(run.get("conclusion")):
+            raise ValueError("g0: cada run exige event e conclusion")
+        jobs = run.get("jobs")
+        if not isinstance(jobs, list) or not jobs:
+            raise ValueError(f"g0: run {run['id']} exige jobs observados")
+        job_rows = []
+        for job in jobs:
+            if not isinstance(job, dict) or not positive_int(job.get("id")) or not non_empty(job.get("name")):
+                raise ValueError(f"g0: job do run {run['id']} exige id positivo e name")
+            started = parse_timestamp(job.get("started_at"), "job.started_at")
+            completed = parse_timestamp(job.get("completed_at"), "job.completed_at")
+            if completed < started:
+                raise ValueError(f"g0: job {job['id']} termina antes de começar")
+            duration = round(completed - started, 3)
+            total += duration
+            job_rows.append({**job, "duration_seconds": duration})
+        rows.append({**run, "jobs": job_rows})
+    return rows, (round(total, 3) if rows else None)
+
+
+def g0_record(g0: dict[str, Any] | None, root: Path | None = None,
+              identity: dict[str, Any] | None = None) -> dict[str, Any]:
     """Registro G0 da #119 é somente leitura; ausência vira UNKNOWN, nunca reconstrução."""
     if g0 is None:
         return {"status": "UNKNOWN", "reason": "registro G0 de #119 não fornecido; histórico indisponível não é reconstruído",
@@ -717,28 +862,61 @@ def g0_record(g0: dict[str, Any] | None) -> dict[str, Any]:
     status = g0.get("status")
     if status not in {"observed", "UNKNOWN"}:
         raise ValueError("g0: status deve ser observed ou UNKNOWN")
-    if status == "UNKNOWN" and not non_empty(g0.get("reason")):
-        raise ValueError("g0: UNKNOWN exige motivo")
-    if status == "observed":
-        for key in ("source", "identity", "availability", "workflows", "checks", "runs", "provenance"):
-            if key not in g0:
-                raise ValueError(f"g0: campo ausente: {key}")
-        workflows = g0["workflows"]
-        if not isinstance(workflows, dict) or not isinstance(workflows.get("files"), list) or not workflows["files"]:
-            raise ValueError("g0: workflows.files é obrigatório")
-        for item in workflows["files"]:
-            if not isinstance(item, dict) or not non_empty(item.get("path")) or not non_empty(item.get("sha256")) \
-                    or not isinstance(item.get("triggers"), list):
-                raise ValueError("g0: cada workflow exige path, sha256 e triggers")
-        checks = g0["checks"]
-        if not isinstance(checks, dict) or not isinstance(checks.get("required"), list) or not checks["required"]:
-            raise ValueError("g0: checks.required é obrigatório")
-        runs = g0["runs"]
-        if not isinstance(runs, dict) or not isinstance(runs.get("observed"), list):
-            raise ValueError("g0: runs.observed é obrigatório")
-        if not isinstance(g0["provenance"], dict) or not non_empty(g0["provenance"].get("captured_by")):
-            raise ValueError("g0: provenance.captured_by é obrigatório")
-    return {**g0, "read_only": True}
+    if status == "UNKNOWN":
+        if not non_empty(g0.get("reason")):
+            raise ValueError("g0: UNKNOWN exige motivo")
+        return {**g0, "read_only": True}
+    return {**g0_observed(g0, root, identity), "read_only": True}
+
+
+def g0_observed(g0: dict[str, Any], root: Path | None,
+                identity: dict[str, Any] | None) -> dict[str, Any]:
+    """Parte observada do G0: campos obrigatórios, hashes, checks, runs e captura."""
+    for key in ("source", "identity", "availability", "workflows", "checks", "runs", "provenance"):
+        if key not in g0:
+            raise ValueError(f"g0: campo ausente: {key}")
+    workflows = g0["workflows"]
+    if not isinstance(workflows, dict) or not isinstance(workflows.get("files"), list) or not workflows["files"]:
+        raise ValueError("g0: workflows.files é obrigatório")
+    for item in workflows["files"]:
+        if not isinstance(item, dict) or not non_empty(item.get("path")) or not non_empty(item.get("sha256")) \
+                or not isinstance(item.get("triggers"), list):
+            raise ValueError("g0: cada workflow exige path, sha256 e triggers")
+    verified, dispatch = g0_workflows(root, workflows)
+    measurement = workflows.get("measurement")
+    if not non_empty(measurement) or measurement not in {item["path"] for item in verified}:
+        raise ValueError("g0: workflows.measurement deve apontar um workflow declarado")
+    if measurement not in dispatch:
+        raise ValueError("g0: workflow de medição precisa ser disparável manualmente")
+    if not non_empty(workflows.get("dispatch_reason")):
+        raise ValueError("g0: workflows.dispatch_reason é obrigatório")
+    checks = g0["checks"]
+    if not isinstance(checks, dict) or not isinstance(checks.get("required"), list) or not checks["required"]:
+        raise ValueError("g0: checks.required é obrigatório")
+    runs = g0["runs"]
+    if not isinstance(runs, dict) or not isinstance(runs.get("observed"), list):
+        raise ValueError("g0: runs.observed é obrigatório")
+    run_rows, job_seconds = g0_runs(runs)
+    if not isinstance(g0["provenance"], dict) or not non_empty(g0["provenance"].get("captured_by")):
+        raise ValueError("g0: provenance.captured_by é obrigatório")
+    return {
+        **g0,
+        "workflows": {**workflows, "files": verified},
+        "runs": {**runs, "observed": run_rows, "accumulated_job_seconds": job_seconds},
+        "captured_at_check": g0_capture_check(g0, root, verified),
+    }
+
+
+def g0_capture_check(g0: dict[str, Any], root: Path | None, verified: list[dict[str, Any]]) -> str:
+    """A captura precisa ser posterior ao último commit dos workflows que ela registra."""
+    captured = parse_timestamp(g0.get("captured_at"), "captured_at")
+    if root is None:
+        return "UNKNOWN"
+    times = [git_output(root, "log", "-1", "--format=%cI", "--", item["path"]) for item in verified]
+    known = [parse_timestamp(value, "commit do workflow") for value in times if value is not None]
+    if known and captured < max(known):
+        raise ValueError("g0: captured_at antecede o commit do workflow registrado")
+    return "verified" if known else "UNKNOWN"
 
 
 def history_baseline(history: dict[str, Any] | None) -> dict[str, Any]:
@@ -800,7 +978,20 @@ def budgets_report(budgets: dict[str, Any] | None, context: dict[str, Any], suit
             raise ValueError(f"budgets: limite deve ser inteiro positivo em {item['phase']}")
         consumption = budget_consumption(item["measure"], context, suite)
         status = "UNKNOWN" if consumption is None else ("within" if consumption <= item["limit"] else "exceeded")
-        rows.append({**item, "consumption": consumption, "status": status})
+        row = {**item, "consumption": consumption, "status": status}
+        # A origem numérica do orçamento é declarada e comparada com o consumo: citar um run antigo
+        # sem registrar a diferença esconderia que o material medido consome outro valor.
+        reference = item.get("reference_value")
+        if reference is not None:
+            if isinstance(reference, bool) or not isinstance(reference, (int, float)) or reference < 0:
+                raise ValueError(f"budgets: reference_value inválido em {item['phase']}")
+            row["reference_value"] = reference
+            row["reference_delta"] = None if consumption is None else round(consumption - reference, 6)
+            row["source_consistency"] = (
+                "UNKNOWN" if consumption is None
+                else ("consistent" if row["reference_delta"] == 0 else "divergent")
+            )
+        rows.append(row)
     return {"status": "declared", "source": budgets.get("source") or "UNKNOWN", "rows": rows}
 
 
@@ -848,8 +1039,14 @@ def declared_discrepancy(suite: dict[str, Any]) -> dict[str, Any]:
     declared = suite["declared_tests"]
     if declared is None or declared <= suite["cases"]:
         return {"status": "consistent", "declared_tests": declared, "cases": suite["cases"]}
+    difference = declared - suite["cases"]
+    if suite.get("subtests_declared") == difference:
+        # O recibo de fatos conta os subtestes executados pelo pytest-subtests; quando a diferença
+        # coincide com essa contagem, ela é explicada pelo recibo, não inventada pelo relatório.
+        return {"status": "subtests-declared", "declared_tests": declared, "cases": suite["cases"],
+                "difference": difference, "subtests": difference}
     return {"status": "UNKNOWN", "declared_tests": declared, "cases": suite["cases"],
-            "difference": declared - suite["cases"],
+            "difference": difference,
             "reason": "total declarado excede os casos lidos sem recibo próprio de subtestes"}
 
 
@@ -864,6 +1061,18 @@ def suite_binding(junit: Path, identity: dict[str, Any], facts: Path | None) -> 
     if facts is not None:
         facts_data = validate_facts(strict_object(read_bounded(facts), facts.as_posix()), identity, digest)
     suite = parse_junit(raw)
+    embedded = suite.get("junit_subject_sha")
+    if embedded is not None and embedded != identity["subject_sha"]:
+        raise ValueError(
+            "junit-subject-mismatch: o JUnit declara o material "
+            f"{embedded}, não {identity['subject_sha']}"
+        )
+    if identity["environment"]["runner"] == "github-hosted" and embedded is None:
+        # Um JUnit sem o SHA medido pode ter sido produzido em qualquer commit; o recibo escrito à
+        # mão não fecha essa lacuna, então a amostra remota é recusada.
+        raise ValueError("junit-subject-mismatch: execução GitHub-hosted exige o SHA medido dentro do JUnit")
+    if embedded is not None and suite.get("junit_tree_sha") not in {None, identity["tree_sha"]}:
+        raise ValueError("junit-subject-mismatch: a tree declarada dentro do JUnit difere da identidade")
     passed_ids = set(suite.pop("_passed_ids"))
     if facts_data is not None and facts_data.get("subtests") is not None:
         suite["subtests_declared"] = facts_data["subtests"]
@@ -906,6 +1115,10 @@ def declared_unknowns(workflows: list[dict[str, Any]], mcp: dict[str, Any], g0: 
             unknowns.append(f"budget-exceeded:{row['phase']}")
         elif row["status"] == "UNKNOWN":
             unknowns.append(f"budget-unknown:{row['phase']}")
+        if row.get("source_consistency") == "divergent":
+            unknowns.append(
+                f"budget-source-divergent:{row['phase']}:{row['reference_delta']}"
+            )
     unknowns.extend(f"reconciliation:#{entry['issue']}:{entry['status']}"
                     for entry in recon["entries"] if entry["status"] in {"partial", "deferred"})
     return unknowns
@@ -925,7 +1138,7 @@ def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path 
     workflows = workflow_inventory(root, workflow_map, identity, identity.get("merge_preview_sha"))
     mcp = mcp_inventory(root)
     flow_report = flow_baseline(flows, identity) if flows is not None else None
-    g0_report = g0_record(g0)
+    g0_report = g0_record(g0, root, identity)
     history_report = history_baseline(history)
     control_report = controls_mapping(controls, passed_ids)
     budget_report = budgets_report(budgets, context, suite)
@@ -940,6 +1153,7 @@ def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path 
             "checkout": checkout_binding(root, identity),
             "environment": environment,
             "junit_sha256": digest,
+            "junit_subject_sha": suite.get("junit_subject_sha"),
             "config_sha256": config_digests(root),
             "facts": "validated" if facts_data is not None else "not-provided",
             "merge_preview": preview,
@@ -997,7 +1211,12 @@ def suite_lines(report: dict[str, Any]) -> list[str]:
     total = "UNKNOWN" if suite["sum_case_seconds"] is None else f"{suite['sum_case_seconds']} s"
     subtests = "UNKNOWN" if suite["subtests_declared"] is None else suite["subtests_declared"]
     discrepancy = report["declared_discrepancy"]
-    difference = "consistente" if discrepancy["status"] == "consistent" else f"UNKNOWN: {discrepancy['reason']}"
+    if discrepancy["status"] == "consistent":
+        difference = "consistente"
+    elif discrepancy["status"] == "subtests-declared":
+        difference = f"explicado por {discrepancy['subtests']} subtestes declarados no recibo"
+    else:
+        difference = f"UNKNOWN: {discrepancy['reason']}"
     lines = [
         "",
         "## Suíte",
@@ -1035,10 +1254,15 @@ def suite_lines(report: dict[str, Any]) -> list[str]:
 def cost_lines(report: dict[str, Any]) -> list[str]:
     lines = ["", "## Orçamentos por fase", ""]
     if report["budgets"]["status"] == "declared":
-        lines += ["| Fase | Dono | Limite | Unidade | Consumo | Estado | Fonte |", "| --- | --- | ---: | --- | ---: | --- | --- |"]
+        lines += ["| Fase | Dono | Limite | Unidade | Consumo | Referência | Estado | Fonte |",
+                  "| --- | --- | ---: | --- | ---: | ---: | --- | --- |"]
         for row in report["budgets"]["rows"]:
             consumption = "UNKNOWN" if row["consumption"] is None else row["consumption"]
-            lines.append(f"| {row['phase']} | {row['ownership']} | {row['limit']} | {row['unit']} | {consumption} | {row['status']} | {row['source']} |")
+            reference = row.get("reference_value", "—")
+            lines.append(
+                f"| {row['phase']} | {row['ownership']} | {row['limit']} | {row['unit']} | "
+                f"{consumption} | {reference} | {row['status']} | {row['source']} |"
+            )
     else:
         lines.append("UNKNOWN: " + report["budgets"]["reason"])
     lines += ["", "## Candidatos de custo", "", "| Candidato | Casos | Segundos | Estado |", "| --- | ---: | ---: | --- |"]
@@ -1090,7 +1314,8 @@ def history_g0_lines(report: dict[str, Any]) -> list[str]:
         workflows = report["g0"]["workflows"]
         lines += ["", f"Workflows: {len(workflows['files'])}; disparo manual: {workflows.get('dispatch', 'UNKNOWN')}; "
                       f"checks obrigatórios: {len(report['g0']['checks']['required'])}; "
-                      f"runs observados: {len(report['g0']['runs']['observed'])}; reexecuções: {report['g0']['runs'].get('reruns', 'UNKNOWN')}."]
+                      f"runs observados: {len(report['g0']['runs']['observed'])}; reexecuções: {report['g0']['runs'].get('reruns', 'UNKNOWN')}; "
+                      f"segundos de jobs: {report['g0']['runs'].get('accumulated_job_seconds', 'UNKNOWN')}."]
     return lines
 
 

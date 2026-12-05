@@ -16,7 +16,9 @@
       "unit": "cases",
       "limit": 5000,
       "measure": "suite_cases",
-      "source": "histórico declarado: 3689 casos no run 46415950120"
+      "reference_value": 3689,
+      "reference_run": 46415950120,
+      "source": "teto declarado; referência histórica de 3689 casos no run 46415950120 é comparada com o consumo do material medido"
     },
     {
       "phase": "suite-seconds",
@@ -24,7 +26,57 @@
       "unit": "seconds",
       "limit": 600,
       "measure": "suite_seconds",
-      "source": "histórico declarado: 417,57 s de pytest no run 46415950120"
+      "reference_value": 417.57,
+      "reference_run": 46415950120,
+      "source": "teto declarado; referência histórica de 417,57 s de pytest no run 46415950120 é comparada com o consumo do material medido"
+    },
+    {
+      "phase": "flow-cycles",
+      "ownership": "entregar-issue",
+      "unit": "cycles",
+      "limit": 12,
+      "measure": "UNKNOWN",
+      "source": "ciclos por tarefa não são instrumentados pelo relatório; ausência é UNKNOWN, não zero"
+    },
+    {
+      "phase": "retry-attempts",
+      "ownership": "entregar-issue",
+      "unit": "attempts",
+      "limit": 6,
+      "measure": "UNKNOWN",
+      "source": "tentativas de retry não são instrumentadas; os cenários de fluxo são fixture declarada"
+    },
+    {
+      "phase": "observations",
+      "ownership": "entregar-issue",
+      "unit": "observations",
+      "limit": 40,
+      "measure": "UNKNOWN",
+      "source": "observações de sessão não são contadas pelo relatório"
+    },
+    {
+      "phase": "github-calls",
+      "ownership": "validate",
+      "unit": "calls",
+      "limit": 200,
+      "measure": "UNKNOWN",
+      "source": "chamadas à API do GitHub não são instrumentadas pelo pytest"
+    },
+    {
+      "phase": "materializations",
+      "ownership": "entregar-issue",
+      "unit": "seconds",
+      "limit": 600,
+      "measure": "UNKNOWN",
+      "source": "tempo de materialização de ambiente não é separado do tempo de parede"
+    },
+    {
+      "phase": "pr-substitution",
+      "ownership": "operator",
+      "unit": "bytes",
+      "limit": 60000,
+      "measure": "UNKNOWN",
+      "source": "substituição do corpo da PR não é cronometrada nem medida pelo relatório"
     },
     {
       "phase": "audit",

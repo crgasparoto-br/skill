@@ -1,8 +1,14 @@
 name: Measure controller baseline
 
+# A medição é sob demanda: disparar em push/pull_request executaria a suíte inteira outra vez,
+# ao lado do "Structure and tests", e o custo medido seria o custo da duplicação que a baseline
+# deveria justamente enxergar. O dispatch escolhe a ref; GITHUB_SHA é o material medido.
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: controller-baseline-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -34,17 +40,20 @@ jobs:
         run: python -m pip install --require-hashes -r requirements.lock.txt -r entregar-issue/requirements-dev.lock.txt -r auditar-issue/requirements-dev.lock.txt
 
       # A suíte roda dentro da medição para que o tempo de parede e o código de saída sejam
-      # observados pelo mesmo processo que gera o recibo de fatos. A identidade vem do run
-      # (material, HEAD da PR e merge preview) e o relatório recusa runner remoto sem vínculo.
+      # observados pelo mesmo processo que gera o recibo. O SHA medido é gravado dentro do JUnit.
       - name: Run skill tests and measure controller baseline
-        run: python scripts/measure_controller_baseline_ci.py --root . --run-pytest
+        run: python scripts/measure_controller_baseline_ci.py --root .
 
       - name: Upload controller baseline
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: controller-baseline-${{ github.sha }}
+          name: controller-baseline-${{ github.run_id }}-${{ github.sha }}
           path: |
             baseline.json
             baseline.md
+            junit.xml
+            baseline-facts.json
+            baseline-identity.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90

@@ -148,7 +148,12 @@ python scripts/validate_release_handoff.py --root .
 python scripts/validate_workflow_classification.py --root .
 python scripts/lock_dependencies.py --root . --check  # resolucao real: exige rede
 python -m pytest -q
-python scripts/measure_controller_baseline_ci.py --root . --run-pytest  # suite + baseline
+```
+
+A medição da baseline é um passo adicional, fora da sequência do `validate.yml`, executado sob demanda pelo workflow `.github/workflows/controller-baseline.yml` (a suíte é executada uma única vez, dentro da própria medição):
+
+```bash
+python scripts/measure_controller_baseline_ci.py --root .
 ```
 
 Quando um contrato canônico ou uma fonte declarada em `config/shared-files.json` for alterada, regenere as cópias antes de validar:
