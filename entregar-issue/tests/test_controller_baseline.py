@@ -876,6 +876,7 @@ class Round5FailClosedTest(unittest.TestCase):
         rows, seconds, status = baseline.g0_runs(runs)
         self.assertIsNone(seconds)
         self.assertEqual(status, "UNKNOWN")
+        self.assertEqual(rows[0]["jobs"][0]["duration_status"], "skipped")
 
     def test_dirty_checkout_is_rejected(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
