@@ -840,13 +840,21 @@ def g0_runs(runs: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None]:
         for job in jobs:
             if not isinstance(job, dict) or not positive_int(job.get("id")) or not non_empty(job.get("name")):
                 raise ValueError(f"g0: job do run {run['id']} exige id positivo e name")
-            started = parse_timestamp(job.get("started_at"), "job.started_at")
-            completed = parse_timestamp(job.get("completed_at"), "job.completed_at")
-            if completed < started:
-                raise ValueError(f"g0: job {job['id']} termina antes de começar")
-            duration = round(completed - started, 3)
+            started = job.get("started_at")
+            completed = job.get("completed_at")
+            if not non_empty(started) or not non_empty(completed):
+                # Job histórico sem um dos marcos: a duração fica UNKNOWN, nunca zero.
+                job_rows.append({**job, "duration_seconds": None, "duration_status": "UNKNOWN"})
+                continue
+            start_at = parse_timestamp(started, "job.started_at")
+            end_at = parse_timestamp(completed, "job.completed_at")
+            if end_at < start_at:
+                # Relógio do runner inconsistente: registra o estado, não inventa duração.
+                job_rows.append({**job, "duration_seconds": None, "duration_status": "clock-skew"})
+                continue
+            duration = round(end_at - start_at, 3)
             total += duration
-            job_rows.append({**job, "duration_seconds": duration})
+            job_rows.append({**job, "duration_seconds": duration, "duration_status": "observed"})
         rows.append({**run, "jobs": job_rows})
     return rows, (round(total, 3) if rows else None)
 
