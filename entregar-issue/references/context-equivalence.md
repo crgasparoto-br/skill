@@ -37,7 +37,8 @@ Cada linha da matriz declara a fonte anterior, o destino novo, o gatilho que faz
 | Barreira pos-escrita | `SKILL.md` invariante 11 e `controller-invariants.md` 11 | handoff terminal | `published_handoff_head_sha` contra `current_head_sha` |
 | PR original e substituta | `SKILL.md` invariante 12 e `controller-invariants.md` 12 | recuperacao de filho | `validate_result_only_pr_recovery.py` |
 | Ancoras e evidencia quantitativa | `SKILL.md` invariante 13 e `controller-invariants.md` 13 | freeze e handoff | `validate_evidence_source_locations.py` |
-| Gates especializados nao duplicados | `SKILL.md` invariante 14 e `controller-invariants.md` 14 | novo gate | `contracts/gate-registry.json` |
+| Gates especializados nao duplicados | `SKILL.md` invariante 14 e `controller-invariants.md` 14 | novo gate | entrada em `contracts/gate-registry.json` executada pelo gate |
+| Novo invariant global em risk family/gate existente | `SKILL.md` invariante 14 e `controller-invariants.md` 14.1 | novo invariant | `test_context_equivalence_matrix` |
 | Rejeicao independente | `SKILL.md` invariante 15 e `controller-invariants.md` 15 | nova rejeicao | `validate_independent_rejection_closure.py` |
 | Reuso do pacote `.audit` | `SKILL.md` invariante 16 e `controller-invariants.md` 16 | `init-context` e `refresh-context` | `delivery_target_binding.py` |
 | Autorizacao explicita | `SKILL.md` invariante 17 e `controller-invariants.md` 17 | merge, fechamento, dados | `acceptance-criteria-publication.md` |

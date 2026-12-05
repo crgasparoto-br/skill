@@ -15,13 +15,21 @@ CAPABILITIES = SKILL_ROOT / "config/capabilities.json"
 
 
 class PreflightCapabilitiesTests(unittest.TestCase):
-    def run_preflight(self, stage, evidence=None):
+    def run_preflight(self, stage, evidence=None, plan=None, identity=None, adapter=None):
         with tempfile.TemporaryDirectory() as raw_temp:
             temp = Path(raw_temp)
             args = [sys.executable, str(PREFLIGHT), "--stage", stage, "--capabilities", str(CAPABILITIES), "--out", str(temp / "out.json")]
             if evidence is not None:
                 (temp / "evidence.json").write_text(json.dumps(evidence))
                 args += ["--evidence", str(temp / "evidence.json")]
+            if plan is not None:
+                (temp / "plan.json").write_text(json.dumps(plan))
+                args += ["--plan", str(temp / "plan.json")]
+            if identity is not None:
+                (temp / "identity.json").write_text(json.dumps(identity))
+                args += ["--identity", str(temp / "identity.json")]
+            if adapter is not None:
+                args += ["--adapter", adapter]
             completed = subprocess.run(args, capture_output=True, text=True, check=False)
             output = json.loads((temp / "out.json").read_text()) if (temp / "out.json").exists() else None
             return completed, output
@@ -31,6 +39,7 @@ class PreflightCapabilitiesTests(unittest.TestCase):
         completed, output = self.run_preflight("0", evidence)
         self.assertEqual(completed.returncode, 0, completed.stdout)
         self.assertEqual(output["status"], "READY")
+        self.assertEqual(output["stage"], "preflight")
         states = {item["capability"]: item["state"] for item in output["results"]}
         self.assertEqual(set(states.values()), {"PASS"})
 
@@ -60,6 +69,43 @@ class PreflightCapabilitiesTests(unittest.TestCase):
         write = next(item for item in output["results"] if item["capability"] == "repository-write")
         self.assertEqual(write["fallback"], "return-plan-only")
 
+    def test_skip_without_proof_is_unknown(self):
+        evidence = {"capabilities": {name: {"state": "SKIP"} for name in ("repository-read", "issue-read", "immutable-identity")}}
+        completed, output = self.run_preflight("0", evidence)
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(output["status"], "UNKNOWN")
+        self.assertEqual({item["state"] for item in output["results"]}, {"UNKNOWN"})
+        self.assertEqual({item["impact"] for item in output["results"]}, {"skip-without-proof"})
+
+    def test_skip_with_proof_is_ready(self):
+        evidence = {"capabilities": {name: {"state": "SKIP", "justification": "capacidade nao exigida pela etapa", "evidence": "plano sem browser"} for name in ("repository-read", "issue-read", "immutable-identity")}}
+        completed, output = self.run_preflight("0", evidence)
+        self.assertEqual(completed.returncode, 0, completed.stdout)
+        self.assertEqual(output["status"], "READY")
+
+    def test_plan_declares_additional_capabilities(self):
+        plan = {"schema_version": 1, "capabilities": ["visual-validation"], "stages": [{"stage": "hygiene", "capabilities": ["browser-check"]}]}
+        evidence = {"capabilities": {"evidence-execution": {"state": "PASS"}, "test-execution": {"state": "PASS"}, "visual-validation": {"state": "PASS"}}}
+        completed, output = self.run_preflight("4", evidence, plan=plan)
+        self.assertEqual(completed.returncode, 2, completed.stdout)
+        self.assertIn("browser-check", completed.stdout)
+        plan["stages"][0]["capabilities"] = ["visual-validation"]
+        completed, output = self.run_preflight("4", evidence, plan=plan)
+        self.assertEqual(completed.returncode, 0, completed.stdout)
+        self.assertIn("visual-validation", output["required"])
+
+    def test_remote_identity_adds_ci_read(self):
+        evidence = {"capabilities": {"repository-read": {"state": "PASS"}, "issue-read": {"state": "PASS"}, "ci-read": {"state": "PASS"}}}
+        completed, output = self.run_preflight("1", evidence, identity={"pull_request": 301})
+        self.assertEqual(completed.returncode, 0, completed.stdout)
+        self.assertIn("ci-read", output["required"])
+
+    def test_adapter_adds_capabilities(self):
+        evidence = {"capabilities": {"repository-read": {"state": "PASS"}, "immutable-identity": {"state": "PASS"}, "evidence-execution": {"state": "PASS"}}}
+        completed, output = self.run_preflight("2", evidence, adapter="artifact-bundle")
+        self.assertEqual(completed.returncode, 0, completed.stdout)
+        self.assertIn("evidence-execution", output["required"])
+
     def test_unknown_stage_is_rejected(self):
         completed, output = self.run_preflight("99", {})
         self.assertEqual(completed.returncode, 2)
@@ -67,11 +113,14 @@ class PreflightCapabilitiesTests(unittest.TestCase):
 
 
 class ClassifyFailureTests(unittest.TestCase):
-    def run_classify(self, failure, attempt=1, deadline=120, elapsed=0):
+    def run_classify(self, failure, attempt=1, deadline=120, elapsed=0, owner="entregar-issue", owner_attempt=None):
         with tempfile.TemporaryDirectory() as raw_temp:
             temp = Path(raw_temp)
             (temp / "failure.json").write_text(json.dumps(failure))
-            completed = subprocess.run([sys.executable, str(CLASSIFY), "--failure", str(temp / "failure.json"), "--attempt", str(attempt), "--deadline", str(deadline), "--elapsed", str(elapsed), "--out", str(temp / "out.json")], capture_output=True, text=True, check=False)
+            args = [sys.executable, str(CLASSIFY), "--failure", str(temp / "failure.json"), "--attempt", str(attempt), "--owner", owner, "--deadline", str(deadline), "--elapsed", str(elapsed), "--out", str(temp / "out.json")]
+            if owner_attempt is not None:
+                args += ["--owner-attempt", str(owner_attempt)]
+            completed = subprocess.run(args, capture_output=True, text=True, check=False)
             output = json.loads((temp / "out.json").read_text()) if (temp / "out.json").exists() else None
             return completed, output
 
@@ -104,6 +153,12 @@ class ClassifyFailureTests(unittest.TestCase):
         self.assertEqual(output["action"], "block")
         self.assertEqual(output["reason"], "retry-budget-or-deadline-exhausted")
 
+    def test_owner_budget_bounds_retry(self):
+        _, output = self.run_classify({"kind": "connection-reset"}, attempt=1, owner="corrigir-ci", owner_attempt=3)
+        self.assertFalse(output["retryable"])
+        self.assertEqual(output["owner"], "corrigir-ci")
+        self.assertEqual(output["owner_attempts_left"], 0)
+
     def test_deadline_exhaustion_blocks(self):
         _, output = self.run_classify({"http_status": 503}, attempt=1, deadline=30, elapsed=30)
         self.assertFalse(output["retryable"])
@@ -113,6 +168,31 @@ class ClassifyFailureTests(unittest.TestCase):
         _, first = self.run_classify({"http_status": 503, "message": "upstream"})
         _, second = self.run_classify({"http_status": 503, "message": "upstream"})
         self.assertEqual(first["next_delay_seconds"], second["next_delay_seconds"])
+
+    def test_retry_delay_has_floor(self):
+        _, output = self.run_classify({"kind": "connection-reset", "message": "upstream"}, deadline=60)
+        self.assertTrue(output["retryable"])
+        self.assertGreaterEqual(output["next_delay_seconds"], 1)
+
+    def test_conflict_is_concurrency_drift(self):
+        _, output = self.run_classify({"http_status": 409})
+        self.assertEqual(output["class"], "concurrency-drift")
+        self.assertEqual(output["action"], "reconcile")
+
+    def test_drift_kind_is_concurrency_drift(self):
+        _, output = self.run_classify({"kind": "stale-identity"})
+        self.assertEqual(output["class"], "concurrency-drift")
+
+    def test_missing_evidence_is_invalid(self):
+        _, output = self.run_classify({"kind": "evidence-missing"})
+        self.assertEqual(output["class"], "evidence-invalid")
+        self.assertEqual(output["action"], "recollect-evidence")
+
+    def test_runtime_interruption_resumes_checkpoint(self):
+        _, output = self.run_classify({"kind": "interrupted-by-runtime"})
+        self.assertEqual(output["class"], "runtime-interrupted")
+        self.assertFalse(output["retryable"])
+        self.assertEqual(output["action"], "resume-from-checkpoint")
 
     def test_unknown_failure_blocks(self):
         _, output = self.run_classify({"message": "algo estranho"})

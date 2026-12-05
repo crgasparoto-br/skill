@@ -111,6 +111,11 @@ def init_context(args: argparse.Namespace) -> int:
         "baseline": {},
         "source_manifest": {},
         "artifact_reuse": artifact_reuse,
+        "checkpoint": {
+            "last_terminal_stage": args.last_terminal_stage,
+            "freeze_sha": args.freeze_sha,
+            "material_dirty_since_freeze": False,
+        },
         "metrics": dict.fromkeys(METRIC_NAMES, 0),
         "created_at": timestamp,
         "updated_at": timestamp,
@@ -211,6 +216,13 @@ def refresh_context(args: argparse.Namespace) -> int:
         payload["baseline"] = load(Path(args.baseline_file).resolve())
     if args.source_manifest_file:
         payload["source_manifest"] = load(Path(args.source_manifest_file).resolve())
+    checkpoint = payload.setdefault("checkpoint", {"last_terminal_stage": None, "freeze_sha": None, "material_dirty_since_freeze": False})
+    if args.last_terminal_stage is not None:
+        checkpoint["last_terminal_stage"] = args.last_terminal_stage
+    if args.freeze_sha is not None:
+        checkpoint["freeze_sha"] = args.freeze_sha
+    if args.material_dirty_since_freeze is not None:
+        checkpoint["material_dirty_since_freeze"] = args.material_dirty_since_freeze
     for spec in args.metric:
         name, amount = parse_metric_spec(spec)
         apply_metric(payload, name, amount)
@@ -316,6 +328,8 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--controller-cycle", type=int, default=1, choices=range(1, 11))
     init.add_argument("--controller-cycle-limit", type=int, default=10, choices=range(1, 11))
     init.add_argument("--allow-workflow-changes", action="store_true")
+    init.add_argument("--last-terminal-stage")
+    init.add_argument("--freeze-sha")
     init.add_argument("--out", required=True)
     init.set_defaults(func=init_context)
 
@@ -334,6 +348,9 @@ def build_parser() -> argparse.ArgumentParser:
     refresh.add_argument("--workflow-inventory-file")
     refresh.add_argument("--baseline-file")
     refresh.add_argument("--source-manifest-file")
+    refresh.add_argument("--last-terminal-stage")
+    refresh.add_argument("--freeze-sha")
+    refresh.add_argument("--material-dirty-since-freeze", action=argparse.BooleanOptionalAction)
     refresh.add_argument("--metric", action="append", default=[], help="metric or metric=amount")
     refresh.set_defaults(func=refresh_context)
 

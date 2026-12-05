@@ -4,7 +4,7 @@
   "title": "Skill capability registry",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "system", "capabilities"],
+  "required": ["schema_version", "system", "capabilities", "stages"],
   "properties": {
     "schema_version": {"const": 1},
     "system": {"const": "skill-capabilities"},
@@ -20,6 +20,17 @@
           "missing_state": {"enum": ["BLOCK", "UNKNOWN"]},
           "fallback": {"enum": ["return-unknown", "return-plan-only"]}
         }
+      }
+    },
+    "stages": {
+      "description": "Capacidades obrigatorias por etapa canonica; o preflight pode ampliar a partir do plano, da identidade remota e do adaptador, nunca reduzir.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"enum": ["repository-read", "repository-write", "immutable-identity", "evidence-execution", "ci-read", "test-execution", "visual-validation", "issue-read"]}
       }
     }
   }

@@ -22,7 +22,7 @@ Verificacao no mesmo contexto e interna; somente `auditar-issue` em contexto sep
 
 "Implementar pendências", "implementar todas as pendências", "corrigir tudo" e equivalentes exigem executar **todos** os itens acionaveis da issue, criterios de aceite, revisao/auditoria, comentarios e CI; nao selecionar apenas itens faceis, nao encerrar com P1 aberto e nao substituir correcoes por documentacao das pendencias.
 
-Aplicar `references/finding-completion-gate.md` antes da primeira edicao e antes de declarar resultado, com um unico ledger por finding (ID, evidencia, escopo, criterio, estado, bloqueio, dependencias), P0/P1 primeiro. Declarar entrega integral somente com zero pendencias acionaveis nao validadas, reportando total, concluidas, bloqueadas e prova por ID; bloqueio externo real registra motivo e desbloqueio na PR.
+Aplicar `references/finding-completion-gate.md` antes da primeira edicao e antes de declarar resultado, com um unico ledger por finding (ID, evidencia, escopo, criterio, estado, bloqueio, dependencias), P0/P1 primeiro. Declarar entrega integral so sem pendencias acionaveis nao validadas, com total, concluidas, bloqueadas e prova por ID; bloqueio externo registra motivo e desbloqueio na PR.
 
 Anti-padroes proibidos: corrigir so itens simples; corpus rotulado sem fonte como certificado; documentacao como pendencia de implementacao; devolver por CI pendente; concluir com P1 aberto.
 
@@ -90,6 +90,7 @@ As invariantes abaixo sao normativas; o procedimento detalhado de cada uma, com 
 11. Em `certified-handoff`, nenhum retorno apto a auditoria independente ocorre sem `handoff-ready.json` e `validate_terminal_handoff.py` favoravel com `published_handoff_head_sha` e `current_head_sha` de nova leitura remota; em `native-github-audit`, vale a barreira GitHub-native exact-SHA sem `.audit/entregar-issue`.
 12. Preservar a PR original; force-update so entre filhos `result-only` irmaos do mesmo material; PR substituta com `replacement_pr_budget=1` e sem segunda substituta automatica.
 13. Localizacoes `arquivo:linha[-linha]` sao revalidadas no SHA material antes do freeze/handoff; zero ancoras obrigatorias, linha invalida ou basename ambiguo bloqueiam. Evidencia quantitativa fecha requisito apenas com `subject_sha == material_head_sha` e `freshness_policy=exact-material-head`; medicao stale e reexecutada.
+14. Gates especializados ficam no registry; novo invariant usa risk family/gate existente.
 15. Toda rejeicao independente possui `rejection_id` estavel, entra em `audit-escape-closure.json` e produz `learning-closure.json`; nenhuma regra permanente pode depender de issue, PR, branch, SHA ou path concreto.
 16. Reuso de `.audit/entregar-issue` exige vinculo com o alvo atual; `inherited-base-artifact`, `foreign-target`, `partial-current-target` e `unbound-or-invalid` implicam `reuse_allowed=false` e reconstrucao.
 17. Sem merge, fechamento, producao, dados, segredos ou credenciais sem autorizacao explicita; comentario append-only de criterios confirmado por nova leitura nao concede aprovacao, merge, fechamento ou release.
@@ -124,7 +125,7 @@ Cada etapa abaixo e uma acao do controlador; o detalhe normativo (condicoes, evi
 ### 1. Readiness e contrato (`references/specification-snapshot.md`, `references/activation-triggers.md`)
 
 1. Derivar requisitos testaveis, criterios, caminhos e riscos, separando comportamento de invariantes estruturais (`must_not`, `must_reuse`, `must_be_single_source`, `must_not_depend_on`, `precedence_invariants`, `forbidden_implementation`).
-2. Separar requisitos, premissas comprovadas, decisoes delegaveis e decisoes materiais abertas (`references/controller-skill-improvement.md`); localizar respostas nas fontes e invocar `revisar-issue` so quando faltar decisao material.
+2. Separar requisitos, premissas comprovadas, decisoes delegaveis e decisoes materiais abertas (`references/audit-readiness-exhaustive.md`); localizar respostas nas fontes e invocar `revisar-issue` so quando faltar decisao material.
 3. Construir snapshot e fechamento uma vez com `scripts/build_specification_snapshot.py` e `scripts/init_requirement_closure.py`.
 4. Fechar `requirement-closure.json` com prova esperada por requisito antes de editar, preservando `source_id`, `source_sha256`, `source_line`, `source_text` e `flags`.
 5. Formular por requisito material uma `plausible_wrong_implementation` e derivar familia de ataque e `risk_surfaces` acessiveis.
@@ -138,7 +139,7 @@ Cada etapa abaixo e uma acao do controlador; o detalhe normativo (condicoes, evi
 
 Calcular o plano uma vez com `scripts/plan_execution.py` a partir de contexto, requisitos, caminhos, plano anterior e work items; o formato e `schemas/execution-plan.schema.json`.
 
-O plano separa fingerprints de fontes, baseline, workflows, politica, permissoes e identidade; detecta impacto visual pelo contrato **e** caminhos planejados (duas chamadas de `design-interface`); mantem `implementation_scope` separado de `produced_diff`; atribui `write_owner` unico; produz `run`, `reuse-candidate`, `not-applicable` ou `conditional`; inclui `work_item_fingerprint` em remediacao; ignora timestamps/telemetria. O diff atualiza evidencia e gates descendentes sem transformar a implementacao em `run`.
+O plano separa fingerprints de fontes, baseline, workflows, politica, permissoes e identidade; detecta impacto visual pelo contrato **e** caminhos planejados (duas chamadas de `design-interface`); mantem `implementation_scope` separado de `produced_diff`; atribui `write_owner` unico; produz `run`, `reuse-candidate`, `not-applicable` ou `conditional`; inclui `work_item_fingerprint` em remediacao. O diff atualiza evidencia e gates descendentes sem transformar a implementacao em `run`.
 
 Derivar o contexto da etapa com `scripts/stage_runtime.py derive-context` conforme `references/stage-context.md`; plano, fingerprint, politica ou identidade divergentes bloqueiam a retomada.
 
@@ -229,4 +230,4 @@ Nao usar CI pendente como estado final voluntario nem o rotulo `limite-atingido-
 
 ## Contrato canonico
 
-Os artefatos internos legados usam o contrato de `contracts/version.json`. Em `native-github-audit`, nenhum certificado/handoff `.audit` e emitido. Em `certified-handoff`, para o certificado consumido por `auditar-issue`, usar `contract_version=2026-08-20.3` (default de `build_handoff_certificate.py`); nunca emitir `contract_version` diferente da exigida pelo auditor. Executar `scripts/controller_cli.py validate-contracts` e os testes focados; drift global preexistente e reportado separadamente, nao mascarado por troca de numero.
+Artefatos legados usam `contracts/version.json`; em `native-github-audit`, nenhum certificado/handoff `.audit` e emitido. Em `certified-handoff`, para o certificado consumido por `auditar-issue`, usar `contract_version=2026-08-20.3` (default de `build_handoff_certificate.py`); nunca emitir `contract_version` diferente da exigida pelo auditor. Executar `scripts/controller_cli.py validate-contracts` e testes focados; drift preexistente e reportado separadamente, nao mascarado por troca de numero.

@@ -42,5 +42,16 @@
       "missing_state": "BLOCK",
       "fallback": "return-unknown"
     }
+  },
+  "stages": {
+    "preflight": ["repository-read", "issue-read", "immutable-identity"],
+    "readiness": ["repository-read", "issue-read"],
+    "plan": ["repository-read", "immutable-identity"],
+    "implementation": ["repository-read", "repository-write", "evidence-execution", "test-execution"],
+    "hygiene": ["evidence-execution", "test-execution"],
+    "specialties": ["repository-read", "visual-validation"],
+    "gate-final": ["evidence-execution", "test-execution", "immutable-identity"],
+    "remediation": ["repository-write", "evidence-execution"],
+    "remote": ["repository-write", "ci-read", "immutable-identity"]
   }
 }

@@ -4,16 +4,26 @@
 
 Carregar no preflight unico, antes de qualquer operacao externa de uma etapa (clone, instalacao, leitura remota, escrita de commit/comentario/PR, observacao de CI, execucao de browser ou de testes) e sempre que uma dessas operacoes falhar, expirar ou tiver resultado incerto.
 
+## Indice
+
+- [Preflight de capacidades por etapa](#preflight-de-capacidades-por-etapa)
+- [Matriz de capacidades](#matriz-de-capacidades)
+- [Classificacao de falhas](#classificacao-de-falhas)
+- [Politica de retry](#politica-de-retry)
+- [Reconciliacao pos-escrita](#reconciliacao-pos-escrita)
+- [Diagnostico por componente](#diagnostico-por-componente)
+- [Limites](#limites)
+
 ## Preflight de capacidades por etapa
 
 Cada etapa declara as capacidades que precisa antes de executar qualquer acao. O preflight produz, por capacidade, um dos quatro estados:
 
 - `PASS`: capacidade disponivel, com evidencia objetiva (comando, exit code, resposta remota ou artefato lido).
 - `FAIL`: capacidade necessaria ausente; a etapa bloqueia com impedimento real, salvo fallback declarado.
-- `SKIP`: capacidade nao necessaria para a etapa corrente, com motivo explicito.
+- `SKIP`: capacidade comprovadamente nao exigida pela etapa corrente; exige `justification` e `evidence` objetiva. `SKIP` sem prova vira `UNKNOWN`, nunca readiness.
 - `UNKNOWN`: nao foi possivel observar a capacidade (timeout, resposta ambigua, permissao nao determinavel); tratar como indisponivel ate nova evidencia.
 
-Executar `scripts/preflight_capabilities.py --stage <etapa> --capabilities <config/capabilities.json> --out <capability-preflight.json>`. O relatorio registra etapa, capacidade, estado, evidencia, impacto e fallback aplicado; nao substitui o `runtime_resource_preflight.py`, que continua obrigatorio para confirmar os scripts do repositorio antes de qualquer execucao.
+Executar `scripts/preflight_capabilities.py --stage <etapa> --capabilities <config/capabilities.json> --plan <execution-plan.json> --identity <identidade.json> --adapter <local-git|connector-only|artifact-bundle> --evidence <observacoes.json> --out <capability-preflight.json>`. As capacidades exigidas partem do mapa `stages` do config e sao ampliadas pelo plano, pela identidade remota (PR ou CI presente exige `ci-read`) e pelo adaptador efetivo; o conjunto nunca e reduzido por ausencia de declaracao. O relatorio registra etapa, capacidade, estado, evidencia, impacto e fallback aplicado; nao substitui o `runtime_resource_preflight.py`, que continua obrigatorio para confirmar os scripts do repositorio antes de qualquer execucao.
 
 ## Matriz de capacidades
 
@@ -42,16 +52,19 @@ Executar `scripts/classify_failure.py --failure <falha.json> --attempt <n> --dea
 | `permission` | 401/403, token sem escopo, protegido por branch | nao | bloqueio com causa externa declarada |
 | `external-outage` | status page, indisponibilidade confirmada do provedor | sim, com prazo | fallback ou impedimento real |
 | `uncertain-write` | timeout durante escrita, resposta perdida | nao sem reconciliar | reconciliar antes de qualquer repeticao |
+| `concurrency-drift` | 409, drift de identidade/contexto, conflito concorrente | nao | reconciliar e reclassificar identidade antes de escrever |
+| `evidence-invalid` | evidencia ausente, stale ou invalida | nao | recolher evidencia valida no SHA material |
+| `runtime-interrupted` | interrupcao do host ou cancelamento | nao | retomar do checkpoint valido e registrar o ultimo estado observado |
 | `unknown` | erro sem classificacao deterministica | nao | bloquear com diagnostico e uma nova hipotese |
 
 Falha de CI de codigo, teste ou lint nao e falha de infraestrutura: pertence ao `ci-remediation-loop` de `corrigir-ci` e nunca vira `transient`.
 
 ## Politica de retry
 
-Retry so vale para operacao elegivel (leitura, ou escrita idempotente com chave natural) do owner corrente, dentro do limite de tentativas e do deadline da etapa.
+Retry so vale para operacao elegivel (leitura, ou escrita idempotente com chave natural) do owner corrente, dentro do limite de tentativas **por owner** (`--owner`, `--owner-attempt`) e do deadline da etapa. O limite de um owner nunca autoriza outro owner a repetir a mesma operacao.
 
 - limite padrao de 3 tentativas por operacao, nunca por etapa inteira;
-- backoff exponencial com jitter completo (base 2 s, teto 30 s), respeitando `Retry-After` quando presente;
+- backoff exponencial com jitter completo (base 2 s, teto 30 s), piso de 1 s, respeitando `Retry-After` quando presente;
 - deadline explicito por operacao e por etapa; esgotado o deadline, a etapa registra impedimento real e nao continua tentando;
 - nunca intercalar retry com polling de CI de outro owner;
 - nunca repetir escrita material (commit, comentario, PR, force-update) sem reconciliacao previa;
@@ -71,7 +84,7 @@ Reconciliacao encontrada significa sucesso, nao repeticao. Reconciliacao ausente
 
 ## Diagnostico por componente
 
-Registrar no relatorio da etapa o componente que falhou e a evidencia objetiva:
+Registrar no relatorio da etapa uma entrada por componente que falhou, com os campos `identity`, `origin`, `result`, `cause`, `evidence`, `scope`, `missing`, `impact`, `next_action`, `frontier`, `hypothesis`, `control`, `cause_status` e `minimal_correction`, preservando observacao parcial de coleta. `scripts/stage_runtime.py emit-result` preenche a entrada `plan` a partir da validacao de work items. Componentes e evidencias objetivas:
 
 - checkout/git: versao, branch, remoto, profundidade do clone e erro literal;
 - dependencias: gerenciador, arquivo de lock, plataforma e mensagem de resolucao;
@@ -80,6 +93,8 @@ Registrar no relatorio da etapa o componente que falhou e a evidencia objetiva:
 - CI: run id, SHA observado, status dos jobs e passo que falhou;
 - browser/visual: URL, viewport, tempo de carga e erro do driver;
 - testes: comando, cwd, SHA, duracao, exit code e hash da saida.
+
+Em falha de implementacao, CI, handoff ou certificacao, localizar a primeira fronteira divergente comparando entradas, saidas, configuracao e estado sanitizado; comparar com padrao funcional existente que ja funciona; registrar hipotese isolada (`hypothesis`), controle discriminante (`control`), resultado e correcao minima (`minimal_correction`); validar regressoes. `cause_status` separa `hypothesis` de `proven`; evidencia ausente permanece `unknown` e nao vira causa. Preservar limites, fingerprints, recorrencia, regras de escape, ownership de `corrigir-ci` e recuperacao da #243: nenhuma tentativa repetida sem hipotese/input novo ou bypass.
 
 Diagnostico nunca inclui segredo, token ou credencial; referencias a segredo usam apenas o nome logico.
 

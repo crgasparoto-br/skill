@@ -94,5 +94,28 @@ class ControllerContextTests(unittest.TestCase):
             self.assertEqual(payload["metrics"]["subskill_calls"], 2)
             self.assertEqual(payload["metrics"]["reused_stages"], 3)
 
+    def test_context_emits_and_refreshes_checkpoint(self):
+        with tempfile.TemporaryDirectory() as raw_temp:
+            temp = Path(raw_temp)
+            out = temp / "controller-context.json"
+            subprocess.run([
+                sys.executable, str(CLI), "init-context",
+                "--repository", "owner/repo", "--repository-path", str(temp),
+                "--issue", "4", "--base-ref", "main", "--branch", "issue-4",
+                "--last-terminal-stage", "hygiene", "--out", str(out),
+            ], check=True)
+            initial = json.loads(out.read_text())
+            self.assertEqual(initial["checkpoint"], {"last_terminal_stage": "hygiene", "freeze_sha": None, "material_dirty_since_freeze": False})
+            subprocess.run([
+                sys.executable, str(CLI), "refresh-context", "--context", str(out),
+                "--last-terminal-stage", "gate-final", "--freeze-sha", "d" * 40,
+                "--material-dirty-since-freeze",
+            ], check=True)
+            refreshed = json.loads(out.read_text())
+            self.assertEqual(refreshed["checkpoint"]["last_terminal_stage"], "gate-final")
+            self.assertEqual(refreshed["checkpoint"]["freeze_sha"], "d" * 40)
+            self.assertTrue(refreshed["checkpoint"]["material_dirty_since_freeze"])
+            self.assertGreater(refreshed["controller_revision"], initial["controller_revision"])
+
 if __name__ == "__main__":
     unittest.main()

@@ -110,7 +110,11 @@ Evidencia quantitativa fecha requisito apenas com `subject_sha == material_head_
 
 ## 14. Gates especializados
 
-Gates especializados permanecem nas referencias/registry: input parser, performance critical path, evidence-effect-scope, reference-liveness, temporal consistency, structural invariants e documentation semantic drift. Nao duplicar suas regras detalhadas no control plane. Antes de adicionar novo invariant global, tentar representa-lo em risk family/gate existente conforme `references/gate-registry.md`.
+Gates especializados permanecem nas referencias/registry: input parser, performance critical path, evidence-effect-scope, reference-liveness, temporal consistency, structural invariants e documentation semantic drift. Nao duplicar suas regras detalhadas no control plane; o controle discriminante e a entrada correspondente em `contracts/gate-registry.json` executada pelo gate, nao a citacao textual.
+
+### 14.1 Novo invariant global
+
+Antes de adicionar novo invariant global, tentar representa-lo em risk family/gate existente conforme `references/gate-registry.md`; criar invariant novo apenas quando a familia existente nao expressar a obrigacao, registrando o motivo e o controle negativo no mesmo change set.
 
 ## 15. Rejeicao independente
 
