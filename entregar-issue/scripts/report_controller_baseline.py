@@ -15,6 +15,13 @@ ambiente declarado conferido com o runtime; execução GitHub-hosted exige o rec
 de fatos que amarra o JUnit ao run/attempt. O relatório não autentica a execução:
 `provenance` distingue fixture de observação e `runner` distingue GitHub-hosted de
 execução local.
+
+Quando a identidade declara `head_sha` (HEAD da PR) e `merge_preview_sha` (commit
+de merge), a diferença entre os três SHAs e a igualdade das árvores é registrada,
+nunca presumida. Orçamentos por fase, candidatos de custo nomeados, o registro G0
+com configuração e disparos de workflows, checks obrigatórios e reexecuções, e a
+reconciliação das issues #112, #179 e #241 entram como entradas versionadas e são
+conferidos antes de serem publicados.
 """
 from __future__ import annotations
 
@@ -50,6 +57,20 @@ FLOW_KINDS = {"plan", "check", "suite", "publish", "wait", "reuse", "retry", "re
 MATERIAL_KINDS = {"plan", "check", "suite", "publish", "collect"}
 DEFAULT_RETRY_LIMIT = 3
 DECLARED_TOTALS = ("tests", "failures", "errors", "skipped")
+BUDGET_UNITS = ("bytes", "seconds", "cases")
+BUDGET_MEASURES = ("initial_load_bytes", "suite_cases", "suite_seconds", "UNKNOWN")
+RECONCILIATION_ISSUES = {112, 179, 241}
+RECONCILIATION_STATUSES = {"covered", "partial", "not-applicable", "deferred"}
+# Candidatos de custo nomeados pela auditoria da rodada 2: a medição só existe quando o
+# módulo correspondente aparece no JUnit; ausência é UNKNOWN, nunca zero.
+CANDIDATES = (
+    ("eval-harness", "evals"),
+    ("hygiene", "hygiene"),
+    ("semantic-mutation-saturation", "semantic_mutation"),
+    ("handoff-postcondition", "handoff"),
+    ("codebase-grounding", "codebase_grounding"),
+    ("publisher", "publisher"),
+)
 
 
 def read_bounded(path: Path) -> bytes:
@@ -119,6 +140,8 @@ def validate_identity(identity: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"identity: {key} deve ser SHA Git de 40 hex")
     if identity.get("merge_preview_sha") is not None and not SHA.fullmatch(str(identity["merge_preview_sha"])):
         raise ValueError("identity: merge_preview_sha deve ser SHA Git de 40 hex quando declarado")
+    if identity.get("head_sha") is not None and not SHA.fullmatch(str(identity["head_sha"])):
+        raise ValueError("identity: head_sha deve ser SHA Git de 40 hex quando declarado")
     if identity["provenance"] not in PROVENANCES:
         raise ValueError("identity: provenance deve ser observed ou fixture")
     environment = identity["environment"]
@@ -126,6 +149,8 @@ def validate_identity(identity: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("identity: environment.runner deve ser github-hosted ou local")
     if not non_empty(environment.get("os")) or not non_empty(environment.get("python")):
         raise ValueError("identity: environment.os e environment.python são obrigatórios")
+    if environment.get("image") is not None and not non_empty(environment["image"]):
+        raise ValueError("identity: environment.image deve ser texto não vazio quando declarado")
     validate_workflow(environment, identity.get("workflow"))
     validate_artifact(identity.get("artifact"))
     validate_wall(identity.get("wall_seconds"))
@@ -368,10 +393,14 @@ def module_totals(cases: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], fl
             row["without_time"] += 1
         else:
             row["seconds"] = round(row["seconds"] + case["time"], 6)
-    ordered = sorted(modules.values(), key=lambda item: (-item["seconds"], item["module"]))
     total = round(sum(known), 6) if known else None
+    for row in modules.values():
+        if row["without_time"] == row["cases"]:
+            # Nenhum caso do módulo trouxe tempo: zero seria ausência convertida em medição.
+            row["seconds"] = None
+    ordered = sorted(modules.values(), key=lambda item: (-(item["seconds"] or 0.0), item["module"]))
     for row in ordered:
-        row["share"] = round(row["seconds"] / total, 4) if total else None
+        row["share"] = round(row["seconds"] / total, 4) if total and row["seconds"] is not None else None
     return ordered, total, known
 
 
@@ -413,6 +442,12 @@ def validate_facts(facts: dict[str, Any], identity: dict[str, Any], junit_digest
             raise ValueError(f"facts-identity-mismatch: {key} difere do workflow declarado")
     if identity["environment"]["runner"] == "github-hosted" and facts.get("run_id") is None:
         raise ValueError("facts-identity-mismatch: execução GitHub-hosted exige run_id no recibo")
+    if identity["environment"]["runner"] == "github-hosted":
+        # O recibo remoto não pode ser um esqueleto: sem o SHA medido, o digest do JUnit e o
+        # código de saída observado, o run/attempt sozinho não amarra a execução ao material.
+        for key in ("subject_sha", "junit_sha256", "exit_code"):
+            if facts.get(key) is None:
+                raise ValueError(f"facts-identity-mismatch: execução GitHub-hosted exige {key} no recibo")
     if facts.get("subtests") is not None and (not isinstance(facts["subtests"], int) or isinstance(facts["subtests"], bool) or facts["subtests"] < 0):
         raise ValueError("facts-identity-mismatch: subtests deve ser inteiro não negativo")
     return facts
@@ -490,7 +525,9 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
 def flow_baseline(flows: dict[str, Any], identity: dict[str, Any]) -> dict[str, Any]:
     if flows.get("schema_version") != 1:
         raise ValueError("flows: schema_version deve ser 1")
-    if flows.get("subject_sha") != identity["subject_sha"]:
+    # Fixture versionada não pode carregar o SHA de cada commit: sem SHA declarado ela é
+    # modelo declarado, não observação do material; com SHA, precisa coincidir com a identidade.
+    if flows.get("subject_sha") is not None and flows["subject_sha"] != identity["subject_sha"]:
         raise ValueError("flows-identity-mismatch: subject_sha difere da identidade")
     scenarios = flows.get("scenarios")
     if not isinstance(scenarios, list) or not scenarios:
@@ -498,7 +535,8 @@ def flow_baseline(flows: dict[str, Any], identity: dict[str, Any]) -> dict[str, 
     ids = [scenario.get("id") for scenario in scenarios if isinstance(scenario, dict)]
     if len(ids) != len(scenarios) or not all(non_empty(item) for item in ids) or len(set(ids)) != len(ids):
         raise ValueError("flows: cenários exigem id único e não vazio")
-    return {"provenance": "fixture", "scenarios": [classify_scenario(scenario) for scenario in scenarios]}
+    return {"provenance": "fixture", "template": flows.get("subject_sha") is None,
+            "scenarios": [classify_scenario(scenario) for scenario in scenarios]}
 
 
 def step_inventory(workflow: str, job_id: str, steps: list[Any], purpose: dict[str, Any] | None, trigger_names: list[str]) -> list[dict[str, Any]]:
@@ -542,7 +580,48 @@ def declared_test_commands(workflow: str, job_id: str, job: dict[str, Any], purp
     return rows
 
 
-def workflow_inventory(root: Path, mapping: dict[str, Any] | None) -> list[dict[str, Any]]:
+def job_metadata(job: dict[str, Any]) -> dict[str, Any]:
+    """Isolamento declarado do job: runner e container, sem presumir equivalência."""
+    runs_on = job.get("runs-on")
+    container = job.get("container")
+    image = container if isinstance(container, str) else container.get("image") if isinstance(container, dict) else None
+    return {
+        "runs_on": runs_on if isinstance(runs_on, str) else "UNKNOWN",
+        "container": container is not None,
+        "container_image": image,
+    }
+
+
+def workflow_authority(data: dict[str, Any]) -> dict[str, Any]:
+    permissions = data.get("permissions")
+    if isinstance(permissions, dict) or permissions in {"read-all", "write-all"}:
+        return {"permissions": permissions}
+    return {"permissions": "UNKNOWN"}
+
+
+def enrich_workflow_rows(rows: list[dict[str, Any]], data: dict[str, Any], raw: bytes,
+                         purpose: dict[str, Any] | None, identity: dict[str, Any] | None,
+                         merge_preview: str | None) -> list[dict[str, Any]]:
+    """Cada linha carrega o material lido, o isolamento do job, a autoridade e o gate."""
+    metadata = {job_id: job_metadata(job) for job_id, job in data["jobs"].items() if isinstance(job, dict)}
+    authority = workflow_authority(data)
+    digest = sha256(raw)
+    gate = purpose.get("gate") if purpose and purpose.get("gate") is not None else "UNKNOWN"
+    for row in rows:
+        row.update({
+            "workflow_sha256": digest,
+            "material_sha": identity["subject_sha"] if identity else "UNKNOWN",
+            "merge_preview_sha": merge_preview,
+            "isolation": metadata.get(row["job"], {"runs_on": "UNKNOWN", "container": False, "container_image": None}),
+            "authority": authority,
+            "gate": gate,
+        })
+    return rows
+
+
+def workflow_inventory(root: Path, mapping: dict[str, Any] | None,
+                       identity: dict[str, Any] | None = None,
+                       merge_preview: str | None = None) -> list[dict[str, Any]]:
     import yaml
 
     directory = root / WORKFLOWS
@@ -564,6 +643,8 @@ def workflow_inventory(root: Path, mapping: dict[str, Any] | None) -> list[dict[
         purpose = declared.get(relative)
         if purpose is not None and (not isinstance(purpose, dict) or not non_empty(purpose.get("purpose"))):
             raise ValueError(f"workflow-map: {relative} sem purpose")
+        if purpose is not None and purpose.get("gate") is not None and not isinstance(purpose["gate"], bool):
+            raise ValueError(f"workflow-map: {relative} gate deve ser booleano")
         rows: list[dict[str, Any]] = []
         for job_id, job in data["jobs"].items():
             if not isinstance(job, dict):
@@ -579,7 +660,7 @@ def workflow_inventory(root: Path, mapping: dict[str, Any] | None) -> list[dict[
                 "purpose": purpose.get("purpose") if purpose else "UNKNOWN",
                 "ownership": purpose.get("ownership") if purpose else "UNKNOWN",
             })
-        inventory.extend(rows)
+        inventory.extend(enrich_workflow_rows(rows, data, raw, purpose, identity, merge_preview))
     return inventory
 
 
@@ -595,12 +676,29 @@ def mcp_inventory(root: Path) -> dict[str, Any]:
     return {"status": "declared", "reason": "workflow cita MCP; suíte específica não é executada pelo pytest", "workflows": hits}
 
 
-def merge_preview_binding(identity: dict[str, Any]) -> dict[str, Any]:
+def merge_preview_binding(root: Path, identity: dict[str, Any]) -> dict[str, Any]:
+    """HEAD da PR, merge preview e material lido: diferenças registradas, nunca presumidas."""
     preview = identity.get("merge_preview_sha")
+    head = identity.get("head_sha")
     if preview is None:
-        return {"status": "UNKNOWN", "reason": "merge preview não declarado; HEAD e merge SHA não são equivalentes por presunção"}
-    return {"status": "declared", "merge_preview_sha": preview,
-            "differs_from_head": preview != identity["subject_sha"]}
+        return {"status": "UNKNOWN", "head_sha": head,
+                "reason": "merge preview não declarado; HEAD e merge SHA não são equivalentes por presunção"}
+    binding: dict[str, Any] = {
+        "status": "declared", "merge_preview_sha": preview, "head_sha": head,
+        "subject_sha": identity["subject_sha"],
+        "differs_from_head": preview != identity["subject_sha"],
+        "head_differs_from_merge": None if head is None else head != preview,
+    }
+    preview_tree = git_output(root, "rev-parse", f"{preview}^{{tree}}")
+    head_tree = git_output(root, "rev-parse", f"{head}^{{tree}}") if head else None
+    if preview_tree is None or head_tree is None:
+        binding["tree_equality"] = "UNKNOWN"
+        binding["reason"] = "árvores não resolvidas no checkout; igualdade de tree não é presumida"
+        return binding
+    binding["merge_preview_tree"] = preview_tree
+    binding["head_tree"] = head_tree
+    binding["tree_equality"] = "equal" if preview_tree == head_tree else "different"
+    return binding
 
 
 def g0_record(g0: dict[str, Any] | None) -> dict[str, Any]:
@@ -616,9 +714,24 @@ def g0_record(g0: dict[str, Any] | None) -> dict[str, Any]:
     if status == "UNKNOWN" and not non_empty(g0.get("reason")):
         raise ValueError("g0: UNKNOWN exige motivo")
     if status == "observed":
-        for key in ("source", "identity", "availability"):
+        for key in ("source", "identity", "availability", "workflows", "checks", "runs", "provenance"):
             if key not in g0:
                 raise ValueError(f"g0: campo ausente: {key}")
+        workflows = g0["workflows"]
+        if not isinstance(workflows, dict) or not isinstance(workflows.get("files"), list) or not workflows["files"]:
+            raise ValueError("g0: workflows.files é obrigatório")
+        for item in workflows["files"]:
+            if not isinstance(item, dict) or not non_empty(item.get("path")) or not non_empty(item.get("sha256")) \
+                    or not isinstance(item.get("triggers"), list):
+                raise ValueError("g0: cada workflow exige path, sha256 e triggers")
+        checks = g0["checks"]
+        if not isinstance(checks, dict) or not isinstance(checks.get("required"), list) or not checks["required"]:
+            raise ValueError("g0: checks.required é obrigatório")
+        runs = g0["runs"]
+        if not isinstance(runs, dict) or not isinstance(runs.get("observed"), list):
+            raise ValueError("g0: runs.observed é obrigatório")
+        if not isinstance(g0["provenance"], dict) or not non_empty(g0["provenance"].get("captured_by")):
+            raise ValueError("g0: provenance.captured_by é obrigatório")
     return {**g0, "read_only": True}
 
 
@@ -652,12 +765,90 @@ def controls_mapping(controls: dict[str, Any] | None, passed: set[str]) -> dict[
     return {"status": "declared", "controls": rows}
 
 
-def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path | None,
-                 context_config: Path, workflow_map: dict[str, Any] | None,
-                 flows: dict[str, Any] | None = None, g0: dict[str, Any] | None = None,
-                 history: dict[str, Any] | None = None, controls: dict[str, Any] | None = None) -> dict[str, Any]:
-    validate_identity(identity)
-    environment = environment_binding(identity)
+def budget_consumption(measure: str, context: dict[str, Any], suite: dict[str, Any]) -> int | float | None:
+    """Consumo medido da fase; `UNKNOWN` declarado nunca vira zero."""
+    if measure == "initial_load_bytes":
+        return context["initial_load_bytes"]
+    if measure == "suite_cases":
+        return suite["cases"]
+    if measure == "suite_seconds":
+        return suite["sum_case_seconds"]
+    return None
+
+
+def budgets_report(budgets: dict[str, Any] | None, context: dict[str, Any], suite: dict[str, Any]) -> dict[str, Any]:
+    """Orçamento por fase/ownership: limite declarado, consumo medido quando a fonte existe."""
+    if budgets is None:
+        return {"status": "UNKNOWN", "reason": "orçamentos por fase não fornecidos", "rows": []}
+    if budgets.get("schema_version") != 1 or not isinstance(budgets.get("budgets"), list) or not budgets["budgets"]:
+        raise ValueError("budgets: schema_version 1 e lista budgets são obrigatórios")
+    rows = []
+    for item in budgets["budgets"]:
+        if not isinstance(item, dict) or not all(non_empty(item.get(key)) for key in ("phase", "ownership", "source")):
+            raise ValueError("budgets: cada orçamento exige phase, ownership e source")
+        if item.get("unit") not in BUDGET_UNITS:
+            raise ValueError(f"budgets: unidade inválida em {item['phase']}")
+        if item.get("measure") not in BUDGET_MEASURES:
+            raise ValueError(f"budgets: medida inválida em {item['phase']}")
+        if not positive_int(item.get("limit")):
+            raise ValueError(f"budgets: limite deve ser inteiro positivo em {item['phase']}")
+        consumption = budget_consumption(item["measure"], context, suite)
+        status = "UNKNOWN" if consumption is None else ("within" if consumption <= item["limit"] else "exceeded")
+        rows.append({**item, "consumption": consumption, "status": status})
+    return {"status": "declared", "source": budgets.get("source") or "UNKNOWN", "rows": rows}
+
+
+def candidate_costs(suite: dict[str, Any]) -> list[dict[str, Any]]:
+    """Custo dos candidatos nomeados, medido só quando o módulo aparece no JUnit."""
+    modules = {row["module"]: row for row in suite["modules"]}
+    entries = []
+    for name, needle in CANDIDATES:
+        matched = sorted(module for module in modules if needle in module)
+        known = [modules[module]["seconds"] for module in matched if modules[module]["seconds"] is not None]
+        seconds = round(sum(known), 6) if matched and len(known) == len(matched) else None
+        entries.append({
+            "candidate": name, "match": needle, "modules": matched,
+            "cases": sum(modules[module]["cases"] for module in matched),
+            "seconds": seconds, "status": "measured" if seconds is not None else "UNKNOWN",
+        })
+    return entries
+
+
+def reconciliation_record(recon: dict[str, Any] | None) -> dict[str, Any]:
+    """Reconciliação declarada com as issues #112, #179 e #241; cada uma com evidência."""
+    if recon is None:
+        return {"status": "UNKNOWN", "reason": "reconciliação das issues #112/#179/#241 não fornecida", "entries": []}
+    if recon.get("schema_version") != 1 or not isinstance(recon.get("entries"), list) or not recon["entries"]:
+        raise ValueError("reconciliation: schema_version 1 e entries são obrigatórios")
+    entries = []
+    for item in recon["entries"]:
+        if not isinstance(item, dict) or not positive_int(item.get("issue")):
+            raise ValueError("reconciliation: cada entrada exige issue inteiro positivo")
+        if not all(non_empty(item.get(key)) for key in ("title", "relevance")):
+            raise ValueError("reconciliation: cada entrada exige title e relevance")
+        if item.get("status") not in RECONCILIATION_STATUSES:
+            raise ValueError(f"reconciliation: status inválido em #{item['issue']}")
+        evidence = item.get("evidence")
+        if not isinstance(evidence, list) or not evidence or not all(non_empty(path) for path in evidence):
+            raise ValueError(f"reconciliation: #{item['issue']} exige evidência declarada")
+        entries.append(item)
+    if {item["issue"] for item in entries} != RECONCILIATION_ISSUES:
+        raise ValueError("reconciliation: entradas para #112, #179 e #241 são obrigatórias")
+    return {"status": "declared", "entries": entries}
+
+
+def declared_discrepancy(suite: dict[str, Any]) -> dict[str, Any]:
+    """Diferença entre total declarado e casos lidos é registrada, não somada nem omitida."""
+    declared = suite["declared_tests"]
+    if declared is None or declared <= suite["cases"]:
+        return {"status": "consistent", "declared_tests": declared, "cases": suite["cases"]}
+    return {"status": "UNKNOWN", "declared_tests": declared, "cases": suite["cases"],
+            "difference": declared - suite["cases"],
+            "reason": "total declarado excede os casos lidos sem recibo próprio de subtestes"}
+
+
+def suite_binding(junit: Path, identity: dict[str, Any], facts: Path | None) -> tuple[str, dict[str, Any], set[str], dict[str, Any] | None, dict[str, Any]]:
+    """JUnit, recibo de fatos e comparação de parede em um único passo verificável."""
     raw = read_bounded(junit)
     digest = sha256(raw)
     junit_digest_binding(identity, digest)
@@ -673,36 +864,68 @@ def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path 
     wall = identity.get("wall_seconds")
     if wall is None and facts_data is not None:
         wall = facts_data.get("pytest_seconds")
+    return digest, suite, passed_ids, facts_data, wall_comparison(wall, suite["sum_case_seconds"])
+
+
+def suite_unknowns(suite: dict[str, Any], comparison: dict[str, Any], discrepancy: dict[str, Any],
+                   preview: dict[str, Any], flow_report: dict[str, Any] | None) -> list[str]:
     unknowns: list[str] = []
-    comparison = wall_comparison(wall, suite["sum_case_seconds"])
     if comparison["status"] == "UNKNOWN":
         unknowns.append(f"wall_comparison: {comparison['reason']}")
     if suite["cases_without_time"]:
         unknowns.append("cases_without_time")
     if suite["subtests_declared"] is None:
         unknowns.append("subtest-identity: subtestes sem contagem própria no recibo de fatos")
-    workflows = workflow_inventory(root, workflow_map)
-    for row in workflows:
-        if row["purpose"] == "UNKNOWN":
-            unknowns.append(f"workflow-purpose:{row['workflow']}")
-    mcp = mcp_inventory(root)
-    if mcp["status"] == "UNKNOWN":
-        unknowns.append("mcp-suite: " + mcp["reason"])
-    flow_report = flow_baseline(flows, identity) if flows is not None else None
+    if discrepancy["status"] == "UNKNOWN":
+        unknowns.append(f"declared-tests-above-cases: {discrepancy['difference']} declarados a mais sem recibo de subtestes")
+    if preview["status"] == "UNKNOWN" or preview.get("tree_equality") == "UNKNOWN":
+        unknowns.append("merge-preview: " + preview["reason"])
     if flow_report is not None:
         unknowns.append("flow-observation: cenários são fixture, não sessão real")
-    preview = merge_preview_binding(identity)
-    if preview["status"] == "UNKNOWN":
-        unknowns.append("merge-preview: " + preview["reason"])
+        if flow_report["template"]:
+            unknowns.append("flow-identity: fixture de modelo sem SHA do material")
+    return unknowns
+
+
+def declared_unknowns(workflows: list[dict[str, Any]], mcp: dict[str, Any], g0: dict[str, Any],
+                      history: dict[str, Any], controls: dict[str, Any], budgets: dict[str, Any],
+                      recon: dict[str, Any]) -> list[str]:
+    unknowns = [f"workflow-purpose:{row['workflow']}" for row in workflows if row["purpose"] == "UNKNOWN"]
+    for key, report in (("mcp-suite", mcp), ("g0", g0), ("history", history),
+                        ("controls-mapping", controls), ("budgets", budgets), ("reconciliation", recon)):
+        if report["status"] == "UNKNOWN":
+            unknowns.append(f"{key}: {report['reason']}")
+    for row in budgets["rows"]:
+        if row["status"] == "exceeded":
+            unknowns.append(f"budget-exceeded:{row['phase']}")
+        elif row["status"] == "UNKNOWN":
+            unknowns.append(f"budget-unknown:{row['phase']}")
+    unknowns.extend(f"reconciliation:#{entry['issue']}:{entry['status']}"
+                    for entry in recon["entries"] if entry["status"] in {"partial", "deferred"})
+    return unknowns
+
+
+def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path | None,
+                 context_config: Path, workflow_map: dict[str, Any] | None,
+                 flows: dict[str, Any] | None = None, g0: dict[str, Any] | None = None,
+                 history: dict[str, Any] | None = None, controls: dict[str, Any] | None = None,
+                 budgets: dict[str, Any] | None = None, recon: dict[str, Any] | None = None) -> dict[str, Any]:
+    validate_identity(identity)
+    environment = environment_binding(identity)
+    digest, suite, passed_ids, facts_data, comparison = suite_binding(junit, identity, facts)
+    discrepancy = declared_discrepancy(suite)
+    context = context_cost(root, context_config)
+    preview = merge_preview_binding(root, identity)
+    workflows = workflow_inventory(root, workflow_map, identity, identity.get("merge_preview_sha"))
+    mcp = mcp_inventory(root)
+    flow_report = flow_baseline(flows, identity) if flows is not None else None
     g0_report = g0_record(g0)
-    if g0_report["status"] == "UNKNOWN":
-        unknowns.append("g0: " + g0_report["reason"])
     history_report = history_baseline(history)
-    if history_report["status"] == "UNKNOWN":
-        unknowns.append("history: " + history_report["reason"])
     control_report = controls_mapping(controls, passed_ids)
-    if control_report["status"] == "UNKNOWN":
-        unknowns.append("controls-mapping: " + control_report["reason"])
+    budget_report = budgets_report(budgets, context, suite)
+    recon_report = reconciliation_record(recon)
+    unknowns = suite_unknowns(suite, comparison, discrepancy, preview, flow_report)
+    unknowns += declared_unknowns(workflows, mcp, g0_report, history_report, control_report, budget_report, recon_report)
     return {
         "schema_version": 1,
         "report": "controller-baseline",
@@ -715,8 +938,9 @@ def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path 
             "facts": "validated" if facts_data is not None else "not-provided",
             "merge_preview": preview,
         },
-        "context_cost": context_cost(root, context_config),
+        "context_cost": context,
         "suite": suite,
+        "declared_discrepancy": discrepancy,
         "wall_comparison": comparison,
         "workflows": workflows,
         "mcp_suite": mcp,
@@ -724,14 +948,16 @@ def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path 
         "g0": g0_report,
         "history": history_report,
         "controls": control_report,
+        "budgets": budget_report,
+        "candidates": candidate_costs(suite),
+        "reconciliation": recon_report,
         "unknowns": sorted(set(unknowns)),
     }
 
 
-def markdown(report: dict[str, Any]) -> str:
+def context_lines(report: dict[str, Any]) -> list[str]:
     identity = report["identity"]
     context = report["context_cost"]
-    suite = report["suite"]
     lines = [
         f"# Baseline de eficiência — {identity['cohort']}",
         "",
@@ -756,10 +982,17 @@ def markdown(report: dict[str, Any]) -> str:
             f"| `{item['path']}` | {item['bytes']} | {item['limit']['max_bytes']} | "
             f"{item['byte_utilization']:.2f} | {'sim' if item['exception'] else 'não'} |"
         )
+    return lines
+
+
+def suite_lines(report: dict[str, Any]) -> list[str]:
+    suite = report["suite"]
     counts = suite["counts"]
     total = "UNKNOWN" if suite["sum_case_seconds"] is None else f"{suite['sum_case_seconds']} s"
     subtests = "UNKNOWN" if suite["subtests_declared"] is None else suite["subtests_declared"]
-    lines += [
+    discrepancy = report["declared_discrepancy"]
+    difference = "consistente" if discrepancy["status"] == "consistent" else f"UNKNOWN: {discrepancy['reason']}"
+    lines = [
         "",
         "## Suíte",
         "",
@@ -767,19 +1000,57 @@ def markdown(report: dict[str, Any]) -> str:
         f"falhas {counts['failures']}, erros {counts['errors']}, skips {counts['skipped']}); "
         f"soma dos casos: {total}; subtestes declarados: {subtests}; "
         f"casos sem tempo: {suite['cases_without_time']}.",
+        f"Total declarado x casos lidos: {difference}.",
         "",
         "| Módulo | Casos | Segundos | Participação |",
         "| --- | ---: | ---: | ---: |",
     ]
     for row in suite["modules"][:HOTSPOT_LIMIT]:
+        seconds = "UNKNOWN" if row["seconds"] is None else row["seconds"]
         share = "UNKNOWN" if row["share"] is None else f"{row['share']:.2f}"
-        lines.append(f"| `{row['module']}` | {row['cases']} | {row['seconds']} | {share} |")
+        lines.append(f"| `{row['module']}` | {row['cases']} | {seconds} | {share} |")
     comparison = report["wall_comparison"]
     if comparison["status"] == "UNKNOWN":
         lines += ["", f"Tempo de parede: UNKNOWN ({comparison['reason']})."]
     else:
         lines += ["", f"Tempo de parede: {comparison['wall_seconds']} s; sobrecarga {comparison['overhead_seconds']} s; "
                       f"relação parede/soma {comparison['wall_to_sum_ratio']}; estado {comparison['status']}."]
+    preview = report["binding"]["merge_preview"]
+    if preview["status"] == "declared":
+        head = preview.get("head_sha") or "UNKNOWN"
+        head_differs = preview["head_differs_from_merge"]
+        lines += ["", f"Merge preview: `{preview['merge_preview_sha']}`; HEAD `{head}`; "
+                      f"diverge do material: {'sim' if preview['differs_from_head'] else 'não'}; "
+                      f"HEAD diverge do merge: {'UNKNOWN' if head_differs is None else ('sim' if head_differs else 'não')}; "
+                      f"árvores iguais: `{preview['tree_equality']}`."]
+    return lines
+
+
+def cost_lines(report: dict[str, Any]) -> list[str]:
+    lines = ["", "## Orçamentos por fase", ""]
+    if report["budgets"]["status"] == "declared":
+        lines += ["| Fase | Dono | Limite | Unidade | Consumo | Estado | Fonte |", "| --- | --- | ---: | --- | ---: | --- | --- |"]
+        for row in report["budgets"]["rows"]:
+            consumption = "UNKNOWN" if row["consumption"] is None else row["consumption"]
+            lines.append(f"| {row['phase']} | {row['ownership']} | {row['limit']} | {row['unit']} | {consumption} | {row['status']} | {row['source']} |")
+    else:
+        lines.append("UNKNOWN: " + report["budgets"]["reason"])
+    lines += ["", "## Candidatos de custo", "", "| Candidato | Casos | Segundos | Estado |", "| --- | ---: | ---: | --- |"]
+    for row in report["candidates"]:
+        seconds = "UNKNOWN" if row["seconds"] is None else row["seconds"]
+        lines.append(f"| {row['candidate']} | {row['cases']} | {seconds} | {row['status']} |")
+    lines += ["", "## Reconciliação das issues", ""]
+    if report["reconciliation"]["status"] == "declared":
+        lines += ["| Issue | Status | Relevância | Evidência |", "| ---: | --- | --- | --- |"]
+        for entry in report["reconciliation"]["entries"]:
+            lines.append(f"| #{entry['issue']} | {entry['status']} | {entry['relevance']} | {', '.join(entry['evidence'])} |")
+    else:
+        lines.append("UNKNOWN: " + report["reconciliation"]["reason"])
+    return lines
+
+
+def flow_workflow_lines(report: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
     if report["flows"] is not None:
         lines += ["", "## Cenários de fluxo (fixture)", "", "| Cenário | Eventos | Passos materiais | Repetição evitável | Retomada | Espera obrigatória | Limite |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
         for row in report["flows"]["scenarios"]:
@@ -788,13 +1059,18 @@ def markdown(report: dict[str, Any]) -> str:
         lines.append("Fixture declarada: não é observação de sessão real nem prova de economia.")
     lines += ["", "## Workflows com pytest", ""]
     if report["workflows"]:
-        lines += ["| Workflow | Job | Passo | Tipo | JUnit | Propósito |", "| --- | --- | --- | --- | --- | --- |"]
+        lines += ["| Workflow | Job | Passo | Tipo | JUnit | Propósito | Gate | Isolamento |", "| --- | --- | --- | --- | --- | --- | --- | --- |"]
         for row in report["workflows"]:
-            lines.append(f"| `{row['workflow']}` | `{row['job']}` | {row['step']} | {row['kind']} | {'sim' if row['junit_configured'] else 'não'} | {row['purpose']} |")
+            isolation = row["isolation"]["runs_on"] + (" + container" if row["isolation"]["container"] else "")
+            lines.append(f"| `{row['workflow']}` | `{row['job']}` | {row['step']} | {row['kind']} | {'sim' if row['junit_configured'] else 'não'} | {row['purpose']} | {row['gate']} | {isolation} |")
     else:
         lines.append("Nenhuma invocação de pytest encontrada nos workflows lidos.")
     lines += ["", f"Suíte MCP: `{report['mcp_suite']['status']}` ({report['mcp_suite']['reason']})."]
-    lines += ["", "## Histórico declarado (não é coorte medida)", ""]
+    return lines
+
+
+def history_g0_lines(report: dict[str, Any]) -> list[str]:
+    lines = ["", "## Histórico declarado (não é coorte medida)", ""]
     if report["history"]["observations"]:
         lines += ["| Observação | Fonte | Material |", "| --- | --- | --- |"]
         for row in report["history"]["observations"]:
@@ -804,10 +1080,20 @@ def markdown(report: dict[str, Any]) -> str:
     lines += ["", "## Registro G0 (#119)", "", f"Status: `{report['g0']['status']}`."]
     if report["g0"]["status"] == "UNKNOWN":
         lines.append("Motivo: " + report["g0"]["reason"])
-    lines += ["", "## UNKNOWN", ""]
-    if report["unknowns"]:
-        lines.extend(f"- `{item}`" for item in report["unknowns"])
     else:
+        workflows = report["g0"]["workflows"]
+        lines += ["", f"Workflows: {len(workflows['files'])}; disparo manual: {workflows.get('dispatch', 'UNKNOWN')}; "
+                      f"checks obrigatórios: {len(report['g0']['checks']['required'])}; "
+                      f"runs observados: {len(report['g0']['runs']['observed'])}; reexecuções: {report['g0']['runs'].get('reruns', 'UNKNOWN')}."]
+    return lines
+
+
+def markdown(report: dict[str, Any]) -> str:
+    lines = context_lines(report) + suite_lines(report) + cost_lines(report)
+    lines += flow_workflow_lines(report) + history_g0_lines(report)
+    lines += ["", "## UNKNOWN", ""]
+    lines.extend(f"- `{item}`" for item in report["unknowns"])
+    if not report["unknowns"]:
         lines.append("Nenhum.")
     return "\n".join(lines) + "\n"
 
@@ -829,6 +1115,8 @@ def main() -> int:
     parser.add_argument("--g0", help="registro somente leitura G0 da #119")
     parser.add_argument("--history", help="observações históricas declaradas")
     parser.add_argument("--controls", help="mapeamento teste/risco/oráculo da #112")
+    parser.add_argument("--budgets", help="orçamentos por fase e ownership")
+    parser.add_argument("--reconciliation", help="reconciliação das issues #112/#179/#241")
     parser.add_argument("--cohort", help="coorte esperada; divergência reprova a amostra")
     parser.add_argument("--out", required=True)
     parser.add_argument("--diagnosis", help="saída Markdown legível por humano")
@@ -839,13 +1127,14 @@ def main() -> int:
         if args.cohort is not None and identity.get("cohort") != args.cohort:
             raise ValueError(f"mixed-cohort: identidade {identity.get('cohort')} difere de {args.cohort}")
         optional = {}
-        for key in ("workflow_map", "flows", "g0", "history", "controls"):
+        for key in ("workflow_map", "flows", "g0", "history", "controls", "budgets", "reconciliation"):
             value = getattr(args, key)
             optional[key] = strict_object(read_bounded(Path(value)), key) if value else None
         report = build_report(
             root, identity, Path(args.junit), Path(args.facts) if args.facts else None,
             root / args.context_budget, optional["workflow_map"], optional["flows"],
             optional["g0"], optional["history"], optional["controls"],
+            optional["budgets"], optional["reconciliation"],
         )
     except (OSError, ValueError) as exc:
         print(f"baseline: {exc}", file=sys.stderr)

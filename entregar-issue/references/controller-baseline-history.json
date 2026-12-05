@@ -16,7 +16,7 @@
       "id": "run-46339077927",
       "kind": "historical-index",
       "source": "https://github.com/crgasparoto-br/skill/actions/runs/46339077927",
-      "material_sha": null,
+      "material_sha": "40bb54dd257b8f3732b4e252e57d46875491790e",
       "tests": 3668,
       "pytest_seconds": 393.92,
       "provenance": "declared"
@@ -25,7 +25,7 @@
       "id": "run-46252397976",
       "kind": "historical-index",
       "source": "https://github.com/crgasparoto-br/skill/actions/runs/46252397976",
-      "material_sha": null,
+      "material_sha": "b37dd1b0951b3c698c4cdd6d397d06c0539b8604",
       "tests": 3654,
       "pytest_seconds": 372.58,
       "provenance": "declared"

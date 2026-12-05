@@ -446,5 +446,152 @@ class BaselineCliTest(unittest.TestCase):
         self.assertFalse((Path(self.directory.name) / "out.json").exists())
 
 
+class Round3BindingTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = build_root(Path(self.directory.name))
+
+    def report(self, identity_value=None, *, flows=None, mapping=None, budgets=None, recon=None, g0=None):
+        return baseline.build_report(
+            self.root, identity_value or identity(), self.root / "junit.xml", None,
+            self.root / "config" / "context-budget.json", mapping, flows, g0, None, None, budgets, recon,
+        )
+
+    def test_merge_preview_records_head_and_unresolved_trees(self):
+        value = identity(head_sha="d" * 40, merge_preview_sha="e" * 40)
+        preview = self.report(value)["binding"]["merge_preview"]
+        self.assertEqual(preview["status"], "declared")
+        self.assertTrue(preview["differs_from_head"])
+        self.assertTrue(preview["head_differs_from_merge"])
+        self.assertEqual(preview["tree_equality"], "UNKNOWN")
+        self.assertIn("merge-preview: árvores não resolvidas no checkout; igualdade de tree não é presumida",
+                      self.report(value)["unknowns"])
+
+    def test_github_hosted_facts_require_subject_and_digest(self):
+        value = identity(environment={"runner": "github-hosted", "os": "linux-x86_64", "python": "3.12.3"},
+                         workflow={"run_id": 1, "attempt": 1})
+        facts = write_json(Path(self.directory.name) / "facts.json", {"run_id": 1, "attempt": 1})
+        with self.assertRaisesRegex(ValueError, "exige subject_sha"):
+            baseline.build_report(self.root, value, self.root / "junit.xml", facts,
+                                  self.root / "config" / "context-budget.json", None)
+
+    def test_flow_template_without_subject_is_a_declared_model(self):
+        flows = {"schema_version": 1, "scenarios": [
+            {"id": "normal", "events": [{"kind": "plan", "fingerprint": "a"}]},
+        ]}
+        payload = self.report(flows=flows)
+        self.assertTrue(payload["flows"]["template"])
+        self.assertIn("flow-identity: fixture de modelo sem SHA do material", payload["unknowns"])
+
+    def test_module_without_time_is_unknown_not_zero(self):
+        no_time = """<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="2" failures="0" errors="0" skipped="0" time="1.0">
+    <testcase classname="alpha.test_ok" name="test_ok" time="1.0"/>
+    <testcase classname="beta.test_none" name="test_none"/>
+  </testsuite>
+</testsuites>
+"""
+        (self.root / "junit.xml").write_text(no_time, encoding="utf-8")
+        payload = self.report()
+        module = next(row for row in payload["suite"]["modules"] if row["module"] == "beta")
+        self.assertIsNone(module["seconds"])
+        self.assertIsNone(module["share"])
+        markdown = baseline.markdown(payload)
+        self.assertIn("| `beta` | 1 | UNKNOWN | UNKNOWN |", markdown)
+        self.assertIn("Total declarado x casos lidos: consistente", markdown)
+
+    def test_declared_tests_above_cases_is_recorded(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace('tests="3"', 'tests="99999"'), encoding="utf-8")
+        payload = self.report()
+        self.assertEqual(payload["declared_discrepancy"]["status"], "UNKNOWN")
+        self.assertEqual(payload["declared_discrepancy"]["difference"], 99996)
+        self.assertIn("declared-tests-above-cases: 99996 declarados a mais sem recibo de subtestes", payload["unknowns"])
+
+    def test_budgets_mark_within_exceeded_and_unknown(self):
+        budgets = {"schema_version": 1, "budgets": [
+            {"phase": "context", "ownership": "skill", "unit": "bytes", "limit": 10000,
+             "measure": "initial_load_bytes", "source": "teto sintetico"},
+            {"phase": "suite", "ownership": "validate", "unit": "seconds", "limit": 1,
+             "measure": "suite_seconds", "source": "teto sintetico"},
+            {"phase": "audit", "ownership": "audit", "unit": "seconds", "limit": 10,
+             "measure": "UNKNOWN", "source": "nao cronometrado"},
+        ]}
+        report = baseline.budgets_report(budgets, {"initial_load_bytes": 100}, {"cases": 3, "sum_case_seconds": 4.0})
+        statuses = {row["phase"]: row["status"] for row in report["rows"]}
+        self.assertEqual(statuses, {"context": "within", "suite": "exceeded", "audit": "UNKNOWN"})
+        with self.assertRaisesRegex(ValueError, "phase, ownership e source"):
+            baseline.budgets_report({"schema_version": 1, "budgets": [{"phase": "x"}]}, {}, {})
+
+    def test_candidates_measure_named_modules(self):
+        suite = {"modules": [
+            {"module": "evals/test_harness.py", "cases": 2, "seconds": 1.5},
+            {"module": "tests/test_hygiene_gate.py", "cases": 1, "seconds": 0.5},
+        ]}
+        rows = {row["candidate"]: row for row in baseline.candidate_costs(suite)}
+        self.assertEqual(rows["eval-harness"]["status"], "measured")
+        self.assertEqual(rows["eval-harness"]["seconds"], 1.5)
+        self.assertEqual(rows["hygiene"]["cases"], 1)
+        self.assertEqual(rows["publisher"]["status"], "UNKNOWN")
+        self.assertIsNone(rows["publisher"]["seconds"])
+
+    def test_workflow_rows_carry_material_isolation_authority_and_gate(self):
+        payload = self.report(mapping={
+            ".github/workflows/validate.yml": {"purpose": "official validation", "ownership": "validate", "gate": True},
+        })
+        row = payload["workflows"][0]
+        self.assertEqual(row["material_sha"], SUBJECT)
+        self.assertTrue(row["workflow_sha256"].startswith("sha256:"))
+        self.assertEqual(row["isolation"]["runs_on"], "ubuntu-latest")
+        self.assertFalse(row["isolation"]["container"])
+        self.assertEqual(row["authority"]["permissions"], "UNKNOWN")
+        self.assertTrue(row["gate"])
+
+    def test_workflow_gate_must_be_boolean(self):
+        with self.assertRaisesRegex(ValueError, "gate deve ser booleano"):
+            self.report(mapping={".github/workflows/validate.yml": {"purpose": "x", "gate": "yes"}})
+
+    def test_reconciliation_requires_all_three_issues(self):
+        entry = {"issue": 112, "title": "t", "relevance": "r", "status": "covered", "evidence": ["a.py"]}
+        with self.assertRaisesRegex(ValueError, "#112, #179 e #241"):
+            baseline.reconciliation_record({"schema_version": 1, "entries": [entry]})
+        complete = {"schema_version": 1, "entries": [
+            entry,
+            {**entry, "issue": 179, "status": "not-applicable"},
+            {**entry, "issue": 241, "status": "partial"},
+        ]}
+        payload = self.report(recon=complete)
+        self.assertEqual(payload["reconciliation"]["status"], "declared")
+        self.assertIn("reconciliation:#241:partial", payload["unknowns"])
+
+    def test_g0_observed_requires_workflows_checks_and_runs(self):
+        with self.assertRaisesRegex(ValueError, "campo ausente: workflows"):
+            baseline.g0_record({"schema_version": 1, "status": "observed", "source": "x",
+                                "identity": {}, "availability": {}})
+
+    def test_cli_accepts_budgets_and_reconciliation(self):
+        root = Path(self.directory.name)
+        budgets = write_json(root / "budgets.json", {"schema_version": 1, "budgets": [
+            {"phase": "context", "ownership": "skill", "unit": "bytes", "limit": 10000,
+             "measure": "initial_load_bytes", "source": "teto sintetico"},
+        ]})
+        recon = write_json(root / "recon.json", {"schema_version": 1, "entries": [
+            {"issue": 112, "title": "t", "relevance": "r", "status": "covered", "evidence": ["a.py"]},
+            {"issue": 179, "title": "t", "relevance": "r", "status": "not-applicable", "evidence": ["a.py"]},
+            {"issue": 241, "title": "t", "relevance": "r", "status": "covered", "evidence": ["a.py"]},
+        ]})
+        result = subprocess.run([
+            sys.executable, str(SCRIPTS / "report_controller_baseline.py"),
+            "--root", str(self.root), "--identity", str(write_json(root / "identity.json", identity())),
+            "--junit", str(self.root / "junit.xml"), "--budgets", str(budgets),
+            "--reconciliation", str(recon), "--out", str(root / "out.json"),
+        ], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads((root / "out.json").read_text())
+        self.assertEqual(payload["budgets"]["rows"][0]["status"], "within")
+        self.assertEqual(payload["reconciliation"]["status"], "declared")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "source": "Reconciliação declarada da baseline #245 com as issues #112, #179 e #241, exigida pela auditoria da rodada 2.",
+  "entries": [
+    {
+      "issue": 112,
+      "title": "governança de testes (GROUND-TEST-001)",
+      "relevance": "mapeia os testes de recusa da baseline a risco e oráculo, com o resultado de execução lido do JUnit",
+      "status": "covered",
+      "evidence": [
+        "entregar-issue/references/controller-baseline-controls.json",
+        "entregar-issue/tests/test_controller_baseline.py"
+      ],
+      "note": "o mapeamento cobre os controles que governam esta baseline; a governança completa da suíte permanece escopo da #112"
+    },
+    {
+      "issue": 241,
+      "title": "Pré-validar pacote, JUnit e matriz de evidências antes da auditoria independente",
+      "relevance": "o relatório confere digest, totais e IDs do JUnit, o orçamento de contexto do pacote e a execução dos controles antes de publicar",
+      "status": "covered",
+      "evidence": [
+        "entregar-issue/scripts/report_controller_baseline.py",
+        "entregar-issue/tests/test_controller_baseline.py",
+        "entregar-issue/references/controller-baseline-controls.json"
+      ],
+      "note": "a pré-validação é o próprio caminho de recusa do relatório: nada é publicado quando a amostra não fecha"
+    },
+    {
+      "issue": 179,
+      "title": "evitar benchmark-path-fidelity falso positivo para baseline Git e candidato visual",
+      "relevance": "a baseline não usa o check benchmark-path-fidelity: a identidade do material é conferida por SHA e tree do checkout, não por caminho",
+      "status": "not-applicable",
+      "evidence": [
+        "entregar-issue/scripts/report_controller_baseline.py",
+        "entregar-issue/tests/test_controller_baseline.py"
+      ],
+      "note": "checkout_binding compara HEAD/tree com a identidade e recusa divergência; não há alegação de fidelidade de caminho a corrigir"
+    }
+  ]
+}

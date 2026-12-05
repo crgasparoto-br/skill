@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "source": "Orçamentos por fase declarados na #245 como referência de comparação; não são metas validadas nem consumo presumido.",
+  "budgets": [
+    {
+      "phase": "context-load",
+      "ownership": "entregar-issue",
+      "unit": "bytes",
+      "limit": 262144,
+      "measure": "initial_load_bytes",
+      "source": "carga inicial das control planes medidas pelo relatório; teto declarado de 256 KiB"
+    },
+    {
+      "phase": "suite-cases",
+      "ownership": "validate",
+      "unit": "cases",
+      "limit": 5000,
+      "measure": "suite_cases",
+      "source": "histórico declarado: 3689 casos no run 46415950120"
+    },
+    {
+      "phase": "suite-seconds",
+      "ownership": "validate",
+      "unit": "seconds",
+      "limit": 600,
+      "measure": "suite_seconds",
+      "source": "histórico declarado: 417,57 s de pytest no run 46415950120"
+    },
+    {
+      "phase": "audit",
+      "ownership": "auditar-issue",
+      "unit": "seconds",
+      "limit": 1800,
+      "measure": "UNKNOWN",
+      "source": "sessão de auditoria independente não é cronometrada pelo relatório"
+    },
+    {
+      "phase": "correction",
+      "ownership": "entregar-issue",
+      "unit": "seconds",
+      "limit": 1800,
+      "measure": "UNKNOWN",
+      "source": "sessão de correção não é cronometrada pelo relatório"
+    },
+    {
+      "phase": "review",
+      "ownership": "operator",
+      "unit": "seconds",
+      "limit": 900,
+      "measure": "UNKNOWN",
+      "source": "publicação do parecer não é cronometrada pelo relatório"
+    }
+  ]
+}

@@ -113,10 +113,15 @@ O relatorio nao autentica a execucao nem converte bytes em tokens: `provenance` 
 
 ### Entradas versionadas
 
-As entradas declaradas ficam em `references/` e são lidas por caminho, não presumidas: `controller-baseline-history.json` registra as observações históricas (runs 46415950120, 46339077927 e 46252397976, JUnit da PR #234 e o snapshot develop/main de 30/11) como índice declarado, nunca como coorte medida; `controller-baseline-g0.json` é o registro somente leitura da #119 (SHAs e árvores de develop/main, rulesets com visibilidade de bypass, ausência de proteção clássica e disponibilidade de runs/artefatos); `controller-baseline-controls.json` mapeia área, teste, risco e oráculo da
-#112; `controller-baseline-workflow-map.json` declara propósito e ownership dos workflows que executam pytest.
+As entradas declaradas ficam em `references/` e são lidas por caminho, não presumidas: `controller-baseline-history.json` registra as observações históricas (runs 46415950120, 46339077927 e 46252397976, JUnit da PR #234 e o snapshot develop/main de 30/11) como índice declarado, nunca como coorte medida. `controller-baseline-g0.json` é o registro somente leitura da #119 com SHAs e árvores de develop/main, rulesets com visibilidade de bypass, ausência de proteção clássica, configuração e disparo de cada workflow, checks obrigatórios por ruleset, runs observados com attempt e proveniência da coleta.
 
-Sem arquivo, cada seção correspondente vira `UNKNOWN` com motivo, e o registro G0 nunca é reconstruído. O histórico declarado não é benchmark, não substitui a baseline e não autoriza atribuir métrica histórica a SHA novo.
+`controller-baseline-controls.json` mapeia área, teste, risco e oráculo da #112. `controller-baseline-workflow-map.json` declara propósito, ownership e gate dos workflows que executam pytest. `controller-baseline-flows.json` é a fixture de modelo dos cenários normal, remediação, retomada e limite, sem `subject_sha` de propósito para não envelhecer a cada commit. `controller-baseline-budgets.json` declara orçamento por fase e ownership (bytes, casos ou segundos) com a medida que o alimenta, e `controller-baseline-reconciliation.json` reconcilia a baseline com as issues #112 (governança de testes), #179 (falso positivo de path fidelity) e #241 (pré-validação de pacote, JUnit e matriz antes da auditoria).
+
+Sem arquivo, cada seção correspondente vira `UNKNOWN` com motivo, e o registro G0 nunca é reconstruído. O histórico declarado não é benchmark, não substitui a baseline e não autoriza atribuir métrica histórica a SHA novo. A fixture de fluxo é modelo declarado, não sessão real; os cenários classificam passo material, repetição evitável, retomada, espera obrigatória e limite atingido.
+
+### Orçamentos e candidatos
+
+O orçamento por fase compara limite declarado com a medida disponível: carga inicial das control planes em bytes, casos ou soma dos casos em segundos. Fase sem medida fica `UNKNOWN`; limite excedido vira achado `budget-exceeded`, nunca aprovação. Os candidatos nomeados (eval-harness, higiene, saturação semântica, postcondição de handoff, codebase grounding e publisher) só têm custo medido quando o módulo correspondente aparece no JUnit; ausência é `UNKNOWN`, não zero.
 
 ### Controles de recusa
 
@@ -124,9 +129,11 @@ O relatório recusa identidade sem campo obrigatório, checkout divergente, JUni
 
 Execução `github-hosted` exige o recibo de fatos com run/attempt amarrando o JUnit ao run; execução local confere `os` e `python` declarados contra o runtime. O merge preview é registrado quando declarado e permanece `UNKNOWN` quando ausente, sem presumir equivalência entre HEAD e merge SHA.
 
+Quando a identidade declara `head_sha` e `merge_preview_sha`, o relatório registra se o merge preview diverge do material lido, se o HEAD diverge do merge e se as árvores resolvidas no checkout são iguais; árvore não resolvida fica `UNKNOWN`. O total declarado acima dos casos lidos sem recibo próprio de subtestes vira `declared-tests-above-cases` com a diferença, e não é somado nem omitido. Módulo sem nenhum tempo por caso fica com segundos e participação `UNKNOWN`, nunca `0.0`.
+
 ### Caminho em GitHub Actions
 
-o script de CI `measure_controller_baseline_ci.py` (raiz do repositório, fora do pacote da skill) gera identidade e recibo a partir do próprio run (SHA, árvore, base, run/attempt), amarra o JUnit lido e delega ao relatório; o passo "Measure controller baseline" do workflow de validação publica `baseline.json` e `baseline.md` como artefato do SHA. O mesmo comando é a última linha da sequência documentada em README e AGENTS.
+O script de CI `measure_controller_baseline_ci.py` (raiz do repositório, fora do pacote da skill) executa a suíte com `--run-pytest`, mede o tempo de parede com relógio monotônico e registra o código de saída observado no recibo de fatos: a execução não é declarada bem-sucedida por presunção. A identidade vem do run (`GITHUB_SHA` como material lido, `GITHUB_EVENT_PATH` como HEAD da PR e merge preview quando difere, árvore e base resolvidas), o ambiente é o runtime observado e o recibo remoto exige subject_sha, digest do JUnit e exit_code. O passo "Run skill tests and measure controller baseline" publica `baseline.json` e `baseline.md` como artefato do SHA; a suíte roda dentro da medição para que o mesmo processo observe tempo e código de saída, e o comando é a última linha da sequência documentada em README e AGENTS.
 
 ### Consumo canônico
 

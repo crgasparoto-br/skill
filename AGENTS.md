@@ -77,8 +77,7 @@ python higienizar-repositorio/scripts/validate_hygiene.py --root .
 python scripts/validate_release_handoff.py --root .
 python scripts/validate_workflow_classification.py --root .
 python scripts/lock_dependencies.py --root . --check  # resolucao real: exige rede
-python -m pytest -q --junitxml=junit.xml
-python scripts/measure_controller_baseline_ci.py --root .
+python scripts/measure_controller_baseline_ci.py --root . --run-pytest  # suite + baseline
 ```
 
 Quando um contrato canônico ou uma fonte declarada em [config/shared-files.json](config/shared-files.json) for alterada, regenerar as cópias antes de validar:

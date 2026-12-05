@@ -103,13 +103,11 @@ jobs:
       - name: Validate that lockfiles match the resolved closure
         run: python scripts/lock_dependencies.py --root . --check
 
-      - name: Run skill tests
-        run: python -m pytest -q --junitxml=junit.xml
-
-      # Caminho de reprodução em GitHub Actions: a identidade e o recibo de fatos são
-      # gerados pelo próprio run, e o relatório recusa runner remoto sem esse vínculo.
-      - name: Measure controller baseline
-        run: python scripts/measure_controller_baseline_ci.py --root .
+      # A suíte roda dentro da medição para que o tempo de parede e o código de saída sejam
+      # observados pelo mesmo processo que gera o recibo de fatos. A identidade vem do run
+      # (material, HEAD da PR e merge preview) e o relatório recusa runner remoto sem vínculo.
+      - name: Run skill tests and measure controller baseline
+        run: python scripts/measure_controller_baseline_ci.py --root . --run-pytest
 
       - name: Upload controller baseline
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "note": "Fixture de modelo: sem subject_sha de propósito, para não envelhecer a cada commit. Não é observação de sessão real nem prova de economia.",
+  "scenarios": [
+    {
+      "id": "normal",
+      "events": [
+        {"kind": "plan", "fingerprint": "a"},
+        {"kind": "check", "fingerprint": "a"},
+        {"kind": "suite", "fingerprint": "a"},
+        {"kind": "publish", "fingerprint": "a"}
+      ]
+    },
+    {
+      "id": "remediation",
+      "retry_limit": 2,
+      "events": [
+        {"kind": "check", "fingerprint": "a"},
+        {"kind": "retry", "fingerprint": "a"},
+        {"kind": "check", "fingerprint": "b"},
+        {"kind": "retry", "fingerprint": "b", "new_input": true},
+        {"kind": "publish", "fingerprint": "b"}
+      ]
+    },
+    {
+      "id": "recovery",
+      "events": [
+        {"kind": "check", "fingerprint": "a"},
+        {"kind": "wait", "fingerprint": "a"},
+        {"kind": "resume", "fingerprint": "a", "checkpoint": "step-3"},
+        {"kind": "reuse", "fingerprint": "a"},
+        {"kind": "publish", "fingerprint": "a"}
+      ]
+    },
+    {
+      "id": "limit",
+      "retry_limit": 1,
+      "events": [
+        {"kind": "retry", "fingerprint": "a", "attempt": 2},
+        {"kind": "resume", "fingerprint": "a"},
+        {"kind": "mystery"}
+      ]
+    }
+  ]
+}
