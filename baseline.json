@@ -302,35 +302,35 @@
       },
       {
         "id": "g0-pre-migration",
-        "material_sha": null,
+        "material_sha": "UNKNOWN",
         "phase": "pre-migration-g0",
         "reason": "identidade registrada no G0; amostra anterior não recuperável sem reexecutar auditoria",
         "status": "pending"
       },
       {
         "id": "post-246",
-        "material_sha": null,
+        "material_sha": "UNKNOWN",
         "phase": "after-246",
         "reason": "coleta só após a intervenção da #246",
         "status": "pending"
       },
       {
         "id": "post-247",
-        "material_sha": null,
+        "material_sha": "UNKNOWN",
         "phase": "after-247",
         "reason": "coleta só após os blocos da #247",
         "status": "pending"
       },
       {
         "id": "post-g5",
-        "material_sha": null,
+        "material_sha": "UNKNOWN",
         "phase": "after-g5",
         "reason": "coleta só após G5, quando observável e comparável",
         "status": "pending"
       },
       {
         "id": "main-promotion",
-        "material_sha": null,
+        "material_sha": "UNKNOWN",
         "phase": "develop-to-main-promotion",
         "reason": "isolamento do efeito de promoção pertence à #248",
         "status": "pending"

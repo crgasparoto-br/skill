@@ -241,11 +241,11 @@ Suíte MCP: `declared` (workflow cita MCP; suíte específica não é executada 
 | Coorte | Estado | Material | Motivo |
 | --- | --- | --- | --- |
 | ci-baseline-245 | measured | `c3391b354025b46ddfa26165128187a9360074fa` | — |
-| g0-pre-migration | pending | `None` | identidade registrada no G0; amostra anterior não recuperável sem reexecutar auditoria |
-| post-246 | pending | `None` | coleta só após a intervenção da #246 |
-| post-247 | pending | `None` | coleta só após os blocos da #247 |
-| post-g5 | pending | `None` | coleta só após G5, quando observável e comparável |
-| main-promotion | pending | `None` | isolamento do efeito de promoção pertence à #248 |
+| g0-pre-migration | pending | `UNKNOWN` | identidade registrada no G0; amostra anterior não recuperável sem reexecutar auditoria |
+| post-246 | pending | `UNKNOWN` | coleta só após a intervenção da #246 |
+| post-247 | pending | `UNKNOWN` | coleta só após os blocos da #247 |
+| post-g5 | pending | `UNKNOWN` | coleta só após G5, quando observável e comparável |
+| main-promotion | pending | `UNKNOWN` | isolamento do efeito de promoção pertence à #248 |
 
 | Checkpoint | Coorte | Estado | Motivo |
 | --- | --- | --- | --- |
