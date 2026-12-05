@@ -529,3 +529,16 @@ O roadmap deve ser atualizado somente quando houver uma mudança de escopo, prio
 - evidência que sustenta a mudança.
 
 O status deste arquivo não substitui os estados machine-readable de `config/skills-catalog.json`, `config/capabilities.json` ou `config/compatibility.json`. Planejamento é intenção; somente código, manifestos e gates aprovados representam comportamento habilitado.
+
+## 9. Evolução unificada — épica #244
+
+A [épica #244](https://github.com/crgasparoto-br/skill/issues/244) coordena a fila única de evolução das oito Skills, com a ordem serial das filhas. O status abaixo é de planejamento e rastreabilidade: não representa capacidade habilitada, ganho medido, fechamento de issue ou dispensa de auditoria independente.
+
+| Item | Entrega | Status | Dependência declarada |
+| --- | --- | --- | --- |
+| #245 | Baseline reproduzível de eficiência e contexto | `implemented` (mecanismo) | precede as intervenções #246–#248 |
+| #246 | Control planes compactos e contexto operacional por etapa | `planned` | consome a baseline #245 |
+| #247 | Replay, refutação adversarial e racionalização com prova de preservação | `planned` | consome #245/#246 e a política #112 |
+| #248 | Benchmark A/A/B com regra decisória pré-declarada | `planned` | consome as coortes #245/#247 |
+
+A baseline #245 é produzida por `entregar-issue/scripts/report_controller_baseline.py` e registra custo de contexto, casos e tempos do JUnit oficial, sobreposição de invocações de pytest nos workflows e lacunas `UNKNOWN`. Ela não declara economia: qualquer ganho só existe com a comparação #248 sobre coortes equivalentes, e ausência de métrica permanece `UNKNOWN`.

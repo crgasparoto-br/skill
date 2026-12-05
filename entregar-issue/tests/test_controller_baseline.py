@@ -1,0 +1,353 @@
+"""Controles do baseline de eficiência (#245).
+
+Os casos positivos provam a medição das fontes reais; os negativos provam que a
+amostra é recusada quando a identidade diverge, o artefato é stale, um ID aparece
+duas vezes, os totais declarados não fecham, a coorte é misturada ou uma métrica
+não instrumentada seria convertida em zero.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import report_controller_baseline as baseline  # noqa: E402 - caminho da skill fora do pacote raiz
+
+SUBJECT = "a" * 40
+TREE = "b" * 40
+BASE = "c" * 40
+WORKFLOW = """name: Validate
+on:
+  push:
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Structure and tests
+        run: python -m pytest -q --junitxml=result.xml
+      - name: Lint only
+        run: python scripts/validate_lint.py --root .
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Isolated collector
+        run: python -I trusted/scripts/run_main_evidence_tests.py --evidence result
+"""
+JUNIT = """<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="3" failures="0" errors="0" skipped="1" time="4.0">
+    <testcase classname="tests.test_alpha" name="test_ok" time="1.0"/>
+    <testcase classname="tests.test_alpha" name="test_param[a]" time="2.5"/>
+    <testcase classname="tests.test_beta" name="test_skip" time="0.5"><skipped/></testcase>
+  </testsuite>
+</testsuites>
+"""
+SKILL = "## objetivo\n\ncontrol plane sintetico\n"
+REFERENCE = "## guia\n\nreferencia sintetica\n"
+
+
+def identity(**changes):
+    value = {
+        "schema_version": 1,
+        "repository": "example/repo",
+        "cohort": "engineering-baseline",
+        "subject_sha": SUBJECT,
+        "tree_sha": TREE,
+        "base_ref": "develop",
+        "base_sha": BASE,
+        "command": "python -m pytest -q",
+        "environment": {"runner": "local", "os": "linux", "python": "3.12"},
+        "provenance": "observed",
+        "wall_seconds": 5.0,
+    }
+    value.update(changes)
+    return value
+
+
+def build_root(directory: Path, *, allowance: bool = True) -> Path:
+    root = directory / "repo"
+    (root / "config").mkdir(parents=True)
+    (root / "alpha" / "references").mkdir(parents=True)
+    (root / ".github" / "workflows").mkdir(parents=True)
+    (root / "alpha" / "SKILL.md").write_text(SKILL, encoding="utf-8")
+    (root / "alpha" / "references" / "guide.md").write_text(REFERENCE, encoding="utf-8")
+    (root / ".github" / "workflows" / "validate.yml").write_text(WORKFLOW, encoding="utf-8")
+    (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (root / "junit.xml").write_text(JUNIT, encoding="utf-8")
+    config = {
+        "schema_version": 1,
+        "system": "context-budget",
+        "discovery": {"control_plane": ["*/SKILL.md"], "reference": ["*/references/**/*.md"]},
+        "defaults": {
+            "control_plane": {"max_bytes": 32, "max_line_chars": 80},
+            "reference": {"max_bytes": 200, "max_line_chars": 80},
+        },
+        "allowances": {},
+    }
+    if allowance:
+        config["allowances"]["alpha/SKILL.md"] = {
+            "max_bytes": len(SKILL.encode()), "max_line_chars": 100, "reason": "control plane sintetico maior que o teto",
+        }
+    (root / "config" / "context-budget.json").write_text(json.dumps(config), encoding="utf-8")
+    return root
+
+
+def write_json(path: Path, value) -> Path:
+    path.write_text(json.dumps(value), encoding="utf-8")
+    return path
+
+
+class BaselineReportTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = build_root(Path(self.directory.name))
+
+    def report(self, identity_value=None, *, facts=None, mapping=None, flows=None):
+        return baseline.build_report(
+            self.root,
+            identity_value or identity(),
+            self.root / "junit.xml",
+            facts,
+            self.root / "config" / "context-budget.json",
+            mapping,
+            flows,
+        )
+
+    def test_measures_context_suite_and_workflows(self):
+        payload = self.report()
+        context = payload["context_cost"]
+        self.assertEqual(context["control_planes"], 1)
+        self.assertEqual(context["references"], 1)
+        self.assertEqual(context["initial_load_bytes"], len(SKILL.encode()))
+        self.assertEqual(context["exceptions"], ["alpha/SKILL.md"])
+        self.assertEqual(context["exceeding"], [])
+        suite = payload["suite"]
+        self.assertEqual(suite["cases"], 3)
+        self.assertEqual(suite["counts"], {"tests": 3, "passed": 2, "failures": 0, "errors": 0, "skipped": 1})
+        self.assertEqual(suite["sum_case_seconds"], 4.0)
+        self.assertEqual(suite["hotspots"][0]["id"], "tests.test_alpha::test_param[a]")
+        self.assertEqual(payload["wall_comparison"]["status"], "serial")
+        self.assertEqual(payload["wall_comparison"]["overhead_seconds"], 1.0)
+        self.assertEqual(len(payload["workflows"]), 2)
+        self.assertEqual([row["kind"] for row in payload["workflows"]], ["direct", "indirect"])
+        self.assertEqual(payload["workflows"][1]["runner"], "isolated-pytest-collector")
+        self.assertTrue(payload["workflows"][0]["junit_configured"])
+        self.assertEqual(payload["workflows"][0]["purpose"], "UNKNOWN")
+        self.assertIn("workflow-purpose:.github/workflows/validate.yml", payload["unknowns"])
+        self.assertEqual(payload["binding"]["checkout"]["status"], "unavailable")
+
+    def test_missing_wall_time_is_unknown_not_zero(self):
+        value = identity()
+        value.pop("wall_seconds")
+        payload = self.report(value)
+        self.assertEqual(payload["wall_comparison"]["status"], "UNKNOWN")
+        self.assertNotIn("wall_seconds", payload["wall_comparison"])
+        self.assertIn("wall_seconds", payload["unknowns"])
+
+    def test_wall_below_case_sum_is_overlap_not_gain(self):
+        payload = self.report(identity(wall_seconds=1.0))
+        self.assertEqual(payload["wall_comparison"]["status"], "parallel-or-overlap")
+        self.assertLess(payload["wall_comparison"]["overhead_seconds"], 0)
+
+    def test_duplicate_case_id_is_rejected(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace("test_param[a]", "test_ok"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "ID de caso repetido"):
+            self.report()
+
+    def test_declared_failure_totals_must_match_parsed_cases(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace('failures="0"', 'failures="9"'), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "total declarado de failures"):
+            self.report()
+
+    def test_declared_subtests_are_counted_without_double_counting_cases(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace('tests="3"', 'tests="4"'), encoding="utf-8")
+        payload = self.report()
+        self.assertEqual(payload["suite"]["cases"], 3)
+        self.assertEqual(payload["suite"]["subtests_declared"], 1)
+        self.assertIn("subtest-identity: subtestes contados pelo total declarado, sem ID individual", payload["unknowns"])
+
+    def test_declared_total_below_parsed_cases_is_rejected(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace('tests="3"', 'tests="2"'), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "menor que os casos lidos"):
+            self.report()
+
+    def test_stale_artifact_digest_is_rejected(self):
+        value = identity(artifact={"id": 7, "digest": "sha256:" + "0" * 64})
+        with self.assertRaisesRegex(ValueError, "artifact-digest-mismatch"):
+            self.report(value)
+
+    def test_facts_from_another_head_are_rejected(self):
+        facts = write_json(Path(self.directory.name) / "facts.json", {"subject_sha": "d" * 40})
+        with self.assertRaisesRegex(ValueError, "facts-identity-mismatch"):
+            self.report(facts=facts)
+
+    def test_facts_junit_digest_must_match_read_bytes(self):
+        facts = write_json(Path(self.directory.name) / "facts.json", {"junit_sha256": "0" * 64})
+        with self.assertRaisesRegex(ValueError, "junit_sha256"):
+            self.report(facts=facts)
+
+    def test_failed_execution_is_not_a_baseline(self):
+        facts = write_json(Path(self.directory.name) / "facts.json", {"exit_code": 1})
+        with self.assertRaisesRegex(ValueError, "não terminou com sucesso"):
+            self.report(facts=facts)
+
+    def test_workflow_map_cannot_reference_missing_workflow(self):
+        with self.assertRaisesRegex(ValueError, "caminhos inexistentes"):
+            self.report(mapping={".github/workflows/missing.yml": {"purpose": "x"}})
+
+    def test_workflow_map_supplies_declared_purpose(self):
+        payload = self.report(mapping={
+            ".github/workflows/validate.yml": {"purpose": "official validation", "ownership": "validate"},
+        })
+        self.assertEqual(payload["workflows"][0]["purpose"], "official validation")
+        self.assertNotIn("workflow-purpose:.github/workflows/validate.yml", payload["unknowns"])
+
+    def test_flows_are_reported_as_fixture_and_unknown_observation(self):
+        flows = {"schema_version": 1, "subject_sha": SUBJECT, "scenarios": [
+            {"id": "normal", "events": [{"kind": "plan", "fingerprint": "a"}]},
+        ]}
+        payload = self.report(flows=flows)
+        self.assertEqual(payload["flows"]["provenance"], "fixture")
+        self.assertIn("flow-observation: cenários são fixture, não sessão real", payload["unknowns"])
+
+    def test_report_is_deterministic(self):
+        first = json.dumps(self.report(), sort_keys=True)
+        second = json.dumps(self.report(), sort_keys=True)
+        self.assertEqual(first, second)
+
+    def test_missing_identity_field_is_rejected(self):
+        value = identity()
+        value.pop("tree_sha")
+        with self.assertRaisesRegex(ValueError, "campos ausentes"):
+            self.report(value)
+
+    def test_negative_time_is_rejected(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace('time="1.0"', 'time="-1.0"'), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "tempo negativo"):
+            self.report()
+
+    def test_allowance_must_be_an_actual_measurement(self):
+        payload = self.report()
+        row = next(item for item in payload["context_cost"]["entries"] if item["path"] == "alpha/SKILL.md")
+        self.assertTrue(row["allowance_matches"])
+
+
+class FlowScenarioTest(unittest.TestCase):
+    def scenarios(self):
+        return {
+            "schema_version": 1,
+            "subject_sha": SUBJECT,
+            "scenarios": [
+                {"id": "normal", "events": [
+                    {"kind": "plan", "fingerprint": "a"},
+                    {"kind": "check", "fingerprint": "a"},
+                    {"kind": "suite", "fingerprint": "a"},
+                    {"kind": "publish", "fingerprint": "a"},
+                ]},
+                {"id": "remediation", "retry_limit": 2, "events": [
+                    {"kind": "check", "fingerprint": "a"},
+                    {"kind": "retry", "fingerprint": "a"},
+                    {"kind": "check", "fingerprint": "b"},
+                    {"kind": "retry", "fingerprint": "b", "new_input": True},
+                    {"kind": "publish", "fingerprint": "b"},
+                ]},
+                {"id": "recovery", "events": [
+                    {"kind": "check", "fingerprint": "a"},
+                    {"kind": "wait", "fingerprint": "a"},
+                    {"kind": "resume", "fingerprint": "a", "checkpoint": "step-3"},
+                    {"kind": "reuse", "fingerprint": "a"},
+                    {"kind": "publish", "fingerprint": "a"},
+                ]},
+                {"id": "limit", "retry_limit": 1, "events": [
+                    {"kind": "retry", "fingerprint": "a", "attempt": 2},
+                    {"kind": "resume", "fingerprint": "a"},
+                    {"kind": "mystery"},
+                ]},
+            ],
+        }
+
+    def test_scenarios_classify_required_work_and_avoidable_repetition(self):
+        result = baseline.flow_baseline(self.scenarios(), identity())
+        rows = {row["id"]: row for row in result["scenarios"]}
+        self.assertEqual(result["provenance"], "fixture")
+        self.assertEqual(rows["normal"]["material_steps"], 4)
+        self.assertEqual(rows["normal"]["avoidable_repetition"], 0)
+        self.assertEqual(rows["remediation"]["avoidable_repetition"], 1)
+        self.assertEqual(rows["remediation"]["material_steps"], 3)
+        self.assertEqual(rows["recovery"]["recovery"], 1)
+        self.assertEqual(rows["recovery"]["required_wait"], 1)
+        self.assertEqual(rows["recovery"]["reuse"], 1)
+        self.assertEqual(rows["limit"]["limit_reached"], 1)
+        self.assertEqual(rows["limit"]["counts"]["resume-without-checkpoint"], 1)
+        self.assertEqual(rows["limit"]["counts"]["unknown-event"], 1)
+
+    def test_scenarios_from_another_material_are_rejected(self):
+        flows = self.scenarios()
+        flows["subject_sha"] = "d" * 40
+        with self.assertRaisesRegex(ValueError, "flows-identity-mismatch"):
+            baseline.flow_baseline(flows, identity())
+
+    def test_duplicate_scenario_ids_are_rejected(self):
+        flows = self.scenarios()
+        flows["scenarios"].append(dict(flows["scenarios"][0]))
+        with self.assertRaisesRegex(ValueError, "id único"):
+            baseline.flow_baseline(flows, identity())
+
+
+class CheckoutBindingTest(unittest.TestCase):
+    def test_divergent_checkout_is_rejected(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+            (root / "file.txt").write_text("x\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "material"], cwd=root, check=True)
+            head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+            tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=root, text=True).strip()
+            self.assertEqual(baseline.checkout_binding(root, identity(subject_sha=head, tree_sha=tree))["status"], "verified")
+            with self.assertRaisesRegex(ValueError, "identity-diverges-from-checkout"):
+                baseline.checkout_binding(root, identity())
+
+
+class BaselineCliTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = build_root(Path(self.directory.name))
+        self.identity = write_json(Path(self.directory.name) / "identity.json", identity())
+
+    def run_cli(self, *extra):
+        return subprocess.run([
+            sys.executable, str(SCRIPTS / "report_controller_baseline.py"),
+            "--root", str(self.root), "--identity", str(self.identity),
+            "--junit", str(self.root / "junit.xml"), "--out", str(Path(self.directory.name) / "out.json"),
+            "--diagnosis", str(Path(self.directory.name) / "out.md"), *extra,
+        ], capture_output=True, text=True, check=False)
+
+    def test_cli_writes_json_and_markdown(self):
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads((Path(self.directory.name) / "out.json").read_text())
+        self.assertEqual(payload["report"], "controller-baseline")
+        markdown = (Path(self.directory.name) / "out.md").read_text()
+        self.assertIn("# Baseline de eficiência — engineering-baseline", markdown)
+        self.assertIn("## UNKNOWN", markdown)
+
+    def test_cli_rejects_mixed_cohort(self):
+        result = self.run_cli("--cohort", "post-246")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("mixed-cohort", result.stderr)
+        self.assertFalse((Path(self.directory.name) / "out.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

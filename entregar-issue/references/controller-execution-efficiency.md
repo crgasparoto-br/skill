@@ -18,6 +18,7 @@ Ler sempre: define a regra central de custo, os orçamentos de conclusão e de e
 - [Estabilidade do head](#estabilidade-do-head)
 - [Orcamento de churn de PR](#orcamento-de-churn-de-pr)
 - [Barreira terminal de handoff](#barreira-terminal-de-handoff)
+- [Baseline reproduzivel](#baseline-reproduzivel)
 
 ## Regra central
 
@@ -96,3 +97,11 @@ Preservar a PR original sempre que tecnicamente seguro. `replacement_pr_budget=1
 ## Barreira terminal de handoff
 
 Depois de existir material head congelado e localmente pronto, nao retornar enquanto a CI material puder continuar sendo acompanhada por `corrigir-ci`. Com a CI terminal verde, todo caminho de sucesso passa pela barreira do `audit_transport`: `certified-handoff` gera certificado/result-only e valida parent/allowlist; `native-github-audit` reconsulta identidade e checks exact-head e nao publica `.audit`. Se a CI ou a barreira selecionada nao puderem ser satisfeitas por impedimento real, o resultado e bloqueio concreto e nao convite para auditoria.
+
+## Baseline reproduzivel
+
+Medir antes de otimizar com `scripts/report_controller_baseline.py`. A entrada e a identidade JSON do material (coorte, `subject_sha`/`tree_sha`, base, comando, ambiente, `provenance` e, quando houver, run/attempt/job/artefato), o JUnit oficial e, opcionalmente, o recibo `test-execution-facts`; a saida e um JSON deterministico e um diagnostico Markdown.
+
+O relatorio mede bytes de control planes e referencias contra o orcamento efetivo, casos e tempos por modulo e hotspot, a relacao entre tempo de parede e soma dos casos, e as invocacoes diretas e indiretas de pytest declaradas nos workflows. Cenarios deterministicos de fluxo normal, remediacao, retomada e limite entram como fixture declarada e distinguem passo material, repeticao evitavel, retomada, espera obrigatoria e limite atingido. Recusa identidade divergente do checkout, digest de artefato stale, ID de caso repetido, totais declarados que nao fecham, coorte misturada, cenario de outro material e execucao sem sucesso.
+
+O relatorio nao autentica a execucao nem converte bytes em tokens: `provenance` distingue fixture de observacao, `runner` distingue GitHub-hosted de execucao local e metrica ausente permanece `UNKNOWN` com o motivo. Ele nao aprova, nao publica parecer e nao substitui a auditoria independente.
