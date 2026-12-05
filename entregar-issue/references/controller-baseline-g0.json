@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "status": "observed",
+  "captured_at": "2026-12-05T05:55:41Z",
+  "source": "gh api repos/crgasparoto-br/skill (branches, rulesets) — leitura somente, sem execução de workflow",
+  "identity": {
+    "develop": {
+      "sha": "55109d288d75f10f953846369fdf18212f19a570",
+      "tree": "5bfb48ad2df662f3e02f8c5d498011059a0d0798"
+    },
+    "main": {
+      "sha": "7daa720c81356faeae73f3a6ddbef8e437cbf407",
+      "tree": "5bfb48ad2df662f3e02f8c5d498011059a0d0798"
+    },
+    "rulesets": [
+      {
+        "id": 24821474,
+        "name": "Protect develop",
+        "enforcement": "active",
+        "bypass_actors": [],
+        "updated_at": "2026-12-04T22:01:46.400Z"
+      },
+      {
+        "id": 24821457,
+        "name": "Protect main",
+        "enforcement": "active",
+        "bypass_actors": [],
+        "updated_at": "2026-12-04T22:14:40.396Z"
+      }
+    ],
+    "classic_branch_protection": "absent"
+  },
+  "availability": {
+    "runs": "UNKNOWN: runs históricos não são recuperados por este coletor; não são reconstruídos",
+    "artifacts": "UNKNOWN: artefatos históricos não são recuperados por este coletor; não são reconstruídos"
+  }
+}

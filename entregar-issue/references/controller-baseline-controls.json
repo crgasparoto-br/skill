@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "source": "#112 — governança de testes (GROUND-TEST-001)",
+  "controls": [
+    {
+      "area": "identidade do material",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_missing_identity_field_is_rejected",
+      "risk": "medir material que não é o SHA declarado",
+      "oracle": "identidade sem campo obrigatório é recusada antes da medição"
+    },
+    {
+      "area": "checkout divergente",
+      "test": "entregar-issue.tests.test_controller_baseline.CheckoutBindingTest::test_divergent_checkout_is_rejected",
+      "risk": "relatório de outro checkout atribuído ao SHA",
+      "oracle": "HEAD/tree do checkout precisam coincidir com a identidade"
+    },
+    {
+      "area": "JUnit vinculado ao artefato",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_stale_artifact_digest_is_rejected",
+      "risk": "JUnit de outro run somado à baseline",
+      "oracle": "digest do JUnit difere do artefato declarado"
+    },
+    {
+      "area": "dupla contagem",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_duplicate_case_id_is_rejected",
+      "risk": "mesmo caso somado duas vezes",
+      "oracle": "ID de caso repetido reprova a amostra"
+    },
+    {
+      "area": "totais declarados",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_explicit_zero_failures_cannot_hide_failed_cases",
+      "risk": "métrica fabricada escondendo falhas reais",
+      "oracle": "total declarado precisa fechar com os casos lidos"
+    },
+    {
+      "area": "ausência de métrica",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_absent_times_are_unknown_not_zero",
+      "risk": "ausência convertida em zero",
+      "oracle": "sem tempo, soma e comparação de parede ficam UNKNOWN"
+    },
+    {
+      "area": "equivalência de ambiente",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_divergent_environment_is_rejected",
+      "risk": "falsa equivalência entre ambientes",
+      "oracle": "ambiente local declarado é conferido com o runtime"
+    },
+    {
+      "area": "execução remota",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_github_hosted_requires_facts",
+      "risk": "JUnit remoto sem vínculo de run/attempt",
+      "oracle": "runner GitHub-hosted exige recibo de fatos"
+    },
+    {
+      "area": "coorte",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineCliTest::test_cli_rejects_mixed_cohort",
+      "risk": "coortes misturadas",
+      "oracle": "coorte divergente da declarada reprova a amostra"
+    },
+    {
+      "area": "determinismo",
+      "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_report_is_deterministic",
+      "risk": "relatório não reproduzível",
+      "oracle": "duas execuções produzem o mesmo JSON"
+    }
+  ]
+}

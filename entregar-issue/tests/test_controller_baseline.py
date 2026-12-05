@@ -62,7 +62,7 @@ def identity(**changes):
         "base_ref": "develop",
         "base_sha": BASE,
         "command": "python -m pytest -q",
-        "environment": {"runner": "local", "os": "linux", "python": "3.12"},
+        "environment": {"runner": "local", **baseline.runtime_environment()},
         "provenance": "observed",
         "wall_seconds": 5.0,
     }
@@ -149,7 +149,7 @@ class BaselineReportTest(unittest.TestCase):
         payload = self.report(value)
         self.assertEqual(payload["wall_comparison"]["status"], "UNKNOWN")
         self.assertNotIn("wall_seconds", payload["wall_comparison"])
-        self.assertIn("wall_seconds", payload["unknowns"])
+        self.assertIn("wall_comparison: tempo de parede não instrumentado", payload["unknowns"])
 
     def test_wall_below_case_sum_is_overlap_not_gain(self):
         payload = self.report(identity(wall_seconds=1.0))
@@ -166,12 +166,109 @@ class BaselineReportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "total declarado de failures"):
             self.report()
 
-    def test_declared_subtests_are_counted_without_double_counting_cases(self):
-        (self.root / "junit.xml").write_text(JUNIT.replace('tests="3"', 'tests="4"'), encoding="utf-8")
+    def test_declared_tests_above_cases_do_not_become_subtests_without_facts(self):
+        (self.root / "junit.xml").write_text(JUNIT.replace('tests="3"', 'tests="99999"'), encoding="utf-8")
         payload = self.report()
         self.assertEqual(payload["suite"]["cases"], 3)
-        self.assertEqual(payload["suite"]["subtests_declared"], 1)
-        self.assertIn("subtest-identity: subtestes contados pelo total declarado, sem ID individual", payload["unknowns"])
+        self.assertEqual(payload["suite"]["declared_tests"], 99999)
+        self.assertIsNone(payload["suite"]["subtests_declared"])
+        self.assertIn("subtest-identity: subtestes sem contagem própria no recibo de fatos", payload["unknowns"])
+
+    def test_facts_supply_the_subtest_count(self):
+        facts = write_json(Path(self.directory.name) / "facts.json", {"subtests": 4})
+        payload = self.report(facts=facts)
+        self.assertEqual(payload["suite"]["subtests_declared"], 4)
+        self.assertNotIn("subtest-identity: subtestes sem contagem própria no recibo de fatos", payload["unknowns"])
+
+    def test_explicit_zero_failures_cannot_hide_failed_cases(self):
+        failed = JUNIT.replace('failures="0"', 'failures="0"').replace(
+            '<testcase classname="tests.test_alpha" name="test_ok" time="1.0"/>',
+            '<testcase classname="tests.test_alpha" name="test_ok" time="1.0"><failure message="x"/></testcase>')
+        (self.root / "junit.xml").write_text(failed, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "total declarado de failures"):
+            self.report()
+
+    def test_absent_times_are_unknown_not_zero(self):
+        no_time = JUNIT.replace(' time="4.0"', '').replace(' time="1.0"', '').replace(' time="2.5"', '').replace(' time="0.5"', '')
+        (self.root / "junit.xml").write_text(no_time, encoding="utf-8")
+        payload = self.report()
+        self.assertIsNone(payload["suite"]["sum_case_seconds"])
+        self.assertEqual(payload["wall_comparison"]["status"], "UNKNOWN")
+        self.assertIn("wall_comparison: soma de casos indisponível: nenhum caso traz tempo", payload["unknowns"])
+
+    def test_divergent_environment_is_rejected(self):
+        value = identity(environment={"runner": "local", "os": "windows-x86", "python": "2.7"})
+        with self.assertRaisesRegex(ValueError, "environment-mismatch"):
+            self.report(value)
+
+    def test_github_hosted_requires_facts(self):
+        value = identity(environment={"runner": "github-hosted", "os": "ubuntu-24.04", "python": "3.12.3"},
+                         workflow={"run_id": 1, "attempt": 1})
+        with self.assertRaisesRegex(ValueError, "exige recibo de fatos"):
+            self.report(value)
+
+    def test_github_hosted_facts_bind_the_run(self):
+        value = identity(environment={"runner": "github-hosted", "os": "ubuntu-24.04", "python": "3.12.3"},
+                         workflow={"run_id": 1, "attempt": 1})
+        facts = write_json(Path(self.directory.name) / "facts.json", {"run_id": 2, "attempt": 1})
+        with self.assertRaisesRegex(ValueError, "run_id difere"):
+            self.report(value, facts=facts)
+
+    def test_merge_preview_absence_is_unknown(self):
+        payload = self.report()
+        self.assertEqual(payload["binding"]["merge_preview"]["status"], "UNKNOWN")
+        self.assertIn("merge-preview: merge preview não declarado; HEAD e merge SHA não são equivalentes por presunção", payload["unknowns"])
+
+    def test_g0_absence_is_unknown_and_observed_requires_fields(self):
+        payload = self.report()
+        self.assertEqual(payload["g0"]["status"], "UNKNOWN")
+        self.assertTrue(payload["g0"]["read_only"])
+        with self.assertRaisesRegex(ValueError, "campo ausente"):
+            baseline.g0_record({"schema_version": 1, "status": "observed"})
+
+    def test_history_must_be_declared_not_observed(self):
+        with self.assertRaisesRegex(ValueError, "não pode se declarar observed"):
+            baseline.history_baseline({"schema_version": 1, "observations": [
+                {"id": "run-1", "source": "https://example.invalid", "provenance": "observed"},
+            ]})
+
+    def test_declared_test_command_of_reusable_workflow_is_inventoried(self):
+        reusable = """name: Reusable
+on:
+  workflow_call:
+    inputs:
+      test-command:
+        default: 'python -m pytest -vv --junitxml=evidence.xml'
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    with:
+      test-command: python -m pytest -q
+    steps:
+      - name: Run
+        run: bash -c "$TEST_COMMAND"
+"""
+        (self.root / ".github" / "workflows" / "reusable.yml").write_text(reusable, encoding="utf-8")
+        rows = baseline.workflow_inventory(self.root, None)
+        declared = [row for row in rows if row["workflow"].endswith("reusable.yml")]
+        self.assertEqual(declared[0]["step"], "with.test-command")
+        self.assertEqual(declared[0]["kind"], "direct")
+
+    def test_quoted_indirect_runner_is_inventoried(self):
+        payload = self.report()
+        self.assertEqual([row["kind"] for row in payload["workflows"]], ["direct", "indirect"])
+
+    def test_mcp_suite_without_workflow_step_is_unknown(self):
+        payload = self.report()
+        self.assertEqual(payload["mcp_suite"]["status"], "UNKNOWN")
+        self.assertIn("mcp-suite: nenhum passo MCP declarado nos workflows lidos", payload["unknowns"])
+
+    def test_controls_map_tests_to_execution(self):
+        controls = {"schema_version": 1, "controls": [
+            {"area": "suite", "test": "tests.test_alpha::test_ok", "risk": "dupla contagem", "oracle": "JUnit"},
+        ]}
+        payload = baseline.controls_mapping(controls, {"tests.test_alpha::test_ok"})
+        self.assertTrue(payload["controls"][0]["test_executed"])
 
     def test_declared_total_below_parsed_cases_is_rejected(self):
         (self.root / "junit.xml").write_text(JUNIT.replace('tests="3"', 'tests="2"'), encoding="utf-8")

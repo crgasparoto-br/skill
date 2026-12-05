@@ -1,0 +1,22 @@
+{
+  ".github/workflows/validate.yml": {
+    "purpose": "validação oficial em push e pull_request: catálogo, contratos, docs, higiene, reachability, budget, lint e suíte",
+    "ownership": "validate"
+  },
+  ".github/workflows/handoff-evidence.yml": {
+    "purpose": "coleta de evidência de handoff com pytest exato no HEAD via workflow reutilizável",
+    "ownership": "handoff"
+  },
+  ".github/workflows/reusable-handoff.yml": {
+    "purpose": "workflow reutilizável que executa o comando de teste declarado e publica JUnit de evidência",
+    "ownership": "handoff"
+  },
+  ".github/workflows/main-native-evidence.yml": {
+    "purpose": "coletor protegido de evidência nativa da main, com pytest isolado em container",
+    "ownership": "main-native-evidence"
+  },
+  ".github/workflows/github-audit-mcp.yml": {
+    "purpose": "auditoria MCP fora do pytest; não é suíte de testes do repositório",
+    "ownership": "github-audit-mcp"
+  }
+}

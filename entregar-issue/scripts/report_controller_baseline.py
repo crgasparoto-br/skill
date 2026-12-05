@@ -9,16 +9,19 @@ vira `UNKNOWN` com motivo, nunca zero, aprovação ou ganho.
 As entradas são verificadas antes da medição: o SHA/tree da identidade precisa
 coincidir com o checkout quando ele é um repositório Git, o digest do JUnit precisa
 coincidir com a identidade declarada, o recibo de fatos (`test-execution-facts`)
-precisa apontar o mesmo HEAD e a mesma suíte, e um ID de caso repetido reprova a
-amostra porque somaria o mesmo tempo duas vezes. O relatório não autentica a
-execução: `provenance` distingue fixture de observação e `runner` distingue
-GitHub-hosted de execução local.
+precisa apontar o mesmo HEAD, run e suíte, totais declarados precisam fechar com os
+casos lidos e um ID de caso repetido reprova a amostra. Execução local tem o
+ambiente declarado conferido com o runtime; execução GitHub-hosted exige o recibo
+de fatos que amarra o JUnit ao run/attempt. O relatório não autentica a execução:
+`provenance` distingue fixture de observação e `runner` distingue GitHub-hosted de
+execução local.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import platform
 import re
 import subprocess
 import sys
@@ -46,6 +49,7 @@ INDIRECT_RUNNERS = {"run_main_evidence_tests.py": "isolated-pytest-collector"}
 FLOW_KINDS = {"plan", "check", "suite", "publish", "wait", "reuse", "retry", "resume", "escalate", "collect", "limit"}
 MATERIAL_KINDS = {"plan", "check", "suite", "publish", "collect"}
 DEFAULT_RETRY_LIMIT = 3
+DECLARED_TOTALS = ("tests", "failures", "errors", "skipped")
 
 
 def read_bounded(path: Path) -> bytes:
@@ -113,6 +117,8 @@ def validate_identity(identity: dict[str, Any]) -> dict[str, Any]:
     for key in ("subject_sha", "tree_sha", "base_sha"):
         if not SHA.fullmatch(str(identity[key])):
             raise ValueError(f"identity: {key} deve ser SHA Git de 40 hex")
+    if identity.get("merge_preview_sha") is not None and not SHA.fullmatch(str(identity["merge_preview_sha"])):
+        raise ValueError("identity: merge_preview_sha deve ser SHA Git de 40 hex quando declarado")
     if identity["provenance"] not in PROVENANCES:
         raise ValueError("identity: provenance deve ser observed ou fixture")
     environment = identity["environment"]
@@ -124,6 +130,25 @@ def validate_identity(identity: dict[str, Any]) -> dict[str, Any]:
     validate_artifact(identity.get("artifact"))
     validate_wall(identity.get("wall_seconds"))
     return identity
+
+
+def runtime_environment() -> dict[str, str]:
+    return {"os": f"{platform.system().lower()}-{platform.machine()}", "python": platform.python_version()}
+
+
+def environment_binding(identity: dict[str, Any]) -> dict[str, Any]:
+    """Execução local é conferida com o runtime; remota não é equivalente por declaração."""
+    environment = identity["environment"]
+    if environment["runner"] == "github-hosted":
+        return {"status": "declared", "declared": environment,
+                "reason": "ambiente remoto não é observado localmente; só o run/attempt o identifica"}
+    runtime = runtime_environment()
+    if environment["os"] != runtime["os"] or environment["python"] != runtime["python"]:
+        raise ValueError(
+            "environment-mismatch: identidade declara "
+            f"{environment['os']}/{environment['python']} mas o runtime é {runtime['os']}/{runtime['python']}"
+        )
+    return {"status": "verified", "declared": environment, "runtime": runtime}
 
 
 def git_output(root: Path, *arguments: str) -> str | None:
@@ -218,7 +243,7 @@ def context_cost(root: Path, config_path: Path) -> dict[str, Any]:
         raise ValueError("contexto: nenhuma control plane ou referência descoberta")
     control_planes = [item for item in entries if item["kind"] == "control_plane"]
     return {
-        "config": config_path.as_posix(),
+        "config": config_path.relative_to(root).as_posix(),
         "entries": entries,
         "control_planes": len(control_planes),
         "references": len(entries) - len(control_planes),
@@ -282,7 +307,7 @@ def parse_junit(raw: bytes) -> dict[str, Any]:
         })
     if not cases:
         raise ValueError("junit: nenhum caso coletado; a ausência não é zero")
-    declared = declared_totals(suites)
+    declared, present = declared_totals(suites)
     observed = {
         "tests": len(cases),
         "passed": sum(case["status"] == "passed" for case in cases),
@@ -290,25 +315,28 @@ def parse_junit(raw: bytes) -> dict[str, Any]:
         "errors": sum(case["status"] == "error" for case in cases),
         "skipped": sum(case["status"] == "skipped" for case in cases),
     }
-    reconcile_totals(declared, observed)
-    # pytest-subtests conta subtestes no atributo `tests` sem emitir um testcase por subteste. A
-    # diferença é registrada como subtestes declarados, não somada a casos nem tratada como prova.
-    subtests = declared["tests"] - observed["tests"] if declared["tests"] else 0
+    reconcile_totals(declared, present, observed)
     ordered_modules, total, known = module_totals(cases)
     hotspots = rank_hotspots(cases)
     return {
         "cases": len(cases),
         "counts": observed,
-        "subtests_declared": subtests,
+        "declared_tests": declared["tests"] if "tests" in present else None,
+        # O total declarado pode incluir subtestes do pytest-subtests sem um testcase por subteste.
+        # Sem recibo de fatos com a contagem própria, a diferença é registrada como UNKNOWN, nunca
+        # como número de subtestes nem somada aos casos.
+        "subtests_declared": None,
         "sum_case_seconds": total,
         "cases_without_time": len(cases) - len(known),
         "modules": ordered_modules,
         "hotspots": [{"id": case["id"], "seconds": case["time"], "module": case["module"]} for case in hotspots],
+        "_passed_ids": sorted(case["id"] for case in cases if case["status"] == "passed"),
     }
 
 
-def declared_totals(suites: list[ET.Element]) -> dict[str, int]:
-    declared = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+def declared_totals(suites: list[ET.Element]) -> tuple[dict[str, int], set[str]]:
+    declared = dict.fromkeys(DECLARED_TOTALS, 0)
+    present: set[str] = set()
     for suite in suites:
         for key, value in suite.items():
             if key not in declared:
@@ -317,18 +345,20 @@ def declared_totals(suites: list[ET.Element]) -> dict[str, int]:
                 declared[key] += int(value)
             except ValueError as exc:
                 raise ValueError(f"junit: atributo {key} inválido") from exc
-    return declared
+            present.add(key)
+    return declared, present
 
 
-def reconcile_totals(declared: dict[str, int], observed: dict[str, int]) -> None:
+def reconcile_totals(declared: dict[str, int], present: set[str], observed: dict[str, int]) -> None:
+    """Total declarado e casos lidos precisam fechar; zero explícito não esconde falha real."""
     for key in ("failures", "errors", "skipped"):
-        if declared[key] not in {0, observed[key]}:
+        if key in present and declared[key] != observed[key]:
             raise ValueError(f"junit: total declarado de {key} difere dos casos lidos")
-    if declared["tests"] and declared["tests"] < observed["tests"]:
+    if "tests" in present and declared["tests"] < observed["tests"]:
         raise ValueError("junit: total declarado menor que os casos lidos")
 
 
-def module_totals(cases: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], float, list[float]]:
+def module_totals(cases: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], float | None, list[float]]:
     known = [case["time"] for case in cases if case["time"] is not None]
     modules: dict[str, dict[str, Any]] = {}
     for case in cases:
@@ -339,7 +369,7 @@ def module_totals(cases: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], fl
         else:
             row["seconds"] = round(row["seconds"] + case["time"], 6)
     ordered = sorted(modules.values(), key=lambda item: (-item["seconds"], item["module"]))
-    total = round(sum(known), 6)
+    total = round(sum(known), 6) if known else None
     for row in ordered:
         row["share"] = round(row["seconds"] / total, 4) if total else None
     return ordered, total, known
@@ -350,7 +380,9 @@ def rank_hotspots(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(measured, key=lambda case: (-case["time"], case["id"]))[:HOTSPOT_LIMIT]
 
 
-def wall_comparison(wall: float | None, total: float) -> dict[str, Any]:
+def wall_comparison(wall: float | None, total: float | None) -> dict[str, Any]:
+    if total is None:
+        return {"status": "UNKNOWN", "reason": "soma de casos indisponível: nenhum caso traz tempo"}
     if wall is None:
         return {"status": "UNKNOWN", "reason": "tempo de parede não instrumentado"}
     overhead = round(wall - total, 6)
@@ -375,6 +407,14 @@ def validate_facts(facts: dict[str, Any], identity: dict[str, Any], junit_digest
         raise ValueError("facts-identity-mismatch: comando difere da identidade")
     if facts.get("exit_code") not in {None, 0}:
         raise ValueError("facts-identity-mismatch: execução não terminou com sucesso")
+    workflow = identity.get("workflow") or {}
+    for key in ("run_id", "attempt"):
+        if facts.get(key) is not None and facts[key] != workflow.get(key):
+            raise ValueError(f"facts-identity-mismatch: {key} difere do workflow declarado")
+    if identity["environment"]["runner"] == "github-hosted" and facts.get("run_id") is None:
+        raise ValueError("facts-identity-mismatch: execução GitHub-hosted exige run_id no recibo")
+    if facts.get("subtests") is not None and (not isinstance(facts["subtests"], int) or isinstance(facts["subtests"], bool) or facts["subtests"] < 0):
+        raise ValueError("facts-identity-mismatch: subtests deve ser inteiro não negativo")
     return facts
 
 
@@ -385,10 +425,10 @@ def junit_digest_binding(identity: dict[str, Any], digest: str) -> None:
 
 
 def pytest_invocations(run: str) -> tuple[str, str] | None:
-    if re.search(r"(?:^|[\s;&|])pytest(?:\s|$)", run) or re.search(r"-m\s+pytest(?:\s|$)", run):
+    if re.search(r"(?:^|[\s;&|'\"=])pytest(?:\s|$|['\"])", run) or re.search(r"-m\s+pytest(?:\s|$|['\"])", run):
         return "direct", "pytest"
     for script, runner in INDIRECT_RUNNERS.items():
-        if re.search(rf"(?:^|[\s;&|/]){re.escape(script)}(?:\s|$)", run):
+        if re.search(rf"{re.escape(script)}(?:\s|$|['\"])", run):
             return "indirect", runner
     return None
 
@@ -461,6 +501,47 @@ def flow_baseline(flows: dict[str, Any], identity: dict[str, Any]) -> dict[str, 
     return {"provenance": "fixture", "scenarios": [classify_scenario(scenario) for scenario in scenarios]}
 
 
+def step_inventory(workflow: str, job_id: str, steps: list[Any], purpose: dict[str, Any] | None, trigger_names: list[str]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for index, step in enumerate(steps):
+        run = step.get("run") if isinstance(step, dict) else None
+        invocation = pytest_invocations(run) if isinstance(run, str) else None
+        if not isinstance(run, str) or invocation is None:
+            continue
+        rows.append({
+            "workflow": workflow, "kind": invocation[0], "runner": invocation[1],
+            "job": job_id, "step": step.get("name") or f"step-{index + 1}",
+            "triggers": trigger_names, "command": " ".join(run.split()),
+            "junit_configured": any(option in run for option in JUNIT_OPTIONS),
+            "purpose": purpose.get("purpose") if purpose else "UNKNOWN",
+            "ownership": purpose.get("ownership") if purpose else "UNKNOWN",
+        })
+    return rows
+
+
+def declared_test_commands(workflow: str, job_id: str, job: dict[str, Any], purpose: dict[str, Any] | None, trigger_names: list[str]) -> list[dict[str, Any]]:
+    """Comando de teste passado como entrada de workflow reutilizável também é invocação."""
+    with_block = job.get("with")
+    if not isinstance(with_block, dict):
+        return []
+    rows = []
+    for key, value in with_block.items():
+        if not isinstance(value, str) or "test-command" not in key:
+            continue
+        invocation = pytest_invocations(value)
+        if invocation is None:
+            continue
+        rows.append({
+            "workflow": workflow, "kind": invocation[0], "runner": invocation[1],
+            "job": job_id, "step": f"with.{key}", "triggers": trigger_names,
+            "command": " ".join(value.split()),
+            "junit_configured": any(option in value for option in JUNIT_OPTIONS),
+            "purpose": purpose.get("purpose") if purpose else "UNKNOWN",
+            "ownership": purpose.get("ownership") if purpose else "UNKNOWN",
+        })
+    return rows
+
+
 def workflow_inventory(root: Path, mapping: dict[str, Any] | None) -> list[dict[str, Any]]:
     import yaml
 
@@ -474,7 +555,8 @@ def workflow_inventory(root: Path, mapping: dict[str, Any] | None) -> list[dict[
     inventory: list[dict[str, Any]] = []
     for path in sorted(list(directory.glob("*.yml")) + list(directory.glob("*.yaml"))):
         relative = path.relative_to(root).as_posix()
-        data = yaml.safe_load(read_bounded(path))
+        raw = read_bounded(path)
+        data = yaml.safe_load(raw)
         if not isinstance(data, dict) or not isinstance(data.get("jobs"), dict):
             continue
         triggers = data.get("on", data.get(True))
@@ -482,74 +564,166 @@ def workflow_inventory(root: Path, mapping: dict[str, Any] | None) -> list[dict[
         purpose = declared.get(relative)
         if purpose is not None and (not isinstance(purpose, dict) or not non_empty(purpose.get("purpose"))):
             raise ValueError(f"workflow-map: {relative} sem purpose")
+        rows: list[dict[str, Any]] = []
         for job_id, job in data["jobs"].items():
-            steps = job.get("steps") if isinstance(job, dict) else None
-            if not isinstance(steps, list):
+            if not isinstance(job, dict):
                 continue
-            for index, step in enumerate(steps):
-                run = step.get("run") if isinstance(step, dict) else None
-                invocation = pytest_invocations(run) if isinstance(run, str) else None
-                if not isinstance(run, str) or invocation is None:
-                    continue
-                inventory.append({
-                    "workflow": relative,
-                    "kind": invocation[0],
-                    "runner": invocation[1],
-                    "job": job_id,
-                    "step": step.get("name") or f"step-{index + 1}",
-                    "triggers": trigger_names,
-                    "command": " ".join(run.split()),
-                    "junit_configured": any(option in run for option in JUNIT_OPTIONS),
-                    "purpose": purpose.get("purpose") if purpose else "UNKNOWN",
-                    "ownership": purpose.get("ownership") if purpose else "UNKNOWN",
-                })
+            steps = job.get("steps") if isinstance(job.get("steps"), list) else []
+            rows.extend(step_inventory(relative, job_id, steps, purpose, trigger_names))
+            rows.extend(declared_test_commands(relative, job_id, job, purpose, trigger_names))
+        if not rows and "pytest" in raw.decode("utf-8"):
+            rows.append({
+                "workflow": relative, "kind": "declared", "runner": "pytest", "job": "workflow-level",
+                "step": "texto do workflow", "triggers": trigger_names, "command": "pytest (texto declarado)",
+                "junit_configured": any(option in raw.decode("utf-8") for option in JUNIT_OPTIONS),
+                "purpose": purpose.get("purpose") if purpose else "UNKNOWN",
+                "ownership": purpose.get("ownership") if purpose else "UNKNOWN",
+            })
+        inventory.extend(rows)
     return inventory
+
+
+def mcp_inventory(root: Path) -> dict[str, Any]:
+    directory = root / WORKFLOWS
+    hits = []
+    for path in sorted(list(directory.glob("*.yml")) + list(directory.glob("*.yaml"))):
+        text = read_bounded(path).decode("utf-8")
+        if re.search(r"\bmcp\b", text, re.IGNORECASE):
+            hits.append(path.relative_to(root).as_posix())
+    if not hits:
+        return {"status": "UNKNOWN", "reason": "nenhum passo MCP declarado nos workflows lidos", "workflows": []}
+    return {"status": "declared", "reason": "workflow cita MCP; suíte específica não é executada pelo pytest", "workflows": hits}
+
+
+def merge_preview_binding(identity: dict[str, Any]) -> dict[str, Any]:
+    preview = identity.get("merge_preview_sha")
+    if preview is None:
+        return {"status": "UNKNOWN", "reason": "merge preview não declarado; HEAD e merge SHA não são equivalentes por presunção"}
+    return {"status": "declared", "merge_preview_sha": preview,
+            "differs_from_head": preview != identity["subject_sha"]}
+
+
+def g0_record(g0: dict[str, Any] | None) -> dict[str, Any]:
+    """Registro G0 da #119 é somente leitura; ausência vira UNKNOWN, nunca reconstrução."""
+    if g0 is None:
+        return {"status": "UNKNOWN", "reason": "registro G0 de #119 não fornecido; histórico indisponível não é reconstruído",
+                "read_only": True}
+    if g0.get("schema_version") != 1:
+        raise ValueError("g0: schema_version deve ser 1")
+    status = g0.get("status")
+    if status not in {"observed", "UNKNOWN"}:
+        raise ValueError("g0: status deve ser observed ou UNKNOWN")
+    if status == "UNKNOWN" and not non_empty(g0.get("reason")):
+        raise ValueError("g0: UNKNOWN exige motivo")
+    if status == "observed":
+        for key in ("source", "identity", "availability"):
+            if key not in g0:
+                raise ValueError(f"g0: campo ausente: {key}")
+    return {**g0, "read_only": True}
+
+
+def history_baseline(history: dict[str, Any] | None) -> dict[str, Any]:
+    """Observações históricas declaradas ficam separadas da coorte medida."""
+    if history is None:
+        return {"status": "UNKNOWN", "reason": "histórico declarado não fornecido", "observations": []}
+    if history.get("schema_version") != 1 or not isinstance(history.get("observations"), list):
+        raise ValueError("history: schema_version 1 e observations são obrigatórios")
+    rows = []
+    for item in history["observations"]:
+        if not isinstance(item, dict) or not non_empty(item.get("id")) or not non_empty(item.get("source")):
+            raise ValueError("history: observação exige id e source")
+        if item.get("provenance") != "declared":
+            raise ValueError("history: observação histórica não pode se declarar observed")
+        rows.append(item)
+    return {"status": "declared", "reason": "índice histórico, não benchmark nem coorte medida", "observations": rows}
+
+
+def controls_mapping(controls: dict[str, Any] | None, passed: set[str]) -> dict[str, Any]:
+    """Mapeamento teste/risco/oráculo da #112, quando observável."""
+    if controls is None:
+        return {"status": "UNKNOWN", "reason": "mapeamento teste/risco/oráculo da #112 não fornecido"}
+    if controls.get("schema_version") != 1 or not isinstance(controls.get("controls"), list):
+        raise ValueError("controls: schema_version 1 e controls são obrigatórios")
+    rows = []
+    for item in controls["controls"]:
+        if not isinstance(item, dict) or not all(non_empty(item.get(key)) for key in ("area", "test", "risk", "oracle")):
+            raise ValueError("controls: cada controle exige area, test, risk e oracle")
+        rows.append({**item, "test_executed": item["test"] in passed})
+    return {"status": "declared", "controls": rows}
 
 
 def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path | None,
                  context_config: Path, workflow_map: dict[str, Any] | None,
-                 flows: dict[str, Any] | None = None) -> dict[str, Any]:
+                 flows: dict[str, Any] | None = None, g0: dict[str, Any] | None = None,
+                 history: dict[str, Any] | None = None, controls: dict[str, Any] | None = None) -> dict[str, Any]:
     validate_identity(identity)
+    environment = environment_binding(identity)
     raw = read_bounded(junit)
     digest = sha256(raw)
     junit_digest_binding(identity, digest)
+    if identity["environment"]["runner"] == "github-hosted" and facts is None:
+        raise ValueError("facts-identity-mismatch: runner GitHub-hosted exige recibo de fatos para amarrar o JUnit ao run")
     facts_data = None
     if facts is not None:
         facts_data = validate_facts(strict_object(read_bounded(facts), facts.as_posix()), identity, digest)
     suite = parse_junit(raw)
+    passed_ids = set(suite.pop("_passed_ids"))
+    if facts_data is not None and facts_data.get("subtests") is not None:
+        suite["subtests_declared"] = facts_data["subtests"]
     wall = identity.get("wall_seconds")
     if wall is None and facts_data is not None:
         wall = facts_data.get("pytest_seconds")
     unknowns: list[str] = []
     comparison = wall_comparison(wall, suite["sum_case_seconds"])
     if comparison["status"] == "UNKNOWN":
-        unknowns.append("wall_seconds")
+        unknowns.append(f"wall_comparison: {comparison['reason']}")
     if suite["cases_without_time"]:
         unknowns.append("cases_without_time")
-    if suite["subtests_declared"]:
-        unknowns.append("subtest-identity: subtestes contados pelo total declarado, sem ID individual")
+    if suite["subtests_declared"] is None:
+        unknowns.append("subtest-identity: subtestes sem contagem própria no recibo de fatos")
     workflows = workflow_inventory(root, workflow_map)
     for row in workflows:
         if row["purpose"] == "UNKNOWN":
             unknowns.append(f"workflow-purpose:{row['workflow']}")
+    mcp = mcp_inventory(root)
+    if mcp["status"] == "UNKNOWN":
+        unknowns.append("mcp-suite: " + mcp["reason"])
     flow_report = flow_baseline(flows, identity) if flows is not None else None
     if flow_report is not None:
         unknowns.append("flow-observation: cenários são fixture, não sessão real")
+    preview = merge_preview_binding(identity)
+    if preview["status"] == "UNKNOWN":
+        unknowns.append("merge-preview: " + preview["reason"])
+    g0_report = g0_record(g0)
+    if g0_report["status"] == "UNKNOWN":
+        unknowns.append("g0: " + g0_report["reason"])
+    history_report = history_baseline(history)
+    if history_report["status"] == "UNKNOWN":
+        unknowns.append("history: " + history_report["reason"])
+    control_report = controls_mapping(controls, passed_ids)
+    if control_report["status"] == "UNKNOWN":
+        unknowns.append("controls-mapping: " + control_report["reason"])
     return {
         "schema_version": 1,
         "report": "controller-baseline",
         "identity": identity,
         "binding": {
             "checkout": checkout_binding(root, identity),
+            "environment": environment,
             "junit_sha256": digest,
             "config_sha256": config_digests(root),
             "facts": "validated" if facts_data is not None else "not-provided",
+            "merge_preview": preview,
         },
         "context_cost": context_cost(root, context_config),
         "suite": suite,
         "wall_comparison": comparison,
         "workflows": workflows,
+        "mcp_suite": mcp,
         "flows": flow_report,
+        "g0": g0_report,
+        "history": history_report,
+        "controls": control_report,
         "unknowns": sorted(set(unknowns)),
     }
 
@@ -567,6 +741,7 @@ def markdown(report: dict[str, Any]) -> str:
         f"- Proveniência: `{identity['provenance']}`; runner `{identity['environment']['runner']}`",
         f"- Comando: `{identity['command']}`",
         f"- Checkout: `{report['binding']['checkout']['status']}`; JUnit `{report['binding']['junit_sha256']}`",
+        f"- Ambiente: `{report['binding']['environment']['status']}`; merge preview: `{report['binding']['merge_preview']['status']}`",
         "",
         "## Custo de contexto",
         "",
@@ -582,13 +757,15 @@ def markdown(report: dict[str, Any]) -> str:
             f"{item['byte_utilization']:.2f} | {'sim' if item['exception'] else 'não'} |"
         )
     counts = suite["counts"]
+    total = "UNKNOWN" if suite["sum_case_seconds"] is None else f"{suite['sum_case_seconds']} s"
+    subtests = "UNKNOWN" if suite["subtests_declared"] is None else suite["subtests_declared"]
     lines += [
         "",
         "## Suíte",
         "",
         f"Casos: {suite['cases']} (passados {counts['passed']}, "
         f"falhas {counts['failures']}, erros {counts['errors']}, skips {counts['skipped']}); "
-        f"soma dos casos: {suite['sum_case_seconds']} s; subtestes declarados: {suite['subtests_declared']}; "
+        f"soma dos casos: {total}; subtestes declarados: {subtests}; "
         f"casos sem tempo: {suite['cases_without_time']}.",
         "",
         "| Módulo | Casos | Segundos | Participação |",
@@ -616,6 +793,17 @@ def markdown(report: dict[str, Any]) -> str:
             lines.append(f"| `{row['workflow']}` | `{row['job']}` | {row['step']} | {row['kind']} | {'sim' if row['junit_configured'] else 'não'} | {row['purpose']} |")
     else:
         lines.append("Nenhuma invocação de pytest encontrada nos workflows lidos.")
+    lines += ["", f"Suíte MCP: `{report['mcp_suite']['status']}` ({report['mcp_suite']['reason']})."]
+    lines += ["", "## Histórico declarado (não é coorte medida)", ""]
+    if report["history"]["observations"]:
+        lines += ["| Observação | Fonte | Material |", "| --- | --- | --- |"]
+        for row in report["history"]["observations"]:
+            lines.append(f"| {row['id']} | {row['source']} | `{row.get('material_sha', 'UNKNOWN')}` |")
+    else:
+        lines.append("UNKNOWN: " + report["history"]["reason"])
+    lines += ["", "## Registro G0 (#119)", "", f"Status: `{report['g0']['status']}`."]
+    if report["g0"]["status"] == "UNKNOWN":
+        lines.append("Motivo: " + report["g0"]["reason"])
     lines += ["", "## UNKNOWN", ""]
     if report["unknowns"]:
         lines.extend(f"- `{item}`" for item in report["unknowns"])
@@ -638,6 +826,9 @@ def main() -> int:
     parser.add_argument("--context-budget", default=str(CONTEXT_CONFIG))
     parser.add_argument("--workflow-map", help="propósitos declarados por workflow")
     parser.add_argument("--flows", help="cenários determinísticos de fluxo (fixture)")
+    parser.add_argument("--g0", help="registro somente leitura G0 da #119")
+    parser.add_argument("--history", help="observações históricas declaradas")
+    parser.add_argument("--controls", help="mapeamento teste/risco/oráculo da #112")
     parser.add_argument("--cohort", help="coorte esperada; divergência reprova a amostra")
     parser.add_argument("--out", required=True)
     parser.add_argument("--diagnosis", help="saída Markdown legível por humano")
@@ -647,13 +838,14 @@ def main() -> int:
         identity = strict_object(read_bounded(Path(args.identity)), "identity")
         if args.cohort is not None and identity.get("cohort") != args.cohort:
             raise ValueError(f"mixed-cohort: identidade {identity.get('cohort')} difere de {args.cohort}")
-        mapping = None
-        if args.workflow_map:
-            mapping = strict_object(read_bounded(Path(args.workflow_map)), "workflow-map")
-        flows = strict_object(read_bounded(Path(args.flows)), "flows") if args.flows else None
+        optional = {}
+        for key in ("workflow_map", "flows", "g0", "history", "controls"):
+            value = getattr(args, key)
+            optional[key] = strict_object(read_bounded(Path(value)), key) if value else None
         report = build_report(
             root, identity, Path(args.junit), Path(args.facts) if args.facts else None,
-            root / args.context_budget, mapping, flows,
+            root / args.context_budget, optional["workflow_map"], optional["flows"],
+            optional["g0"], optional["history"], optional["controls"],
         )
     except (OSError, ValueError) as exc:
         print(f"baseline: {exc}", file=sys.stderr)

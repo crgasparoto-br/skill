@@ -63,7 +63,10 @@ O gate final confirma saturacao, nao substitui o shift-left: ataque barato que e
 
 ## Orcamento de conclusao
 
-Ao entrar em freeze, ativar `completion-first`: nenhuma nova descoberta ampla, expansao de matriz, releitura integral ou especialidade pode iniciar, exceto a delegacao necessaria a `corrigir-ci`. Reservar o restante da invocacao para `gate final -> freeze -> publicacao material -> CI autopilot -> finalize-after-ci -> post-write-refreeze se necessario -> resolver audit_transport -> fechamento terminal`. Em `certified-handoff`, o fechamento e `pacote minimo -> result-only -> leitura remota -> validate_terminal_handoff`; em `native-github-audit`, e `releitura exact-head -> terminal_native_audit_ready`, sem `.audit`. `finalize-after-ci` e checkpoint fechado: proibir discovery, readiness, replanejamento e repeticao da suite material se o SHA verde nao mudou.
+Ao entrar em freeze, ativar `completion-first`: nenhuma nova descoberta ampla, expansao de matriz, releitura integral ou especialidade pode iniciar, exceto a delegacao necessaria a `corrigir-ci`. 
+Reservar o restante da invocacao para `gate final -> freeze -> publicacao material -> CI autopilot -> finalize-after-ci -> post-write-refreeze se necessario -> resolver audit_transport -> fechamento terminal`. 
+Em `certified-handoff`, o fechamento e `pacote minimo -> result-only -> leitura remota -> validate_terminal_handoff`; em `native-github-audit`, e `releitura exact-head -> terminal_native_audit_ready`, sem `.audit`. 
+`finalize-after-ci` e checkpoint fechado: proibir discovery, readiness, replanejamento e repeticao da suite material se o SHA verde nao mudou.
 
 Se faltar artefato exigido pelo perfil, produzir a forma minima valida antes de qualquer evidencia opcional. Para `standard`, isso significa `standard-evidence.json`, nao uma matriz critica. Para `critical`, reutilizar controles equivalentes e referencias de evidencia em vez de duplicar narrativas. Sharding, enriquecimento de relatorio e telemetria sao posteriores ao fechamento semantico e nao podem impedir a publicacao quando existe representacao menor suportada.
 
@@ -102,6 +105,29 @@ Depois de existir material head congelado e localmente pronto, nao retornar enqu
 
 Medir antes de otimizar com `scripts/report_controller_baseline.py`. A entrada e a identidade JSON do material (coorte, `subject_sha`/`tree_sha`, base, comando, ambiente, `provenance` e, quando houver, run/attempt/job/artefato), o JUnit oficial e, opcionalmente, o recibo `test-execution-facts`; a saida e um JSON deterministico e um diagnostico Markdown.
 
-O relatorio mede bytes de control planes e referencias contra o orcamento efetivo, casos e tempos por modulo e hotspot, a relacao entre tempo de parede e soma dos casos, e as invocacoes diretas e indiretas de pytest declaradas nos workflows. Cenarios deterministicos de fluxo normal, remediacao, retomada e limite entram como fixture declarada e distinguem passo material, repeticao evitavel, retomada, espera obrigatoria e limite atingido. Recusa identidade divergente do checkout, digest de artefato stale, ID de caso repetido, totais declarados que nao fecham, coorte misturada, cenario de outro material e execucao sem sucesso.
+O relatorio mede bytes de control planes e referencias contra o orcamento efetivo, casos e tempos por modulo e hotspot, a relacao entre tempo de parede e soma dos casos, e as invocacoes diretas e indiretas de pytest declaradas nos workflows. 
+Cenarios deterministicos de fluxo normal, remediacao, retomada e limite entram como fixture declarada e distinguem passo material, repeticao evitavel, retomada, espera obrigatoria e limite atingido. 
+Recusa identidade divergente do checkout, digest de artefato stale, ID de caso repetido, totais declarados que nao fecham, coorte misturada, cenario de outro material e execucao sem sucesso.
 
 O relatorio nao autentica a execucao nem converte bytes em tokens: `provenance` distingue fixture de observacao, `runner` distingue GitHub-hosted de execucao local e metrica ausente permanece `UNKNOWN` com o motivo. Ele nao aprova, nao publica parecer e nao substitui a auditoria independente.
+
+### Entradas versionadas
+
+As entradas declaradas ficam em `references/` e são lidas por caminho, não presumidas: `controller-baseline-history.json` registra as observações históricas (runs 46415950120, 46339077927 e 46252397976, JUnit da PR #234 e o snapshot develop/main de 30/11) como índice declarado, nunca como coorte medida; `controller-baseline-g0.json` é o registro somente leitura da #119 (SHAs e árvores de develop/main, rulesets com visibilidade de bypass, ausência de proteção clássica e disponibilidade de runs/artefatos); `controller-baseline-controls.json` mapeia área, teste, risco e oráculo da
+#112; `controller-baseline-workflow-map.json` declara propósito e ownership dos workflows que executam pytest.
+
+Sem arquivo, cada seção correspondente vira `UNKNOWN` com motivo, e o registro G0 nunca é reconstruído. O histórico declarado não é benchmark, não substitui a baseline e não autoriza atribuir métrica histórica a SHA novo.
+
+### Controles de recusa
+
+O relatório recusa identidade sem campo obrigatório, checkout divergente, JUnit de outro material, digest de artefato stale, ID de caso repetido, total declarado de falhas/erros/skips que não fecha com os casos lidos, total de testes menor que os casos, execução sem sucesso, coorte misturada, cenário de outro SHA e ambiente local divergente do runtime. Subtestes só são contados quando o recibo de fatos traz a contagem própria; sem ela ficam `UNKNOWN`. Sem nenhum tempo por caso, a soma e a comparação de parede ficam `UNKNOWN`, nunca zero.
+
+Execução `github-hosted` exige o recibo de fatos com run/attempt amarrando o JUnit ao run; execução local confere `os` e `python` declarados contra o runtime. O merge preview é registrado quando declarado e permanece `UNKNOWN` quando ausente, sem presumir equivalência entre HEAD e merge SHA.
+
+### Caminho em GitHub Actions
+
+`scripts/measure_controller_baseline_ci.py --root .` gera identidade e recibo a partir do próprio run (SHA, árvore, base, run/attempt), amarra o JUnit lido e delega ao relatório; o passo "Measure controller baseline" do workflow de validação publica `baseline.json` e `baseline.md` como artefato do SHA. O mesmo comando é a última linha da sequência documentada em README e AGENTS.
+
+### Consumo canônico
+
+`scripts/report_controller_efficiency.py --baseline baseline.json` consome o relatório sem recomputar nem declarar ganho, e preserva os KPIs existentes. A #247 seleciona otimizações por custo e risco a partir dessa saída; a #248 compara workload equivalente com a baseline preservada.

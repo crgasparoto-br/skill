@@ -21,11 +21,30 @@ def ratio(n: int | float, d: int | float) -> float:
     return round(float(n) / max(1.0, float(d)), 4)
 
 
+def baseline_summary(report: dict[str, Any]) -> dict[str, Any]:
+    """Consome a baseline canônica sem recomputar nem declarar ganho."""
+    if report.get('report') != 'controller-baseline' or report.get('schema_version') != 1:
+        raise ValueError('baseline: não é um relatório controller-baseline v1')
+    identity = report['identity']
+    suite = report['suite']
+    return {
+        'cohort': identity['cohort'],
+        'subject_sha': identity['subject_sha'],
+        'tree_sha': identity['tree_sha'],
+        'provenance': identity['provenance'],
+        'cases': suite['cases'],
+        'sum_case_seconds': suite['sum_case_seconds'],
+        'wall_status': report['wall_comparison']['status'],
+        'unknowns': report['unknowns'],
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--context', required=True)
     parser.add_argument('--plan', required=True)
     parser.add_argument('--out', required=True)
+    parser.add_argument('--baseline', help='relatório controller-baseline do material medido')
     args = parser.parse_args()
     context = load(Path(args.context))
     validate_controller_context(context)
@@ -56,6 +75,8 @@ def main() -> int:
             'applicable_skills': len(applicable),
         },
     }
+    if args.baseline:
+        payload['baseline'] = baseline_summary(load(Path(args.baseline)))
     out=Path(args.out).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(payload, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
