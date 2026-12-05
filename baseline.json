@@ -1229,8 +1229,8 @@
       },
       {
         "allowance_matches": null,
-        "byte_utilization": 0.9989,
-        "bytes": 17389,
+        "byte_utilization": 0.9993,
+        "bytes": 17396,
         "exceeds_bytes": false,
         "exceeds_line_chars": false,
         "exception": false,

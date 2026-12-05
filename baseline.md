@@ -73,7 +73,7 @@ Control planes: 8; referências: 107; carga inicial: 166457 bytes; exceções: 7
 | `entregar-issue/references/connector-only-handoff.md` | 7104 | 17408 | 0.41 | não |
 | `entregar-issue/references/controller-adversarial-evidence.md` | 6996 | 17408 | 0.40 | não |
 | `entregar-issue/references/controller-audit-contract.md` | 4303 | 17408 | 0.25 | não |
-| `entregar-issue/references/controller-execution-efficiency.md` | 17389 | 17408 | 1.00 | não |
+| `entregar-issue/references/controller-execution-efficiency.md` | 17396 | 17408 | 1.00 | não |
 | `entregar-issue/references/controller-input-parser-controls.md` | 956 | 17408 | 0.05 | não |
 | `entregar-issue/references/controller-loop-protocol.md` | 3636 | 17408 | 0.21 | não |
 | `entregar-issue/references/controller-result-template.md` | 2724 | 17408 | 0.16 | não |
