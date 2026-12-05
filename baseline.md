@@ -182,16 +182,16 @@ Tempo de parede: 375.675 s; sobrecarga 6.248 s; relação parede/soma 1.0169; es
 
 | Caso | Segundos | Participação | Risco | Ação | Motivo |
 | --- | ---: | ---: | --- | --- | --- |
-| `tests.test_eval_harness::test_closed_provider_streams_still_kill_running_process` | 57.135 | 0.36 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
-| `tests.test_eval_harness::test_timeout_kills_descendant_after_provider_leader_exits` | 57.106 | 0.36 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
-| `higienizar-repositorio.tests.test_hygiene_profile::test_repository_tree_passes_the_gate` | 14.739 | 0.12 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
-| `tests.test_eval_harness::test_provider_stdout_is_reassembled_incrementally` | 10.384 | 0.36 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
-| `higienizar-repositorio.tests.test_hygiene_profile::test_repository_work_items_match_the_scan` | 7.566 | 0.12 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
-| `higienizar-repositorio.tests.test_hygiene_profile::test_generator_refuses_output_that_cannot_be_created` | 7.512 | 0.12 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
-| `higienizar-repositorio.tests.test_hygiene_profile::test_generator_partial_write_leaves_no_work_item` | 7.485 | 0.12 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
-| `tests.test_semantic_mutation_saturation_gate::test_valid_language_neutral_gate` | 4.404 | 0.12 | obligatory | keep | gate de saturação semântica |
-| `entregar-issue.tests.test_handoff_postcondition::test_official_critical_postcondition_replays_historical_gate_before_final_handoff[first-escape]` | 3.203 | 0.10 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
-| `tests.test_semantic_mutation_saturation_gate::test_malformed_evidence_and_path_traversal_block` | 2.515 | 0.12 | obligatory | keep | gate de saturação semântica |
+| `tests.test_eval_harness::test_closed_provider_streams_still_kill_running_process` | 57.135 | 0.15 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
+| `tests.test_eval_harness::test_timeout_kills_descendant_after_provider_leader_exits` | 57.106 | 0.15 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
+| `higienizar-repositorio.tests.test_hygiene_profile::test_repository_tree_passes_the_gate` | 14.739 | 0.04 | obligatory | keep | gate de higiene do repositório |
+| `tests.test_eval_harness::test_provider_stdout_is_reassembled_incrementally` | 10.384 | 0.03 | UNKNOWN | UNKNOWN | nenhuma regra declarada alcança o caso |
+| `higienizar-repositorio.tests.test_hygiene_profile::test_repository_work_items_match_the_scan` | 7.566 | 0.02 | obligatory | keep | gate de higiene do repositório |
+| `higienizar-repositorio.tests.test_hygiene_profile::test_generator_refuses_output_that_cannot_be_created` | 7.512 | 0.02 | obligatory | keep | gate de higiene do repositório |
+| `higienizar-repositorio.tests.test_hygiene_profile::test_generator_partial_write_leaves_no_work_item` | 7.485 | 0.02 | obligatory | keep | gate de higiene do repositório |
+| `tests.test_semantic_mutation_saturation_gate::test_valid_language_neutral_gate` | 4.404 | 0.01 | obligatory | keep | gate de saturação semântica |
+| `entregar-issue.tests.test_handoff_postcondition::test_official_critical_postcondition_replays_historical_gate_before_final_handoff[first-escape]` | 3.203 | 0.01 | obligatory | keep | postcondição obrigatória do handoff |
+| `tests.test_semantic_mutation_saturation_gate::test_malformed_evidence_and_path_traversal_block` | 2.515 | 0.01 | obligatory | keep | gate de saturação semântica |
 
 Obrigatório é mantido; desperdício é candidato à #247; sem regra declarada não é removido por custo.
 
@@ -257,7 +257,7 @@ Suíte MCP: `declared` (workflow cita MCP; suíte específica não é executada 
 
 Status: `observed`.
 
-Workflows: 15; disparo manual: ['.github/workflows/controller-baseline.yml', '.github/workflows/dependency-audit.yml', '.github/workflows/github-audit-mcp-lock.yml', '.github/workflows/github-audit-mcp.yml']; checks obrigatórios: 2; runs observados: 7; reexecuções: UNKNOWN: cobertura limitada aos runs observados; nenhum declara attempt > 1, o que não prova ausência de reexecução no histórico; segundos de jobs: None (UNKNOWN).
+Workflows: 15; disparo manual: ['.github/workflows/controller-baseline.yml', '.github/workflows/dependency-audit.yml', '.github/workflows/github-audit-mcp-lock.yml', '.github/workflows/github-audit-mcp.yml']; checks obrigatórios: 2; runs observados: 7; reexecuções: UNKNOWN: cobertura limitada aos runs observados; nenhum declara attempt > 1, o que não prova ausência de reexecução no histórico; segundos de jobs: 3076.0 (observed).
 
 ## UNKNOWN
 
@@ -283,12 +283,6 @@ Workflows: 15; disparo manual: ['.github/workflows/controller-baseline.yml', '.g
 - `flow-identity: fixture de modelo sem SHA do material`
 - `flow-observation: cenários são fixture, não sessão real`
 - `flow-unknown-event:limit:1`
-- `g0: accumulated_job_seconds UNKNOWN (job sem duração observada)`
-- `hotspot-risk-unknown:entregar-issue.tests.test_handoff_postcondition::test_official_critical_postcondition_replays_historical_gate_before_final_handoff[first-escape]`
-- `hotspot-risk-unknown:higienizar-repositorio.tests.test_hygiene_profile::test_generator_partial_write_leaves_no_work_item`
-- `hotspot-risk-unknown:higienizar-repositorio.tests.test_hygiene_profile::test_generator_refuses_output_that_cannot_be_created`
-- `hotspot-risk-unknown:higienizar-repositorio.tests.test_hygiene_profile::test_repository_tree_passes_the_gate`
-- `hotspot-risk-unknown:higienizar-repositorio.tests.test_hygiene_profile::test_repository_work_items_match_the_scan`
 - `hotspot-risk-unknown:tests.test_eval_harness::test_closed_provider_streams_still_kill_running_process`
 - `hotspot-risk-unknown:tests.test_eval_harness::test_provider_stdout_is_reassembled_incrementally`
 - `hotspot-risk-unknown:tests.test_eval_harness::test_timeout_kills_descendant_after_provider_leader_exits`
