@@ -13,3 +13,6 @@ ruff==0.14.1
 # nao com expressoes regulares sobre o texto: chave entre aspas, espaco antes dos dois-pontos,
 # mapeamento em fluxo e bloco vazio sao formas validas do mesmo passo ativo.
 PyYAML>=6.0.3
+
+# O runner de CI paraleliza a suíte com `--dist loadfile`; o lock fixa a versão exata.
+pytest-xdist>=3.8

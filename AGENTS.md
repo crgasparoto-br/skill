@@ -80,6 +80,14 @@ python scripts/lock_dependencies.py --root . --check  # resolucao real: exige re
 python -m pytest -q
 ```
 
+Para quem quiser a execução otimizada fora do workflow obrigatório, `scripts/run_tests_ci.py`
+confere os lockfiles, grava bytecode em prefixo externo (`PYTHONPYCACHEPREFIX`), usa `TMPDIR` fora do
+repositório, roda `pytest-xdist -n N --dist loadfile` com `-p no:cacheprovider` e remove os diretórios
+temporários ao final. `--require-clean` reprova `.pytest_cache`, `.ruff_cache` ou qualquer saída de
+`git status --porcelain --untracked-files=all`; `--workers 1` e `--serial` executam sem paralelismo;
+sem `--workers`, o padrão é `min(4, cpus)`. O workflow de validação continua com `python -m pytest -q`
+porque o gate não pode ser alterado pela PR que ele valida.
+
 A medição da baseline é um passo adicional, fora da sequência do `validate.yml`, executado sob demanda pelo workflow `.github/workflows/controller-baseline.yml` (a suíte é executada uma única vez, dentro da própria medição):
 
 ```bash
