@@ -1207,6 +1207,10 @@ def cohorts_record(cohorts: dict[str, Any] | None, identity: dict[str, Any]) -> 
             raise ValueError(f"cohorts: {item['id']} mediu outro material")
         if item["status"] == "pending" and not non_empty(item.get("reason")):
             raise ValueError(f"cohorts: {item['id']} pendente exige motivo")
+        if item["status"] == "pending" and not material:
+            # Coorte pendente não tem material lido: a ausência precisa aparecer como UNKNOWN,
+            # nunca como `None`, para que o Markdown não pareça um SHA nulo.
+            material = "UNKNOWN"
         rows.append({**item, "material_sha": material})
     if identity["cohort"] not in ids:
         raise ValueError(f"cohorts: a coorte medida {identity['cohort']} precisa estar declarada")

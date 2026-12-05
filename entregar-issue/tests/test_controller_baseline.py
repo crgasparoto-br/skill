@@ -867,6 +867,16 @@ class Round5FailClosedTest(unittest.TestCase):
         self.assertEqual(row["share"], 0.25)
         self.assertEqual(row["module_share"], 0.875)
 
+    def test_hotspot_waste_is_a_removal_candidate_and_never_a_keep(self):
+        payload = self.report(hotspots={"schema_version": 1, "rules": [
+            {"match": "test_ok", "risk": "waste", "reason": "caminho redundante declarado"},
+        ]})
+        row = next(item for item in payload["hotspots"]["rows"] if item["id"].endswith("test_ok"))
+        self.assertEqual(row["risk"], "waste")
+        self.assertEqual(row["action"], "candidate")
+        markdown = baseline.markdown(payload)
+        self.assertIn("test_ok", markdown.replace("`", ""))
+
     def test_all_skipped_g0_run_is_unknown_not_zero(self):
         runs = {"observed": [{
             "id": 1, "head_sha": SUBJECT, "event": "push", "conclusion": "success",
@@ -944,7 +954,11 @@ class Round5FailClosedTest(unittest.TestCase):
                 {"after": "G5", "cohort": "post-g5", "status": "pending", "reason": "r"},
             ]})
         self.assertIn("checkpoint-pending:#246", payload["unknowns"])
-        self.assertIn("## Coortes e checkpoints", baseline.markdown(payload))
+        markdown = baseline.markdown(payload)
+        self.assertIn("## Coortes e checkpoints", markdown)
+        # Coorte pendente não tem material: a célula precisa dizer UNKNOWN, não `None`.
+        self.assertIn("| post-246 | pending | `UNKNOWN` |", markdown)
+        self.assertNotIn("| pending | `None` |", markdown)
 
     def test_empty_controls_and_history_are_unknown(self):
         self.assertEqual(baseline.controls_mapping({"schema_version": 1, "controls": []}, set())["status"], "UNKNOWN")
