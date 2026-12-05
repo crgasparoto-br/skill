@@ -105,6 +105,14 @@ Cada repositorio consumidor e a fonte de verdade para sua identidade visual, des
 
 O `SKILL.md` deve permanecer como control plane compacto da skill. Referências, schemas, contratos e scripts são carregados somente quando necessários ao passo corrente. Se uma referência for necessária para decidir um gate, sua ausência é falha de evidência, não autorização para ignorar o gate.
 
+O control plane de cada skill respeita o padrão de contexto do catálogo (32 KiB de bytes e 600 caracteres por linha, medido por `scripts/validate_context_budget.py`); exceção só existe com medição exata e motivo declarado em `config/context-budget.json`. Conteúdo que exceda o padrão é derivado por etapa em referências nomeadas, com três mecanismos obrigatórios:
+
+- **contexto operacional derivado por etapa** (`references/stage-context.md`): vista determinística e idempotente com identidade, fingerprints, política, versão de contrato, checkpoint, fontes obrigatórias, gates, ownership, ação, status `READY|BLOCK|UNKNOWN`, motivo e próxima ação. A vista orienta a etapa, não concede autoridade nem cria segundo ledger; divergência entre vista e artefato canônico bloqueia a retomada;
+- **preflight, retry e reconciliação** (`references/preflight-recovery.md`): capacidade por etapa com `PASS|FAIL|SKIP|UNKNOWN`, classificação de falha (`transient`, `rate-limited`, `permission`, `permanent-config`, `external-outage`, `uncertain-write`, `unknown`), retry limitado com backoff/jitter/`Retry-After`/deadline e reconciliação obrigatória antes de repetir escrita material;
+- **matriz de equivalência** (`references/context-equivalence.md`): cada obrigação removida do `SKILL.md` aponta para o destino novo, o gatilho que o seleciona e o controle discriminante que prova que ela continua efetiva, com classificação de falha de instrução (`formato`, `disciplina`, `seguranca`).
+
+O contexto derivado é produzido por script determinístico (`entregar-issue/scripts/stage_runtime.py derive-context|emit-result`), nunca por julgamento do agente, e a derivação não depende de timestamps, telemetria ou ordem de mensagens.
+
 ## 6. Catálogo machine-readable
 
 `config/skills-catalog.json` é a fonte única para a lista pública de skills, finalidade, entradas, modos, gatilhos, autoridade e capacidades exigidas. O README contém uma projeção gerada delimitada por marcadores; execute `scripts/build_catalog_docs.py --check` para detectar drift.
