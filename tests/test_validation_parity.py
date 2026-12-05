@@ -278,6 +278,7 @@ def test_composite_commands_are_not_classifiable(command: str) -> None:
         "python scripts/validate_docs.py --root . > /tmp/saida.txt 2>&1",
         "python scripts/validate_docs.py --root . 2>&1",
         "python -m pytest -q",
+        "python scripts/run_tests_ci.py --root . --workers 4 --require-clean",
         "python -m pip install --require-hashes -r requirements.lock.txt",
         "python evals/run_evals.py --root . --report /tmp/relatorio.json > /tmp/saida.json",
     ],

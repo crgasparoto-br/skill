@@ -104,7 +104,7 @@ jobs:
         run: python scripts/lock_dependencies.py --root . --check
 
       - name: Run skill tests
-        run: python -m pytest -q
+        run: python scripts/run_tests_ci.py --root . --workers 4 --require-clean
 
       - name: Package entregar-issue skill
         run: python scripts/package_chatgpt_skill.py entregar-issue --output dist/skill.zip
