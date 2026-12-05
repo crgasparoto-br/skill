@@ -141,7 +141,8 @@ Criar `scripts/validate_reference_indexes.py` para verificar, no mínimo, limite
 
 **Entregue em 2026-10-06** para o recorte de limite de tamanho: `config/context-budget.json` e `scripts/validate_context_budget.py` passaram a aplicar orçamento de contexto medido em bytes por arquivo e caracteres por linha a todo `SKILL.md` e a toda referência, substituindo a regra de 500 linhas que nenhum validador aplicava. Cinco exceções registram a medição exata dos arquivos que excedem o padrão hoje, e a lista só pode encolher. O lint de navegabilidade — headings, bloco `Quando ler este arquivo` e âncoras locais — continua aberto e pode ser absorvido por esse validador ou por um próprio. Requisito `SKSYS-022`.
 
-**Entregue em 2026-10-06** para o recorte de navegabilidade: `config/reference-index.json` declara o limiar em bytes — e não em linhas, pela mesma razão do orçamento de contexto — e `scripts/validate_reference_indexes.py` exige que toda referência acima do limiar declare quando deve ser lida e exponha um índice cujas âncoras resolvem e cujas entradas cobrem todas as seções. As doze referências acima de 8 KB receberam bloco de carregamento condicional e índice com âncoras, e as duas que já tinham índice passaram a ter âncoras resolvíveis. O teto de referência do orçamento subiu de 16 KiB para 17 KiB para comportar o bloco exigido, de modo que a política de navegabilidade não seja penalizada pelo orçamento. Requisito `SKSYS-024`.
+**Entregue em 2026-10-06** para o recorte de navegabilidade: `config/reference-index.json` declara o limiar em bytes — e não em linhas, pela mesma razão do orçamento de contexto — e `scripts/validate_reference_indexes.py` exige que toda referência acima do limiar declare quando deve ser lida e exponha um índice cujas âncoras resolvem e cujas entradas cobrem todas as seções. As doze referências acima de 8 KB receberam bloco de carregamento condicional e índice com âncoras, e as duas que já tinham índice passaram a ter âncoras resolvíveis. O teto de referência do orçamento subiu de 16 KiB para 17 KiB para comportar o bloco exigido, de modo que a política de navegabilidade não seja
+penalizada pelo orçamento. Requisito `SKSYS-024`.
 
 ### V030-005 — Decisão sobre o contrato `transitional`
 
@@ -529,3 +530,20 @@ O roadmap deve ser atualizado somente quando houver uma mudança de escopo, prio
 - evidência que sustenta a mudança.
 
 O status deste arquivo não substitui os estados machine-readable de `config/skills-catalog.json`, `config/capabilities.json` ou `config/compatibility.json`. Planejamento é intenção; somente código, manifestos e gates aprovados representam comportamento habilitado.
+
+## 9. Evolução unificada — épica #244
+
+A [épica #244](https://github.com/crgasparoto-br/skill/issues/244) coordena a fila única de evolução das oito Skills, com a ordem serial das filhas. O status abaixo é de planejamento e rastreabilidade: não representa capacidade habilitada, ganho medido, fechamento de issue ou dispensa de auditoria independente.
+
+| Item | Entrega | Status | Dependência declarada |
+| --- | --- | --- | --- |
+| #245 | Baseline reproduzível de eficiência e contexto | `implemented` (mecanismo + medição local) | precede as intervenções #246–#248 |
+| #246 | Control planes compactos e contexto operacional por etapa | `planned` | consome a baseline #245 |
+| #247 | Replay, refutação adversarial e racionalização com prova de preservação | `planned` | consome #245/#246 e a política #112 |
+| #248 | Benchmark A/A/B com regra decisória pré-declarada | `planned` | consome as coortes #245/#247 |
+
+A baseline #245 é produzida por `entregar-issue/scripts/report_controller_baseline.py` e registra custo de contexto, casos e tempos do JUnit oficial, orçamento por fase e ownership, candidatos de custo nomeados, isolamento e autoridade dos workflows, sobreposição de invocações de pytest e lacunas `UNKNOWN`. Ela não declara economia: qualquer ganho só existe com a comparação #248 sobre coortes equivalentes, e ausência de métrica permanece `UNKNOWN`.
+
+As entradas declaradas ficam versionadas em `entregar-issue/references/controller-baseline-history.json` (índice histórico 46415950120/46339077927/46252397976, JUnit da PR #234 e snapshot develop/main de 30/11, todos declarados), `controller-baseline-g0.json` (registro somente leitura da #119: SHAs e árvores, rulesets com visibilidade de bypass, configuração e disparo de workflows, checks obrigatórios, runs observados e proveniência), `controller-baseline-controls.json` (mapeamento teste/risco/oráculo da #112), `controller-baseline-workflow-map.json` (propósito, ownership e gate dos workflows com pytest), `controller-baseline-flows.json` (fixture de modelo dos cenários de fluxo), `controller-baseline-budgets.json` (orçamento por fase), `controller-baseline-hotspots.json` (risco dos hotspots: obrigatório, desperdício ou UNKNOWN), `controller-baseline-cohorts.json` (coorte medida e checkpoints pendentes de #246, #247 e G5 com disposição própria), `baseline-artifact.json` (run, artefato oficial e sha256 de cada arquivo) e `controller-baseline-reconciliation.json` (reconciliação com #112, #179 e #241). Evidência histórica indisponível fica `UNKNOWN` com motivo e não é reconstruída.
+
+O caminho de reprodução em GitHub Actions é o workflow próprio `.github/workflows/controller-baseline.yml` (passo "Run skill tests and measure controller baseline"), que executa `scripts/measure_controller_baseline_ci.py --root .`: a suíte roda dentro da medição para que tempo de parede e código de saída sejam observados pelo mesmo processo, a identidade vem do run (material, HEAD da PR e merge preview), e `baseline.json`/`baseline.md` são publicados como artefato do SHA. O workflow obrigatório de validação permanece intocado, porque a PR não pode alterar o gate que a valida. A baseline é consumida por `scripts/report_controller_efficiency.py --baseline`, preservando os KPIs existentes.

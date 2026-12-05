@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "cohorts": [
+    {"id": "ci-baseline-245", "phase": "engineering-baseline-before-246", "status": "measured", "material": "subject"},
+    {"id": "g0-pre-migration", "phase": "pre-migration-g0", "status": "pending", "reason": "identidade registrada no G0; amostra anterior não recuperável sem reexecutar auditoria"},
+    {"id": "post-246", "phase": "after-246", "status": "pending", "reason": "coleta só após a intervenção da #246"},
+    {"id": "post-247", "phase": "after-247", "status": "pending", "reason": "coleta só após os blocos da #247"},
+    {"id": "post-g5", "phase": "after-g5", "status": "pending", "reason": "coleta só após G5, quando observável e comparável"},
+    {"id": "main-promotion", "phase": "develop-to-main-promotion", "status": "pending", "reason": "isolamento do efeito de promoção pertence à #248"}
+  ],
+  "checkpoints": [
+    {"after": "#246", "cohort": "post-246", "status": "pending", "reason": "sem amostra coletada; ausência não vira zero"},
+    {"after": "#247", "cohort": "post-247", "status": "pending", "reason": "sem amostra coletada; efeito pode ser combinado"},
+    {"after": "G5", "cohort": "post-g5", "status": "pending", "reason": "sem amostra coletada; G0 permanece somente leitura"}
+  ]
+}

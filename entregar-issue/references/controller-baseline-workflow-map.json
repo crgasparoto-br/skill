@@ -1,0 +1,38 @@
+{
+  ".github/workflows/validate.yml": {
+    "purpose": "validação oficial em push e pull_request: catálogo, contratos, docs, higiene, reachability, budget, lint e suíte",
+    "ownership": "validate",
+    "gate": true,
+    "material": "merge"
+  },
+  ".github/workflows/handoff-evidence.yml": {
+    "purpose": "coleta de evidência de handoff com pytest exato no HEAD via workflow reutilizável; produz o check obrigatório collect",
+    "ownership": "handoff",
+    "gate": true,
+    "material": "head"
+  },
+  ".github/workflows/reusable-handoff.yml": {
+    "purpose": "workflow reutilizável que executa o comando de teste declarado no HEAD e publica JUnit de evidência",
+    "ownership": "handoff",
+    "gate": true,
+    "material": "head"
+  },
+  ".github/workflows/main-native-evidence.yml": {
+    "purpose": "coletor protegido de evidência nativa da main, com pytest executado por script próprio em job sem rede (sem container declarado)",
+    "ownership": "main-native-evidence",
+    "gate": false,
+    "material": "head"
+  },
+  ".github/workflows/github-audit-mcp.yml": {
+    "purpose": "auditoria MCP fora do pytest; não é suíte de testes do repositório",
+    "ownership": "github-audit-mcp",
+    "gate": false,
+    "material": "unknown"
+  },
+  ".github/workflows/controller-baseline.yml": {
+    "purpose": "medição da baseline em workflow sob demanda: executa a suíte uma única vez, cronometrada, e publica JSON, Markdown, JUnit e recibos do SHA medido",
+    "ownership": "controller-baseline",
+    "gate": false,
+    "material": "head"
+  }
+}
