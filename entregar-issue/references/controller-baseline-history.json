@@ -10,7 +10,8 @@
       "subtests": 58,
       "pytest_seconds": 417.57,
       "workflow_seconds": 491,
-      "provenance": "declared"
+      "provenance": "declared",
+      "disposition": "informs-budget"
     },
     {
       "id": "run-46339077927",
@@ -19,7 +20,8 @@
       "material_sha": "40bb54dd257b8f3732b4e252e57d46875491790e",
       "tests": 3668,
       "pytest_seconds": 393.92,
-      "provenance": "declared"
+      "provenance": "declared",
+      "disposition": "superseded"
     },
     {
       "id": "run-46252397976",
@@ -28,7 +30,8 @@
       "material_sha": "b37dd1b0951b3c698c4cdd6d397d06c0539b8604",
       "tests": 3654,
       "pytest_seconds": 372.58,
-      "provenance": "declared"
+      "provenance": "declared",
+      "disposition": "superseded"
     },
     {
       "id": "pr-234-junit-15375211195",
@@ -37,7 +40,8 @@
       "material_sha": "0d5cde421834c14e19a49ce7663b9933e0dc926f",
       "tree_equal_to": "34cd305bec95ff6de2065aa127550796dce22906",
       "note": "material HEAD com árvore Git igual à develop@34cd305 e identidade de commit distinta",
-      "provenance": "declared"
+      "provenance": "declared",
+      "disposition": "not-comparable"
     },
     {
       "id": "snapshot-2026-11-30",
@@ -48,7 +52,8 @@
       "merge_base_sha": "934990da6947db3375a1dcdc364d60ddfec8effc",
       "exclusive_commits": "45/27",
       "note": "inventário de planejamento; a comparação histórica 39/27 é preservada como observação distinta",
-      "provenance": "declared"
+      "provenance": "declared",
+      "disposition": "context-only"
     }
   ]
 }

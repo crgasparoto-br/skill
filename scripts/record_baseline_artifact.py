@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Registra o artefato oficial da baseline baixado do run do GitHub Actions (#245).
+
+O run grava `baseline-identity.json` antes do upload, então o ID e o digest do artefato só
+existem depois que o upload termina. Este script lê o run e o artefato pela API oficial, confere
+que o HEAD do run é o material medido, calcula o sha256 de cada arquivo baixado, acrescenta
+`artifact` à identidade e grava `baseline-artifact.json`. O relatório canônico recusa identidade
+com artefato sem esse registro, e recusa o registro quando o JUnit lido não é o arquivo do run.
+
+Uso: `python scripts/record_baseline_artifact.py --run <id> --dir <diretório baixado>`.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+
+REPO = "crgasparoto-br/skill"
+ARTIFACT_NAME = "controller-baseline"
+FILES = ("junit.xml", "baseline.json", "baseline.md", "baseline-facts.json", "baseline-identity.json")
+
+
+def gh_api(path: str) -> dict:
+    result = subprocess.run(
+        ["gh", "api", f"repos/{REPO}/{path}"], check=False, capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        raise SystemExit(f"record-baseline-artifact: gh api {path} falhou: {result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
+def sha256_file(path: Path) -> str:
+    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", type=int, required=True, help="ID do run que produziu o artefato")
+    parser.add_argument("--dir", required=True, help="diretório com os arquivos baixados")
+    parser.add_argument("--output", default="baseline-artifact.json")
+    args = parser.parse_args()
+    directory = Path(args.dir).resolve()
+    run = gh_api(f"actions/runs/{args.run}")
+    artifacts = gh_api(f"actions/runs/{args.run}/artifacts")["artifacts"]
+    matches = [item for item in artifacts if item.get("name") == ARTIFACT_NAME and not item.get("expired")]
+    if len(matches) != 1:
+        raise SystemExit(f"record-baseline-artifact: esperado um artefato {ARTIFACT_NAME}, encontrado {len(matches)}")
+    artifact = matches[0]
+    identity_path = directory / "baseline-identity.json"
+    identity = json.loads(identity_path.read_text(encoding="utf-8"))
+    if run.get("head_sha") != identity.get("subject_sha"):
+        raise SystemExit("record-baseline-artifact: HEAD do run difere do material da identidade")
+    if not str(artifact.get("digest", "")).startswith("sha256:"):
+        raise SystemExit("record-baseline-artifact: artefato sem digest sha256 na API")
+    files = {}
+    for name in FILES:
+        path = directory / name
+        if not path.is_file():
+            raise SystemExit(f"record-baseline-artifact: arquivo ausente no download: {name}")
+        files[name] = sha256_file(path)
+    record = {
+        "schema_version": 1,
+        "source": f"gh api actions/runs/{args.run} e actions/runs/{args.run}/artifacts",
+        "run_id": run["id"],
+        "attempt": run.get("run_attempt", 1),
+        "head_sha": run["head_sha"],
+        "artifact": {"id": artifact["id"], "digest": artifact["digest"], "size_in_bytes": artifact.get("size_in_bytes")},
+        "files": files,
+    }
+    identity["artifact"] = {"id": artifact["id"], "digest": artifact["digest"]}
+    identity_path.write_text(json.dumps(identity, indent=2) + "\n", encoding="utf-8")
+    Path(args.output).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(args.output)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

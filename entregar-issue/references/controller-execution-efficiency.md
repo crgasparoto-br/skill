@@ -103,21 +103,15 @@ Depois de existir material head congelado e localmente pronto, nao retornar enqu
 
 ## Baseline reproduzivel
 
-Medir antes de otimizar com `scripts/report_controller_baseline.py`. A entrada e a identidade JSON do material (coorte, `subject_sha`/`tree_sha`, base, comando, ambiente, `provenance` e, quando houver, run/attempt/job/artefato), o JUnit oficial e, opcionalmente, o recibo `test-execution-facts`; a saida e um JSON deterministico e um diagnostico Markdown.
-
-O relatorio mede bytes de control planes e referencias contra o orcamento efetivo, casos e tempos por modulo e hotspot, a relacao entre tempo de parede e soma dos casos, e as invocacoes diretas e indiretas de pytest declaradas nos workflows. 
-Cenarios deterministicos de fluxo normal, remediacao, retomada e limite entram como fixture declarada e distinguem passo material, repeticao evitavel, retomada, espera obrigatoria e limite atingido. 
-Recusa identidade divergente do checkout, digest de artefato stale, ID de caso repetido, totais declarados que nao fecham, coorte misturada, cenario de outro material e execucao sem sucesso.
-
-O relatorio nao autentica a execucao nem converte bytes em tokens: `provenance` distingue fixture de observacao, `runner` distingue GitHub-hosted de execucao local e metrica ausente permanece `UNKNOWN` com o motivo. Ele nao aprova, nao publica parecer e nao substitui a auditoria independente.
+Medir antes de otimizar com `scripts/report_controller_baseline.py`. A entrada e a identidade JSON do material (coorte, `subject_sha`/`tree_sha`, base, comando, ambiente, `provenance` e, quando houver, run/attempt/job/artefato), o JUnit oficial e, opcionalmente, o recibo `test-execution-facts`; a saida e um JSON deterministico e um diagnostico Markdown. O relatorio mede bytes de control planes e referencias contra o orcamento efetivo, casos e tempos por modulo e hotspot, a relacao entre tempo de parede e soma dos casos e as invocacoes diretas e indiretas de pytest declaradas nos workflows. O relatorio nao autentica a execucao nem converte bytes em tokens: `provenance` distingue fixture de observacao, `runner` distingue GitHub-hosted de execucao local e metrica ausente permanece `UNKNOWN`. Ele nao aprova, nao publica parecer nem substitui a auditoria independente.
 
 ### Entradas versionadas
 
-As entradas declaradas ficam em `references/` e são lidas por caminho, não presumidas: `controller-baseline-history.json` registra as observações históricas (runs 46415950120, 46339077927 e 46252397976, JUnit da PR #234 e o snapshot develop/main de 30/11) como índice declarado, nunca como coorte medida. `controller-baseline-g0.json` é o registro somente leitura da #119 com SHAs e árvores de develop/main, rulesets com visibilidade de bypass, ausência de proteção clássica, configuração e disparo de cada workflow, checks obrigatórios por ruleset, runs observados com attempt e proveniência da coleta.
+As entradas declaradas ficam em `references/` e são lidas por caminho, não presumidas: `controller-baseline-history.json` registra as observações históricas (três runs, JUnit da PR #234 e o snapshot develop/main de 30/11) como índice declarado, nunca como coorte medida. `controller-baseline-g0.json` é o registro somente leitura da #119 com SHAs e árvores de develop/main, rulesets com visibilidade de bypass, disparo de cada workflow, checks obrigatórios, runs com attempt e proveniência da coleta.
 
-`controller-baseline-controls.json` mapeia área, teste, risco e oráculo da #112. `controller-baseline-workflow-map.json` declara propósito, ownership e gate dos workflows que executam pytest. `controller-baseline-flows.json` é a fixture de modelo dos cenários normal, remediação, retomada e limite, sem `subject_sha` de propósito para não envelhecer a cada commit. `controller-baseline-budgets.json` declara orçamento por fase e ownership (bytes, casos ou segundos) com a medida que o alimenta, e `controller-baseline-reconciliation.json` reconcilia a baseline com as issues #112 (governança de testes), #179 (falso positivo de path fidelity) e #241 (pré-validação de pacote, JUnit e matriz antes da auditoria).
+`controller-baseline-controls.json` mapeia área, teste, risco e oráculo da #112, e `controller-baseline-hotspots.json` classifica o risco dos hotspots medidos (obrigatório mantido, desperdício candidato, sem regra fica UNKNOWN). `controller-baseline-cohorts.json` declara a coorte medida e os checkpoints pendentes de #246, #247 e G5, cada um com disposição própria. `controller-baseline-workflow-map.json` declara propósito, ownership e gate dos workflows que executam pytest. `controller-baseline-flows.json` é a fixture de modelo dos cenários normal, remediação, retomada e limite, sem `subject_sha` de propósito para não envelhecer a cada commit. `controller-baseline-budgets.json` declara orçamento por fase e ownership (bytes, casos ou segundos) com a medida que o alimenta, e `controller-baseline-reconciliation.json` reconcilia a baseline com as issues #112 (governança de testes), #179 (falso positivo de path fidelity) e #241 (pré-validação de pacote, JUnit e matriz antes da auditoria).
 
-Sem arquivo, cada seção correspondente vira `UNKNOWN` com motivo, e o registro G0 nunca é reconstruído. O histórico declarado não é benchmark, não substitui a baseline e não autoriza atribuir métrica histórica a SHA novo. A fixture de fluxo é modelo declarado, não sessão real; os cenários classificam passo material, repetição evitável, retomada, espera obrigatória e limite atingido.
+Sem arquivo, cada seção correspondente vira `UNKNOWN` com motivo, e o registro G0 nunca é reconstruído. O histórico declarado não é benchmark, não substitui a baseline e não autoriza atribuir métrica histórica a SHA novo; a fixture de fluxo é modelo declarado, não sessão real.
 
 ### Orçamentos e candidatos
 
@@ -129,16 +123,33 @@ O relatório recusa identidade sem campo obrigatório, checkout divergente, JUni
 
 Execução `github-hosted` exige o recibo de fatos com run/attempt e o SHA medido gravado dentro do próprio JUnit (`skill.subject_sha`/`skill.tree_sha`): um recibo escrito à mão não reaproveita o XML de outro commit. Execução local confere `os` e `python` declarados contra o runtime. O merge preview é registrado quando declarado e permanece `UNKNOWN` quando ausente, sem presumir equivalência entre HEAD e merge SHA. Um baseline gravado em commit posterior ao material é aceito como `stored-record` somente quando o commit medido é ancestral do checkout e a árvore declarada é a árvore desse commit.
 
-Quando a identidade declara `head_sha` e `merge_preview_sha`, o relatório registra se o merge preview diverge do material lido, se o HEAD diverge do merge e se as árvores resolvidas no checkout são iguais; árvore não resolvida fica `UNKNOWN`. O total declarado acima dos casos lidos sem recibo próprio de subtestes vira `declared-tests-above-cases` com a diferença, e não é somado nem omitido. Módulo sem nenhum tempo por caso fica com segundos e participação `UNKNOWN`, nunca `0.0`.
+Quando a identidade declara `head_sha` e `merge_preview_sha`, o relatório registra a divergência entre merge preview, material e HEAD e a igualdade das árvores resolvidas; árvore não resolvida fica `UNKNOWN`. Módulo sem nenhum tempo por caso fica com segundos e participação `UNKNOWN`, nunca `0.0`.
 
 ### Caminho em GitHub Actions
 
 O script de CI `measure_controller_baseline_ci.py` (raiz do repositório, fora do pacote da skill) sempre executa a suíte, mede o tempo de parede com relógio monotônico, grava o SHA/tree medidos dentro do JUnit e registra o código de saída observado no recibo de fatos: a execução não é declarada bem-sucedida por presunção. A identidade vem do run (`GITHUB_SHA` como material lido, `GITHUB_EVENT_PATH` como HEAD da PR e merge preview quando difere, árvore e base resolvidas), o ambiente é o runtime observado e o recibo remoto exige subject_sha, digest do JUnit e exit_code.
 
-A medição roda no workflow próprio `.github/workflows/controller-baseline.yml` (passo "Run skill tests and measure controller baseline"), e não no workflow de validação: o workflow obrigatório "Structure and tests" não pode ser alterado pela PR que ele mesmo valida, e o pacote de auditoria recusa essa alteração. O workflow é `workflow_dispatch` com concurrency, para não reexecutar a suíte em cada push ao lado do validate.yml, e publica `baseline.json`, `baseline.md`, `junit.xml`, `baseline-facts.json` e `baseline-identity.json` como artefato do SHA medido, com retenção de 90 dias; a suíte roda dentro da medição para que o mesmo processo observe tempo e código de saída. O comando de medição é documentado em bloco próprio, fora da sequência do `validate.yml`, e o validador de classificação confere os dois workflows e a paridade dos dois blocos.
+A medição roda no workflow próprio `.github/workflows/controller-baseline.yml` (passo "Run skill tests and measure controller baseline"), e não no workflow de validação: o workflow obrigatório "Structure and tests" não pode ser alterado pela PR que ele mesmo valida, e o pacote de auditoria recusa essa alteração. O workflow é `workflow_dispatch` com concurrency e publica `baseline.json`, `baseline.md`, `junit.xml`, `baseline-facts.json` e `baseline-identity.json` como artefato do SHA medido, com retenção de 90 dias; a suíte roda dentro da medição para que o mesmo processo observe tempo e código de saída. O comando de medição é documentado em bloco próprio, e o validador de classificação confere a paridade dos dois blocos.
 
 ### Consumo canônico
 
-A baseline medida fica versionada na raiz (`baseline.json`, `baseline.md`, `junit.xml`, `baseline-identity.json`, `baseline-facts.json`). A reprodução local é `python entregar-issue/scripts/report_controller_baseline.py --root . --identity baseline-identity.json --junit junit.xml --facts baseline-facts.json` com as fixtures de `references/`; como o commit que grava a baseline é posterior ao material, o checkout é aceito como `stored-record` somente quando o SHA medido é ancestral e a árvore declarada confere.
+A baseline medida fica versionada na raiz (`baseline.json`, `baseline.md`, `junit.xml`, `baseline-identity.json`, `baseline-facts.json`, `baseline-artifact.json`) e é reproduzida com as fixtures de `references/`:
+
+```bash
+python entregar-issue/scripts/report_controller_baseline.py --root . \
+  --identity baseline-identity.json --junit junit.xml --facts baseline-facts.json \
+  --artifact-record baseline-artifact.json \
+  --workflow-map entregar-issue/references/controller-baseline-workflow-map.json \
+  --flows entregar-issue/references/controller-baseline-flows.json \
+  --g0 entregar-issue/references/controller-baseline-g0.json \
+  --history entregar-issue/references/controller-baseline-history.json \
+  --controls entregar-issue/references/controller-baseline-controls.json \
+  --budgets entregar-issue/references/controller-baseline-budgets.json \
+  --hotspots entregar-issue/references/controller-baseline-hotspots.json \
+  --cohorts entregar-issue/references/controller-baseline-cohorts.json \
+  --reconciliation entregar-issue/references/controller-baseline-reconciliation.json
+```
+
+Como o commit que grava a baseline é posterior ao material, o checkout é aceito como `stored-record` somente quando o SHA medido é ancestral e a árvore declarada confere. O `baseline-artifact.json` é produzido após o upload por `python scripts/record_baseline_artifact.py --run <id> --dir <download>`, que lê run e artefato pela API oficial, confere o HEAD do run, grava o digest do artefato e o sha256 de cada arquivo e acrescenta `artifact` à identidade. Identidade com artefato sem registro é recusada, e o registro é recusado quando o `junit.xml` lido não é o arquivo do run.
 
 `scripts/report_controller_efficiency.py --baseline baseline.json` consome o relatório sem recomputar nem declarar ganho, e preserva os KPIs existentes. A #247 seleciona otimizações por custo e risco a partir dessa saída; a #248 compara workload equivalente com a baseline preservada.

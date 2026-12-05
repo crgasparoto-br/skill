@@ -321,24 +321,58 @@ def classification_problems(path: Path, root: Path | None = None) -> list[str]:
     return problems
 
 
-def markdown_commands(path: Path, root: Path | None = None) -> list[str]:
-    """Comandos de validação que um documento declara em bloco de shell."""
+def markdown_blocks(path: Path, root: Path | None = None) -> list[list[str]]:
+    """Blocos de shell do documento, cada um com os comandos de validação que declara.
+
+    A comparação por bloco é o ponto: achatar todos os blocos aceitaria o comando de medição
+    dentro da sequência do `validate.yml`, que é exatamente o que a documentação promete evitar.
+    """
     root = root if root is not None else root_of(path)
     text, problems = read_text(path)
     if problems:
         return []
-    commands: list[str] = []
+    blocks: list[list[str]] = []
+    current: list[str] | None = None
     inside = False
     for line in text.splitlines():
         stripped = line.strip()
         if stripped.startswith("```"):
-            inside = (not inside) and stripped in SHELL_FENCES
+            if inside:
+                inside, current = False, None
+            else:
+                inside = stripped in SHELL_FENCES
+                if inside:
+                    current = []
+                    blocks.append(current)
             continue
-        if inside and stripped.startswith("python "):
+        if inside and current is not None and stripped.startswith("python "):
             normalized = normalize(stripped)
             if is_validation(normalized, root):
-                commands.append(normalized)
-    return commands
+                current.append(normalized)
+    return blocks
+
+
+def markdown_commands(path: Path, root: Path | None = None) -> list[str]:
+    """Comandos de validação do documento, na ordem dos blocos, para inspeção."""
+    return [command for block in markdown_blocks(path, root) for command in block]
+
+
+def block_parity_problems(ci: list[str], measurement: list[str], blocks: list[list[str]]) -> list[str]:
+    """A sequência do CI e a da medição ocupam blocos próprios e distintos."""
+    problems: list[str] = []
+    ci_indexes = [index for index, block in enumerate(blocks) if block == ci]
+    measurement_indexes = [index for index, block in enumerate(blocks) if block == measurement]
+    if len(ci_indexes) != 1:
+        problems.append(f"sequencia do validate.yml declarada em {len(ci_indexes)} blocos, esperado 1")
+    if len(measurement_indexes) != 1:
+        problems.append(f"sequencia de medicao declarada em {len(measurement_indexes)} blocos, esperado 1")
+    if ci_indexes and measurement_indexes and ci_indexes[0] == measurement_indexes[0]:
+        problems.append("medicao declarada dentro do bloco do validate.yml")
+    expected = ci + measurement
+    declared = [command for block in blocks for command in block]
+    if declared != expected:
+        problems.append("sequencia documentada diverge da executada pelos workflows de validacao e medicao")
+    return problems
 
 
 def validate_workflow_classification(root: Path) -> list[str]:
@@ -372,11 +406,8 @@ def validate_workflow_classification(root: Path) -> list[str]:
         if read_problems:
             problems.extend(f"{document}: {problem}" for problem in read_problems)
             continue
-        documented = markdown_commands(path, root)
-        if documented != expected:
-            problems.append(
-                f"{document}: sequencia documentada diverge da executada pelos workflows de validacao e medicao"
-            )
+        blocks = markdown_blocks(path, root)
+        problems.extend(f"{document}: {problem}" for problem in block_parity_problems(ci, measurement, blocks))
     if len(expected) != len(set(expected)):
         problems.append("workflow: sequencia documentada com passo duplicado")
     return problems

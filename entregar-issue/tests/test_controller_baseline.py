@@ -63,7 +63,7 @@ def identity(**changes):
         "base_sha": BASE,
         "command": "python -m pytest -q",
         "environment": {"runner": "local", **baseline.runtime_environment()},
-        "provenance": "observed",
+        "provenance": "fixture",
         "wall_seconds": 5.0,
     }
     value.update(changes)
@@ -277,7 +277,7 @@ jobs:
 
     def test_stale_artifact_digest_is_rejected(self):
         value = identity(artifact={"id": 7, "digest": "sha256:" + "0" * 64})
-        with self.assertRaisesRegex(ValueError, "artifact-digest-mismatch"):
+        with self.assertRaisesRegex(ValueError, "artifact-record: identidade com artefato exige registro"):
             self.report(value)
 
     def test_facts_from_another_head_are_rejected(self):
@@ -537,11 +537,16 @@ class Round3BindingTest(unittest.TestCase):
         self.assertIsNone(rows["publisher"]["seconds"])
 
     def test_workflow_rows_carry_material_isolation_authority_and_gate(self):
-        payload = self.report(mapping={
+        payload = self.report(identity(merge_preview_sha=SUBJECT), mapping={
             ".github/workflows/validate.yml": {"purpose": "official validation", "ownership": "validate", "gate": True, "material": "merge"},
         })
         row = payload["workflows"][0]
         self.assertEqual(row["material_sha"], SUBJECT)
+        self.assertEqual(row["material_source"], "merge")
+        without = self.report(mapping={
+            ".github/workflows/validate.yml": {"purpose": "official validation", "ownership": "validate", "gate": True, "material": "merge"},
+        })
+        self.assertEqual(without["workflows"][0]["material_sha"], "UNKNOWN")
         self.assertTrue(row["workflow_sha256"].startswith("sha256:"))
         self.assertEqual(row["isolation"]["runs_on"], "ubuntu-latest")
         self.assertFalse(row["isolation"]["container"])
@@ -691,7 +696,8 @@ jobs:
     def g0_payload(self, digest, captured_at="2030-01-01T00:00:00Z"):
         return {
             "schema_version": 1, "status": "observed", "captured_at": captured_at,
-            "source": "gh api", "identity": {"develop": {"sha": SUBJECT}},
+            "source": "gh api", "identity": {"develop": {"sha": SUBJECT, "tree": TREE},
+                                            "main": {"sha": BASE, "tree": TREE}},
             "availability": {"runs": "observed"},
             "workflows": {
                 "files": [{
@@ -733,3 +739,228 @@ class StoredBaselineTest(unittest.TestCase):
             self.assertEqual(binding["subject_sha"], subject)
             with self.assertRaisesRegex(ValueError, "tree declarada"):
                 baseline.checkout_binding(root, identity(subject_sha=subject, tree_sha="f" * 40))
+
+
+class Round5FailClosedTest(unittest.TestCase):
+    """Controles negativos da rodada 5: ausência nunca vira zero nem sucesso."""
+
+    def setUp(self) -> None:
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = build_root(Path(self.directory.name))
+
+    def junit_with_subject(self) -> None:
+        """JUnit de execução remota: o material medido viaja dentro do XML."""
+        properties = (
+            f'<properties><property name="skill.subject_sha" value="{SUBJECT}"/>'
+            f'<property name="skill.tree_sha" value="{TREE}"/></properties>'
+        )
+        (self.root / "junit.xml").write_text(JUNIT.replace('time="4.0">', f'time="4.0">{properties}'), encoding="utf-8")
+
+    def report(self, identity_value=None, *, facts=None, flows=None, hotspots=None, cohorts=None,
+               artifact=None, mapping=None):
+        record = json.loads(Path(artifact).read_text(encoding="utf-8")) if artifact is not None else None
+        return baseline.build_report(
+            self.root, identity_value or identity(), self.root / "junit.xml", facts,
+            self.root / "config" / "context-budget.json", mapping, flows,
+            hotspots=hotspots, cohorts=cohorts, artifact=record,
+        )
+
+    def test_observed_sample_without_facts_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "amostra observada exige recibo de fatos"):
+            self.report(identity(provenance="observed"))
+
+    def test_observed_sample_without_git_checkout_is_rejected(self):
+        facts = write_json(Path(self.directory.name) / "facts.json", {"exit_code": 0})
+        with self.assertRaisesRegex(ValueError, "checkout-unavailable"):
+            self.report(identity(provenance="observed"), facts=facts)
+
+    def test_fixture_without_git_checkout_is_unknown_not_verified(self):
+        payload = self.report()
+        self.assertEqual(payload["binding"]["checkout"]["status"], "unavailable")
+        self.assertIn("checkout: checkout sem repositório Git", payload["unknowns"])
+
+    def test_g0_all_unknown_jobs_never_produce_zero_seconds(self):
+        runs = {"observed": [{
+            "id": 1, "head_sha": SUBJECT, "event": "push", "conclusion": "success",
+            "jobs": [{"id": 2, "name": "a", "conclusion": "success"},
+                     {"id": 3, "name": "b", "started_at": "2030-01-01T00:00:05Z", "completed_at": "2030-01-01T00:00:01Z"}],
+        }]}
+        rows, seconds, status = baseline.g0_runs(runs)
+        self.assertIsNone(seconds)
+        self.assertEqual(status, "UNKNOWN")
+        self.assertEqual([job["duration_status"] for job in rows[0]["jobs"]], ["UNKNOWN", "clock-skew"])
+
+    def test_g0_skipped_job_is_not_counted(self):
+        runs = {"observed": [{
+            "id": 1, "head_sha": SUBJECT, "event": "push", "conclusion": "success",
+            "jobs": [{"id": 2, "name": "a", "conclusion": "success",
+                      "started_at": "2030-01-01T00:00:00Z", "completed_at": "2030-01-01T00:01:00Z"},
+                     {"id": 3, "name": "b", "conclusion": "skipped",
+                      "started_at": "2030-01-01T00:02:00Z", "completed_at": "2030-01-01T00:05:00Z"}],
+        }]}
+        rows, seconds, status = baseline.g0_runs(runs)
+        self.assertEqual(seconds, 60.0)
+        self.assertEqual(status, "observed")
+        self.assertEqual(rows[0]["jobs"][1]["duration_status"], "skipped")
+
+    def test_g0_empty_identity_is_rejected(self):
+        g0 = {"schema_version": 1, "status": "observed", "source": "x", "identity": {},
+              "availability": {}, "workflows": {"files": []}, "checks": {}, "runs": {}, "provenance": {}}
+        with self.assertRaisesRegex(ValueError, "identity não pode ser vazio"):
+            baseline.g0_record(g0)
+
+    def test_verify_mode_of_native_collector_is_not_a_suite_run(self):
+        self.assertIsNone(baseline.pytest_invocations(
+            "python -I trusted/scripts/run_main_evidence_tests.py --verify --evidence evidence"))
+        self.assertEqual(baseline.pytest_invocations(
+            "python -I trusted/scripts/run_main_evidence_tests.py --evidence evidence"),
+            ("indirect", "isolated-pytest-collector"))
+
+    def test_unknown_flow_event_is_reported_not_hidden(self):
+        flows = {"schema_version": 1, "scenarios": [
+            {"id": "limit", "events": [{"kind": "plan", "fingerprint": "a"}, {"kind": "mystery"}]},
+        ]}
+        payload = self.report(flows=flows)
+        scenario = payload["flows"]["scenarios"][0]
+        self.assertEqual(scenario["unknown_events"], [2])
+        self.assertIn("flow-unknown-event:limit:1", payload["unknowns"])
+        self.assertIn("Eventos desconhecidos", baseline.markdown(payload))
+
+    def test_trace_events_require_phase_cause_anchor_and_effect(self):
+        flows = {"schema_version": 1, "scenarios": [
+            {"id": "remediation", "events": [{"kind": "plan-deviation", "fingerprint": "a"}]},
+        ]}
+        with self.assertRaisesRegex(ValueError, "plan-deviation exige phase, cause, anchor, effect"):
+            self.report(flows=flows)
+
+    def test_flow_scenarios_classify_recurrence_and_routing_failure(self):
+        payload = self.report(flows={
+            "schema_version": 1,
+            "scenarios": [{"id": "limit", "events": [
+                {"kind": "re-read", "fingerprint": "a", "phase": "p", "cause": "c", "anchor": "a", "effect": "e"},
+                {"kind": "recurrence", "fingerprint": "a", "phase": "p", "cause": "c", "anchor": "a", "effect": "e"},
+                {"kind": "routing-failure", "fingerprint": "b", "phase": "p", "cause": "c", "anchor": "a", "effect": "e"},
+            ]}],
+        })
+        scenario = payload["flows"]["scenarios"][0]
+        self.assertEqual((scenario["re_read"], scenario["recurrence"], scenario["routing_failure"]), (1, 1, 1))
+        self.assertEqual(scenario["repeated_fingerprints"], ["a"])
+
+    def test_hotspots_receive_risk_and_unknown_is_not_removed(self):
+        risks = {"schema_version": 1, "rules": [
+            {"match": "test_param", "risk": "obligatory", "reason": "contrato"},
+        ]}
+        payload = self.report(hotspots=risks)
+        rows = {row["id"]: row for row in payload["hotspots"]["rows"]}
+        self.assertEqual(rows["tests.test_alpha::test_param[a]"]["risk"], "obligatory")
+        self.assertEqual(rows["tests.test_alpha::test_param[a]"]["action"], "keep")
+        self.assertEqual(rows["tests.test_alpha::test_ok"]["risk"], "UNKNOWN")
+        self.assertIn("hotspot-risk-unknown:tests.test_alpha::test_ok", payload["unknowns"])
+        self.assertIn("tests.test_alpha::test_ok", baseline.markdown(payload).replace("`", ""))
+
+    def test_hotspots_reject_invalid_risk_level(self):
+        with self.assertRaisesRegex(ValueError, "risk obrigatório/desperdício"):
+            self.report(hotspots={"schema_version": 1, "rules": [{"match": "x", "risk": "maybe", "reason": "r"}]})
+
+    def test_cohorts_must_declare_measured_material_and_checkpoints(self):
+        cohorts = {"schema_version": 1,
+                   "cohorts": [{"id": "engineering-baseline", "status": "measured", "material": "subject"}],
+                   "checkpoints": [
+                       {"after": "#246", "cohort": "post-246", "status": "pending", "reason": "r"},
+                       {"after": "#247", "cohort": "post-247", "status": "pending", "reason": "r"},
+                       {"after": "G5", "cohort": "post-g5", "status": "pending", "reason": "r"},
+                   ]}
+        with self.assertRaisesRegex(ValueError, "aponta coorte não declarada"):
+            self.report(cohorts=cohorts)
+        for missing in ("#246", "#247", "G5"):
+            incomplete = {**cohorts, "cohorts": cohorts["cohorts"] + [
+                {"id": "post-246", "status": "pending", "reason": "r"},
+                {"id": "post-247", "status": "pending", "reason": "r"},
+                {"id": "post-g5", "status": "pending", "reason": "r"},
+            ], "checkpoints": [item for item in cohorts["checkpoints"] if item["after"] != missing]}
+            with self.assertRaisesRegex(ValueError, "checkpoints de #246, #247 e G5"):
+                self.report(cohorts=incomplete)
+
+    def test_cohorts_mismatched_material_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "mediu outro material"):
+            baseline.cohorts_record({"schema_version": 1, "cohorts": [
+                {"id": "ci-baseline", "status": "measured", "material_sha": "d" * 40},
+            ], "checkpoints": []}, identity(cohort="ci-baseline"))
+
+    def test_cohorts_pending_are_unknowns(self):
+        payload = self.report(cohorts={"schema_version": 1,
+            "cohorts": [
+                {"id": "engineering-baseline", "status": "measured", "material": "subject"},
+                {"id": "post-246", "status": "pending", "reason": "r"},
+                {"id": "post-247", "status": "pending", "reason": "r"},
+                {"id": "post-g5", "status": "pending", "reason": "r"},
+            ],
+            "checkpoints": [
+                {"after": "#246", "cohort": "post-246", "status": "pending", "reason": "r"},
+                {"after": "#247", "cohort": "post-247", "status": "pending", "reason": "r"},
+                {"after": "G5", "cohort": "post-g5", "status": "pending", "reason": "r"},
+            ]})
+        self.assertIn("checkpoint-pending:#246", payload["unknowns"])
+        self.assertIn("## Coortes e checkpoints", baseline.markdown(payload))
+
+    def test_empty_controls_and_history_are_unknown(self):
+        self.assertEqual(baseline.controls_mapping({"schema_version": 1, "controls": []}, set())["status"], "UNKNOWN")
+        self.assertEqual(baseline.history_baseline({"schema_version": 1, "observations": []})["status"], "UNKNOWN")
+
+    def test_duplicate_control_and_history_ids_are_rejected(self):
+        control = {"area": "a", "test": "t", "risk": "r", "oracle": "o"}
+        with self.assertRaisesRegex(ValueError, "teste repetido"):
+            baseline.controls_mapping({"schema_version": 1, "controls": [control, control]}, set())
+        observation = {"id": "o", "source": "s", "provenance": "declared", "disposition": "context-only"}
+        with self.assertRaisesRegex(ValueError, "id repetido"):
+            baseline.history_baseline({"schema_version": 1, "observations": [observation, observation]})
+
+    def test_history_requires_individual_disposition(self):
+        with self.assertRaisesRegex(ValueError, "exige disposition"):
+            baseline.history_baseline({"schema_version": 1, "observations": [
+                {"id": "o", "source": "s", "provenance": "declared"},
+            ]})
+
+    def test_artifact_record_binds_run_and_junit(self):
+        self.junit_with_subject()
+        junit_digest = baseline.sha256((self.root / "junit.xml").read_bytes())
+        value = identity(environment={"runner": "github-hosted", "os": "linux-x86_64", "python": "3.12.3"},
+                         workflow={"run_id": 7, "attempt": 1},
+                         artifact={"id": 9, "digest": "sha256:" + "1" * 64})
+        facts = write_json(Path(self.directory.name) / "facts.json", {
+            "run_id": 7, "attempt": 1, "subject_sha": SUBJECT, "junit_sha256": junit_digest.removeprefix("sha256:"),
+            "exit_code": 0,
+        })
+        record = write_json(Path(self.directory.name) / "artifact.json", {
+            "schema_version": 1, "run_id": 7, "attempt": 1, "head_sha": SUBJECT,
+            "artifact": {"id": 9, "digest": "sha256:" + "1" * 64},
+            "files": {"junit.xml": junit_digest},
+        })
+        payload = self.report(value, facts=facts, artifact=record)
+        self.assertEqual(payload["binding"]["artifact"]["status"], "verified")
+        stale = write_json(Path(self.directory.name) / "stale.json", {
+            "schema_version": 1, "run_id": 7, "attempt": 1, "head_sha": SUBJECT,
+            "artifact": {"id": 9, "digest": "sha256:" + "1" * 64},
+            "files": {"junit.xml": "sha256:" + "0" * 64},
+        })
+        with self.assertRaisesRegex(ValueError, "junit.xml do artefato difere"):
+            self.report(value, facts=facts, artifact=stale)
+
+    def test_artifact_record_with_another_run_is_rejected(self):
+        self.junit_with_subject()
+        junit_digest = baseline.sha256((self.root / "junit.xml").read_bytes())
+        value = identity(environment={"runner": "github-hosted", "os": "linux-x86_64", "python": "3.12.3"},
+                         workflow={"run_id": 7, "attempt": 1},
+                         artifact={"id": 9, "digest": "sha256:" + "1" * 64})
+        facts = write_json(Path(self.directory.name) / "facts.json", {
+            "run_id": 7, "attempt": 1, "subject_sha": SUBJECT,
+            "junit_sha256": junit_digest.removeprefix("sha256:"), "exit_code": 0,
+        })
+        record = write_json(Path(self.directory.name) / "artifact.json", {
+            "schema_version": 1, "run_id": 8, "attempt": 1, "head_sha": SUBJECT,
+            "artifact": {"id": 9, "digest": "sha256:" + "1" * 64},
+            "files": {"junit.xml": junit_digest},
+        })
+        with self.assertRaisesRegex(ValueError, "run/attempt diverge"):
+            self.report(value, facts=facts, artifact=record)

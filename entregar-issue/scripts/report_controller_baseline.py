@@ -60,7 +60,18 @@ INDIRECT_RUNNERS = {
     # contém a palavra `pytest`, então sem esta declaração o coletor ficaria invisível.
     "measure_controller_baseline_ci.py": "measured-suite",
 }
-FLOW_KINDS = {"plan", "check", "suite", "publish", "wait", "reuse", "retry", "resume", "escalate", "collect", "limit"}
+# Argumentos que mudam o modo do coletor: `run_main_evidence_tests.py --verify` só lê recibos e
+# não executa pytest, então o passo não pode ser somado à suíte.
+INDIRECT_VERIFY_ONLY = {"run_main_evidence_tests.py": {"--verify"}}
+FLOW_KINDS = {
+    "plan", "check", "suite", "publish", "wait", "reuse", "retry", "resume", "escalate",
+    "collect", "limit", "re-read", "re-query", "plan-deviation", "routing-failure", "recurrence",
+}
+FLOW_TRACE_FIELDS = ("phase", "cause", "anchor", "effect")
+FLOW_TRACE_KINDS = {"re-read", "re-query", "plan-deviation", "routing-failure", "recurrence"}
+HISTORY_DISPOSITIONS = {"informs-budget", "superseded", "not-comparable", "context-only"}
+CHECKPOINTS = ("#246", "#247", "G5")
+RISK_LEVELS = {"obligatory", "waste"}
 MATERIAL_KINDS = {"plan", "check", "suite", "publish", "collect"}
 DEFAULT_RETRY_LIMIT = 3
 DECLARED_TOTALS = ("tests", "failures", "errors", "skipped")
@@ -468,6 +479,40 @@ def rank_hotspots(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(measured, key=lambda case: (-case["time"], case["id"]))[:HOTSPOT_LIMIT]
 
 
+def hotspot_report(suite: dict[str, Any], risks: dict[str, Any] | None) -> dict[str, Any]:
+    """Hotspot com contribuição observada e classificação de risco declarada.
+
+    O ranking sozinho não decide o que é obrigatório e o que é desperdício: cada caso recebe a
+    regra declarada que o alcança, e o que nenhuma regra alcança fica UNKNOWN em vez de ser
+    tratado como removível. A ação proposta é sempre conservadora: obrigatório é mantido,
+    desperdício é candidato e o resto não é removido por custo.
+    """
+    if risks is None:
+        return {"status": "UNKNOWN", "reason": "classificação de risco dos hotspots não fornecida", "rows": []}
+    if risks.get("schema_version") != 1 or not isinstance(risks.get("rules"), list) or not risks["rules"]:
+        raise ValueError("hotspots: schema_version 1 e rules são obrigatórios")
+    rules = []
+    for rule in risks["rules"]:
+        if not isinstance(rule, dict) or not non_empty(rule.get("match")) or rule.get("risk") not in RISK_LEVELS \
+                or not non_empty(rule.get("reason")):
+            raise ValueError("hotspots: cada regra exige match, risk obrigatório/desperdício e reason")
+        rules.append(rule)
+    modules = {row["module"]: row for row in suite["modules"]}
+    rows = []
+    for hotspot in suite["hotspots"]:
+        rule = next((item for item in rules if item["match"] in hotspot["id"]), None)
+        module = modules.get(hotspot["module"], {})
+        rows.append({
+            "id": hotspot["id"], "module": hotspot["module"], "seconds": hotspot["seconds"],
+            "share": module.get("share"),
+            "risk": rule["risk"] if rule else "UNKNOWN",
+            "reason": rule["reason"] if rule else "nenhuma regra declarada alcança o caso",
+            "action": {"obligatory": "keep", "waste": "candidate"}.get(rule["risk"], "UNKNOWN") if rule else "UNKNOWN",
+        })
+    return {"status": "declared", "rules": len(rules), "rows": rows,
+            "unclassified": [row["id"] for row in rows if row["risk"] == "UNKNOWN"]}
+
+
 def wall_comparison(wall: float | None, total: float | None) -> dict[str, Any]:
     if total is None:
         return {"status": "UNKNOWN", "reason": "soma de casos indisponível: nenhum caso traz tempo"}
@@ -518,12 +563,6 @@ def validate_facts(facts: dict[str, Any], identity: dict[str, Any], junit_digest
     return facts
 
 
-def junit_digest_binding(identity: dict[str, Any], digest: str) -> None:
-    artifact = identity.get("artifact")
-    if artifact is not None and artifact["digest"] != digest:
-        raise ValueError("artifact-digest-mismatch: o JUnit lido não é o artefato declarado")
-
-
 def pytest_invocations(run: str) -> tuple[str, str] | None:
     if re.search(r"(?:^|[\s;&|'\"=])pytest(?:\s|$|['\"])", run) or re.search(r"-m\s+pytest(?:\s|$|['\"])", run):
         return "direct", "pytest"
@@ -531,10 +570,16 @@ def pytest_invocations(run: str) -> tuple[str, str] | None:
         # O script precisa ser o alvo do `python`, não um caminho lido por `-c` ou citado em
         # argumento: ler IMAGE/TEST_COMMAND não executa a suíte e não é invocação indireta.
         target = re.compile(
-            rf"(?:^|[\s;&|])python3?(?:\s+-[A-Za-z]+)*\s+\S*{re.escape(script)}(?:\s|$|['\"])"
+            rf"(?:^|[\s;&|])python3?(?:\s+-[A-Za-z]+)*\s+\S*{re.escape(script)}(?=[\s;&|'\"]|$)"
         )
-        if target.search(run) and not re.search(r"python3?\s+(?:-\S+\s+)*-c\s", run):
-            return "indirect", runner
+        match = target.search(run)
+        if match is None or re.search(r"python3?\s+(?:-\S+\s+)*-c\s", run):
+            continue
+        arguments = set(re.split(r"[\s;&|]+", run[match.end():].strip()))
+        if arguments & INDIRECT_VERIFY_ONLY.get(script, set()):
+            # `--verify` apenas confere recibos gravados; não é uma segunda execução da suíte.
+            continue
+        return "indirect", runner
     return None
 
 
@@ -548,16 +593,25 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("flows: retry_limit deve ser inteiro positivo")
     counts: dict[str, int] = {}
     last: dict[str, str | None] = {}
+    seen: dict[str, int] = {}
+    unknown_events: list[int] = []
 
     def bump(key: str) -> None:
         counts[key] = counts.get(key, 0) + 1
 
-    for event in events:
+    for index, event in enumerate(events, start=1):
         if not isinstance(event, dict) or event.get("kind") not in FLOW_KINDS:
             bump("unknown-event")
+            # Evento fora da taxonomia não desaparece: o índice fica registrado e o cenário
+            # passa a ter lacuna declarada, em vez de o relatório fingir que não houve evento.
+            unknown_events.append(index)
             continue
         kind = event["kind"]
         fingerprint = event.get("fingerprint")
+        if kind in FLOW_TRACE_KINDS:
+            missing = [field for field in FLOW_TRACE_FIELDS if not non_empty(event.get(field))]
+            if missing:
+                raise ValueError(f"flows: {kind} exige {', '.join(missing)}")
         if kind == "retry":
             attempt = event.get("attempt")
             if attempt is not None and (not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1):
@@ -578,7 +632,10 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
             bump("limit-reached")
         else:
             bump(kind)
+        if fingerprint is not None:
+            seen[fingerprint] = seen.get(fingerprint, 0) + 1
         last[kind] = fingerprint
+    repeated = sorted(key for key, count in seen.items() if count > 1)
     return {
         "id": scenario["id"],
         "events": len(events),
@@ -589,6 +646,13 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
         "required_wait": counts.get("required-wait", 0),
         "reuse": counts.get("reuse", 0),
         "limit_reached": counts.get("limit-reached", 0),
+        "re_read": counts.get("re-read", 0),
+        "re_query": counts.get("re-query", 0),
+        "plan_deviation": counts.get("plan-deviation", 0),
+        "routing_failure": counts.get("routing-failure", 0),
+        "recurrence": counts.get("recurrence", 0),
+        "repeated_fingerprints": repeated,
+        "unknown_events": unknown_events,
     }
 
 
@@ -682,9 +746,11 @@ def enrich_workflow_rows(rows: list[dict[str, Any]], data: dict[str, Any], raw: 
     # evidência um material que ela não executou.
     mode = purpose.get("material") if purpose else None
     if identity is not None and mode == "head":
-        material, source = identity.get("head_sha") or identity["subject_sha"], "head"
+        material, source = identity.get("head_sha") or "UNKNOWN", "head"
     elif identity is not None and mode == "merge":
-        material, source = identity["subject_sha"], "merge"
+        # `pull_request` executa o commit de merge; o SHA do merge preview é o material lido.
+        # Sem ele declarado, o subject (checkout) não prova qual material o evento executou.
+        material, source = (merge_preview, "merge") if merge_preview else ("UNKNOWN", "UNKNOWN")
     else:
         material, source = "UNKNOWN", "UNKNOWN"
     for row in rows:
@@ -823,11 +889,12 @@ def g0_workflows(root: Path | None, workflows: dict[str, Any]) -> tuple[list[dic
     return verified, dispatch
 
 
-def g0_runs(runs: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None]:
-    """Runs e jobs observados; a soma dos jobs é o custo acumulado medido, não estimado."""
+def g0_runs(runs: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None, str]:
+    """Runs e jobs observados; a soma só existe quando todos os jobs têm duração observada."""
     observed = runs["observed"]
     rows: list[dict[str, Any]] = []
-    total = 0
+    total = 0.0
+    complete = True
     for run in observed:
         if not isinstance(run, dict) or not positive_int(run.get("id")) or not SHA.fullmatch(str(run.get("head_sha", ""))):
             raise ValueError("g0: cada run exige id positivo e head_sha de 40 hex")
@@ -845,18 +912,27 @@ def g0_runs(runs: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None]:
             if not non_empty(started) or not non_empty(completed):
                 # Job histórico sem um dos marcos: a duração fica UNKNOWN, nunca zero.
                 job_rows.append({**job, "duration_seconds": None, "duration_status": "UNKNOWN"})
+                complete = False
                 continue
             start_at = parse_timestamp(started, "job.started_at")
             end_at = parse_timestamp(completed, "job.completed_at")
             if end_at < start_at:
                 # Relógio do runner inconsistente: registra o estado, não inventa duração.
                 job_rows.append({**job, "duration_seconds": None, "duration_status": "clock-skew"})
+                complete = False
+                continue
+            if job.get("conclusion") == "skipped":
+                # Job pulado não consumiu runner: contá-lo somaria tempo que não existiu.
+                job_rows.append({**job, "duration_seconds": None, "duration_status": "skipped"})
                 continue
             duration = round(end_at - start_at, 3)
             total += duration
             job_rows.append({**job, "duration_seconds": duration, "duration_status": "observed"})
         rows.append({**run, "jobs": job_rows})
-    return rows, (round(total, 3) if rows else None)
+    # Um único job sem duração torna a soma parcial; publicar a soma parcial como custo acumulado
+    # seria uma métrica fabricada, então o total fica UNKNOWN com o estado explícito.
+    status = "observed" if rows and complete else "UNKNOWN"
+    return rows, (round(total, 3) if status == "observed" else None), status
 
 
 def g0_record(g0: dict[str, Any] | None, root: Path | None = None,
@@ -874,15 +950,23 @@ def g0_record(g0: dict[str, Any] | None, root: Path | None = None,
         if not non_empty(g0.get("reason")):
             raise ValueError("g0: UNKNOWN exige motivo")
         return {**g0, "read_only": True}
-    return {**g0_observed(g0, root, identity), "read_only": True}
+    return {**g0_observed(g0, root), "read_only": True}
 
 
-def g0_observed(g0: dict[str, Any], root: Path | None,
-                identity: dict[str, Any] | None) -> dict[str, Any]:
+def g0_observed(g0: dict[str, Any], root: Path | None) -> dict[str, Any]:
     """Parte observada do G0: campos obrigatórios, hashes, checks, runs e captura."""
     for key in ("source", "identity", "availability", "workflows", "checks", "runs", "provenance"):
         if key not in g0:
             raise ValueError(f"g0: campo ausente: {key}")
+    identity = g0.get("identity")
+    if not isinstance(identity, dict) or not identity:
+        # `identity={}` aceitaria uma coorte sem nenhuma identidade declarada.
+        raise ValueError("g0: identity não pode ser vazio")
+    for branch in ("develop", "main"):
+        item = identity.get(branch)
+        if not isinstance(item, dict) or not SHA.fullmatch(str(item.get("sha", ""))) \
+                or not SHA.fullmatch(str(item.get("tree", ""))):
+            raise ValueError(f"g0: identity.{branch} exige sha e tree de 40 hex")
     workflows = g0["workflows"]
     if not isinstance(workflows, dict) or not isinstance(workflows.get("files"), list) or not workflows["files"]:
         raise ValueError("g0: workflows.files é obrigatório")
@@ -904,13 +988,14 @@ def g0_observed(g0: dict[str, Any], root: Path | None,
     runs = g0["runs"]
     if not isinstance(runs, dict) or not isinstance(runs.get("observed"), list):
         raise ValueError("g0: runs.observed é obrigatório")
-    run_rows, job_seconds = g0_runs(runs)
+    run_rows, job_seconds, job_status = g0_runs(runs)
     if not isinstance(g0["provenance"], dict) or not non_empty(g0["provenance"].get("captured_by")):
         raise ValueError("g0: provenance.captured_by é obrigatório")
     return {
         **g0,
         "workflows": {**workflows, "files": verified},
-        "runs": {**runs, "observed": run_rows, "accumulated_job_seconds": job_seconds},
+        "runs": {**runs, "observed": run_rows, "accumulated_job_seconds": job_seconds,
+                 "job_seconds_status": job_status},
         "captured_at_check": g0_capture_check(g0, root, verified),
     }
 
@@ -933,12 +1018,23 @@ def history_baseline(history: dict[str, Any] | None) -> dict[str, Any]:
         return {"status": "UNKNOWN", "reason": "histórico declarado não fornecido", "observations": []}
     if history.get("schema_version") != 1 or not isinstance(history.get("observations"), list):
         raise ValueError("history: schema_version 1 e observations são obrigatórios")
+    if not history["observations"]:
+        # Lista vazia não é um histórico declarado: a ausência vira UNKNOWN, não sucesso.
+        return {"status": "UNKNOWN", "reason": "histórico declarado sem observações", "observations": []}
     rows = []
+    ids: set[str] = set()
     for item in history["observations"]:
         if not isinstance(item, dict) or not non_empty(item.get("id")) or not non_empty(item.get("source")):
             raise ValueError("history: observação exige id e source")
+        if item["id"] in ids:
+            raise ValueError(f"history: id repetido: {item['id']}")
+        ids.add(item["id"])
         if item.get("provenance") != "declared":
             raise ValueError("history: observação histórica não pode se declarar observed")
+        if item.get("disposition") not in HISTORY_DISPOSITIONS:
+            # Cada observação precisa de disposição individual: informa orçamento, foi superada,
+            # não é comparável ou serve só de contexto. Sem isso, a #248 não sabe o que usar.
+            raise ValueError(f"history: {item['id']} exige disposition em {sorted(HISTORY_DISPOSITIONS)}")
         rows.append(item)
     return {"status": "declared", "reason": "índice histórico, não benchmark nem coorte medida", "observations": rows}
 
@@ -949,12 +1045,20 @@ def controls_mapping(controls: dict[str, Any] | None, passed: set[str]) -> dict[
         return {"status": "UNKNOWN", "reason": "mapeamento teste/risco/oráculo da #112 não fornecido"}
     if controls.get("schema_version") != 1 or not isinstance(controls.get("controls"), list):
         raise ValueError("controls: schema_version 1 e controls são obrigatórios")
+    if not controls["controls"]:
+        # Zero controles não é cobertura completa; é ausência de mapeamento.
+        return {"status": "UNKNOWN", "reason": "mapeamento declarado sem controles", "controls": []}
     rows = []
+    tests: set[str] = set()
     for item in controls["controls"]:
         if not isinstance(item, dict) or not all(non_empty(item.get(key)) for key in ("area", "test", "risk", "oracle")):
             raise ValueError("controls: cada controle exige area, test, risk e oracle")
+        if item["test"] in tests:
+            raise ValueError(f"controls: teste repetido somaria o mesmo controle duas vezes: {item['test']}")
+        tests.add(item["test"])
         rows.append({**item, "test_executed": item["test"] in passed})
-    return {"status": "declared", "controls": rows}
+    return {"status": "declared", "controls": rows,
+            "not_executed": sorted(row["test"] for row in rows if not row["test_executed"])}
 
 
 def budget_consumption(measure: str, context: dict[str, Any], suite: dict[str, Any]) -> int | float | None:
@@ -1042,6 +1146,96 @@ def reconciliation_record(recon: dict[str, Any] | None) -> dict[str, Any]:
     return {"status": "declared", "entries": entries}
 
 
+def cohorts_record(cohorts: dict[str, Any] | None, identity: dict[str, Any]) -> dict[str, Any]:
+    """Coortes e checkpoints por intervenção, distintos da coorte medida.
+
+    A baseline de engenharia é uma coorte; pré-migração G0, pós-cutover/pré-G5 e os checkpoints
+    após #246, #247 e G5 são coortes próprias. Checkpoint sem amostra fica `pending` com motivo:
+    ausência não vira zero nem é preenchida por reexecução.
+    """
+    if cohorts is None:
+        return {"status": "UNKNOWN", "reason": "coortes e checkpoints não declarados", "cohorts": [], "checkpoints": []}
+    if cohorts.get("schema_version") != 1 or not isinstance(cohorts.get("cohorts"), list) or not cohorts["cohorts"]:
+        raise ValueError("cohorts: schema_version 1 e cohorts são obrigatórios")
+    rows = []
+    ids: set[str] = set()
+    for item in cohorts["cohorts"]:
+        if not isinstance(item, dict) or not COHORT.fullmatch(str(item.get("id", ""))):
+            raise ValueError("cohorts: cada coorte exige id estável")
+        if item["id"] in ids:
+            raise ValueError(f"cohorts: id repetido: {item['id']}")
+        ids.add(item["id"])
+        if item.get("status") not in {"measured", "pending"}:
+            raise ValueError(f"cohorts: status inválido em {item['id']}")
+        material = item.get("material_sha")
+        if item["status"] == "measured" and item.get("material") == "subject":
+            # A fixture versionada não carrega o SHA do commit; o token resolve para o material
+            # da identidade e é conferido contra ele, sem congelar um SHA no arquivo.
+            material = identity["subject_sha"]
+        if item["status"] == "measured" and material != identity["subject_sha"]:
+            # Uma coorte medida com outro material não pode ser somada a esta baseline.
+            raise ValueError(f"cohorts: {item['id']} mediu outro material")
+        if item["status"] == "pending" and not non_empty(item.get("reason")):
+            raise ValueError(f"cohorts: {item['id']} pendente exige motivo")
+        rows.append({**item, "material_sha": material})
+    if identity["cohort"] not in ids:
+        raise ValueError(f"cohorts: a coorte medida {identity['cohort']} precisa estar declarada")
+    checkpoints = cohorts.get("checkpoints")
+    if not isinstance(checkpoints, list):
+        raise ValueError("cohorts: checkpoints são obrigatórios")
+    points = []
+    after: set[str] = set()
+    for item in checkpoints:
+        if not isinstance(item, dict) or item.get("after") not in CHECKPOINTS or not COHORT.fullmatch(str(item.get("cohort", ""))):
+            raise ValueError(f"cohorts: checkpoint exige after em {CHECKPOINTS} e coorte")
+        if item["after"] in after:
+            raise ValueError(f"cohorts: checkpoint repetido: {item['after']}")
+        after.add(item["after"])
+        if item.get("status") not in {"observed", "pending"}:
+            raise ValueError(f"cohorts: status inválido no checkpoint {item['after']}")
+        if item["status"] == "pending" and not non_empty(item.get("reason")):
+            raise ValueError(f"cohorts: checkpoint {item['after']} pendente exige motivo")
+        if item["cohort"] not in ids:
+            raise ValueError(f"cohorts: checkpoint {item['after']} aponta coorte não declarada")
+        points.append(item)
+    if after != set(CHECKPOINTS):
+        raise ValueError("cohorts: checkpoints de #246, #247 e G5 são obrigatórios")
+    return {"status": "declared", "cohorts": rows, "checkpoints": points}
+
+
+def artifact_record(record: dict[str, Any] | None, identity: dict[str, Any], junit_digest: str) -> dict[str, Any]:
+    """Amarra run, artefato oficial e JUnit quando a baseline é um registro armazenado.
+
+    A identidade gravada no run não conhece o ID do artefato: ele só existe depois do upload.
+    O registro é produzido por `scripts/record_baseline_artifact.py` a partir da API oficial e
+    prova que o JUnit lido é o arquivo do artefato do run declarado, não um XML qualquer.
+    """
+    artifact = identity.get("artifact")
+    if artifact is None:
+        if record is not None:
+            raise ValueError("artifact-record: registro sem artefato declarado na identidade")
+        return {"status": "UNKNOWN", "reason": "identidade sem artefato oficial; vínculo JUnit/run não provado"}
+    validate_artifact(artifact)
+    if record is None:
+        raise ValueError("artifact-record: identidade com artefato exige registro da API")
+    if record.get("schema_version") != 1 or not positive_int(record.get("run_id")):
+        raise ValueError("artifact-record: schema_version 1 e run_id são obrigatórios")
+    workflow = identity.get("workflow") or {}
+    if record["run_id"] != workflow.get("run_id") or record.get("attempt", 1) != workflow.get("attempt", 1):
+        raise ValueError("artifact-record: run/attempt diverge do workflow declarado")
+    if record.get("head_sha") != identity["subject_sha"]:
+        raise ValueError("artifact-record: head_sha diverge do material medido")
+    artifact_data = record.get("artifact")
+    if not isinstance(artifact_data, dict) or artifact_data.get("id") != artifact["id"] \
+            or artifact_data.get("digest") != artifact["digest"]:
+        raise ValueError("artifact-record: artefato diverge da identidade")
+    files = record.get("files")
+    if not isinstance(files, dict) or files.get("junit.xml") != junit_digest:
+        raise ValueError("artifact-record: junit.xml do artefato difere dos bytes lidos")
+    return {"status": "verified", "artifact_id": artifact["id"], "run_id": record["run_id"],
+            "head_sha": record["head_sha"], "files": files}
+
+
 def declared_discrepancy(suite: dict[str, Any]) -> dict[str, Any]:
     """Diferença entre total declarado e casos lidos é registrada, não somada nem omitida."""
     declared = suite["declared_tests"]
@@ -1058,13 +1252,16 @@ def declared_discrepancy(suite: dict[str, Any]) -> dict[str, Any]:
             "reason": "total declarado excede os casos lidos sem recibo próprio de subtestes"}
 
 
-def suite_binding(junit: Path, identity: dict[str, Any], facts: Path | None) -> tuple[str, dict[str, Any], set[str], dict[str, Any] | None, dict[str, Any]]:
+def suite_binding(junit: Path, identity: dict[str, Any], facts: Path | None,
+                  artifact: dict[str, Any] | None = None) -> tuple[str, dict[str, Any], set[str], dict[str, Any] | None, dict[str, Any], dict[str, Any]]:
     """JUnit, recibo de fatos e comparação de parede em um único passo verificável."""
     raw = read_bounded(junit)
     digest = sha256(raw)
-    junit_digest_binding(identity, digest)
-    if identity["environment"]["runner"] == "github-hosted" and facts is None:
-        raise ValueError("facts-identity-mismatch: runner GitHub-hosted exige recibo de fatos para amarrar o JUnit ao run")
+    if facts is None and (identity["provenance"] == "observed" or identity["environment"]["runner"] == "github-hosted"):
+        # Amostra observada sem recibo: não há código de saída, digest nem SHA medido para amarrar
+        # a execução, então o relatório recusaria a métrica em vez de publicá-la.
+        raise ValueError("facts-identity-mismatch: amostra observada exige recibo de fatos")
+    artifact_binding = artifact_record(artifact, identity, digest)
     facts_data = None
     if facts is not None:
         facts_data = validate_facts(strict_object(read_bounded(facts), facts.as_posix()), identity, digest)
@@ -1087,7 +1284,7 @@ def suite_binding(junit: Path, identity: dict[str, Any], facts: Path | None) -> 
     wall = identity.get("wall_seconds")
     if wall is None and facts_data is not None:
         wall = facts_data.get("pytest_seconds")
-    return digest, suite, passed_ids, facts_data, wall_comparison(wall, suite["sum_case_seconds"])
+    return digest, suite, passed_ids, facts_data, wall_comparison(wall, suite["sum_case_seconds"]), artifact_binding
 
 
 def suite_unknowns(suite: dict[str, Any], comparison: dict[str, Any], discrepancy: dict[str, Any],
@@ -1129,6 +1326,9 @@ def declared_unknowns(workflows: list[dict[str, Any]], mcp: dict[str, Any], g0: 
             )
     unknowns.extend(f"reconciliation:#{entry['issue']}:{entry['status']}"
                     for entry in recon["entries"] if entry["status"] in {"partial", "deferred"})
+    if g0["status"] == "observed" and g0["runs"].get("job_seconds_status") != "observed":
+        # Um job sem duração invalida a soma: o custo acumulado permanece UNKNOWN, não parcial.
+        unknowns.append("g0: accumulated_job_seconds UNKNOWN (job sem duração observada)")
     return unknowns
 
 
@@ -1136,10 +1336,16 @@ def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path 
                  context_config: Path, workflow_map: dict[str, Any] | None,
                  flows: dict[str, Any] | None = None, g0: dict[str, Any] | None = None,
                  history: dict[str, Any] | None = None, controls: dict[str, Any] | None = None,
-                 budgets: dict[str, Any] | None = None, recon: dict[str, Any] | None = None) -> dict[str, Any]:
+                 budgets: dict[str, Any] | None = None, recon: dict[str, Any] | None = None,
+                 hotspots: dict[str, Any] | None = None, cohorts: dict[str, Any] | None = None,
+                 artifact: dict[str, Any] | None = None) -> dict[str, Any]:
     validate_identity(identity)
     environment = environment_binding(identity)
-    digest, suite, passed_ids, facts_data, comparison = suite_binding(junit, identity, facts)
+    digest, suite, passed_ids, facts_data, comparison, artifact_binding = suite_binding(junit, identity, facts, artifact)
+    checkout = checkout_binding(root, identity)
+    if checkout["status"] == "unavailable" and identity["provenance"] == "observed":
+        # Amostra observada sem repositório Git não prova o material lido; fail-closed.
+        raise ValueError("checkout-unavailable: amostra observada exige checkout Git para provar o material")
     discrepancy = declared_discrepancy(suite)
     context = context_cost(root, context_config)
     preview = merge_preview_binding(root, identity)
@@ -1151,20 +1357,38 @@ def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path 
     control_report = controls_mapping(controls, passed_ids)
     budget_report = budgets_report(budgets, context, suite)
     recon_report = reconciliation_record(recon)
+    hotspot_data = hotspot_report(suite, hotspots)
+    cohort_data = cohorts_record(cohorts, identity)
     unknowns = suite_unknowns(suite, comparison, discrepancy, preview, flow_report)
+    if checkout["status"] == "unavailable":
+        unknowns.append("checkout: " + checkout["reason"])
+    if artifact_binding["status"] == "UNKNOWN":
+        unknowns.append("artifact: " + artifact_binding["reason"])
+    if flow_report is not None:
+        for row in flow_report["scenarios"]:
+            if row["unknown_events"]:
+                unknowns.append(f"flow-unknown-event:{row['id']}:{len(row['unknown_events'])}")
     unknowns += declared_unknowns(workflows, mcp, g0_report, history_report, control_report, budget_report, recon_report)
+    unknowns.extend(f"hotspot-risk-unknown:{row['id']}" for row in hotspot_data["rows"] if row["risk"] == "UNKNOWN")
+    if cohort_data["status"] == "declared":
+        unknowns.extend(f"checkpoint-pending:{item['after']}" for item in cohort_data["checkpoints"] if item["status"] == "pending")
+        unknowns.extend(f"cohort-pending:{item['id']}" for item in cohort_data["cohorts"] if item["status"] == "pending")
+    else:
+        unknowns.append("cohorts: " + cohort_data["reason"])
+    unknowns.extend(f"control-not-executed:{test}" for test in control_report.get("not_executed", []))
     return {
         "schema_version": 1,
         "report": "controller-baseline",
         "identity": identity,
         "binding": {
-            "checkout": checkout_binding(root, identity),
+            "checkout": checkout,
             "environment": environment,
             "junit_sha256": digest,
             "junit_subject_sha": suite.get("junit_subject_sha"),
             "config_sha256": config_digests(root),
             "facts": "validated" if facts_data is not None else "not-provided",
             "merge_preview": preview,
+            "artifact": artifact_binding,
         },
         "context_cost": context,
         "suite": suite,
@@ -1178,6 +1402,8 @@ def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path 
         "controls": control_report,
         "budgets": budget_report,
         "candidates": candidate_costs(suite),
+        "hotspots": hotspot_data,
+        "cohorts": cohort_data,
         "reconciliation": recon_report,
         "unknowns": sorted(set(unknowns)),
     }
@@ -1277,6 +1503,17 @@ def cost_lines(report: dict[str, Any]) -> list[str]:
     for row in report["candidates"]:
         seconds = "UNKNOWN" if row["seconds"] is None else row["seconds"]
         lines.append(f"| {row['candidate']} | {row['cases']} | {seconds} | {row['status']} |")
+    lines += ["", "## Hotspots com risco", ""]
+    if report["hotspots"]["status"] == "declared":
+        lines += ["| Caso | Segundos | Participação | Risco | Ação | Motivo |",
+                  "| --- | ---: | ---: | --- | --- | --- |"]
+        for row in report["hotspots"]["rows"]:
+            share = "UNKNOWN" if row["share"] is None else f"{row['share']:.2f}"
+            lines.append(f"| `{row['id']}` | {row['seconds']} | {share} | {row['risk']} | {row['action']} | {row['reason']} |")
+        lines.append("")
+        lines.append("Obrigatório é mantido; desperdício é candidato à #247; sem regra declarada não é removido por custo.")
+    else:
+        lines.append("UNKNOWN: " + report["hotspots"]["reason"])
     lines += ["", "## Reconciliação das issues", ""]
     if report["reconciliation"]["status"] == "declared":
         lines += ["| Issue | Status | Relevância | Evidência |", "| ---: | --- | --- | --- |"]
@@ -1290,9 +1527,17 @@ def cost_lines(report: dict[str, Any]) -> list[str]:
 def flow_workflow_lines(report: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     if report["flows"] is not None:
-        lines += ["", "## Cenários de fluxo (fixture)", "", "| Cenário | Eventos | Passos materiais | Repetição evitável | Retomada | Espera obrigatória | Limite |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+        lines += ["", "## Cenários de fluxo (fixture)", "",
+                  "| Cenário | Eventos | Passos materiais | Repetição evitável | Retomada | Espera obrigatória | Limite | "
+                  "Releitura | Reconsulta | Desvio | Roteamento | Recorrência | Eventos desconhecidos |",
+                  "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
         for row in report["flows"]["scenarios"]:
-            lines.append(f"| {row['id']} | {row['events']} | {row['material_steps']} | {row['avoidable_repetition']} | {row['recovery']} | {row['required_wait']} | {row['limit_reached']} |")
+            lines.append(
+                f"| {row['id']} | {row['events']} | {row['material_steps']} | {row['avoidable_repetition']} | "
+                f"{row['recovery']} | {row['required_wait']} | {row['limit_reached']} | {row['re_read']} | "
+                f"{row['re_query']} | {row['plan_deviation']} | {row['routing_failure']} | {row['recurrence']} | "
+                f"{row['unknown_events'] or 'nenhum'} |"
+            )
         lines.append("")
         lines.append("Fixture declarada: não é observação de sessão real nem prova de economia.")
     lines += ["", "## Workflows com pytest", ""]
@@ -1310,11 +1555,21 @@ def flow_workflow_lines(report: dict[str, Any]) -> list[str]:
 def history_g0_lines(report: dict[str, Any]) -> list[str]:
     lines = ["", "## Histórico declarado (não é coorte medida)", ""]
     if report["history"]["observations"]:
-        lines += ["| Observação | Fonte | Material |", "| --- | --- | --- |"]
+        lines += ["| Observação | Fonte | Material | Disposição |", "| --- | --- | --- | --- |"]
         for row in report["history"]["observations"]:
-            lines.append(f"| {row['id']} | {row['source']} | `{row.get('material_sha', 'UNKNOWN')}` |")
+            lines.append(f"| {row['id']} | {row['source']} | `{row.get('material_sha', 'UNKNOWN')}` | {row['disposition']} |")
     else:
         lines.append("UNKNOWN: " + report["history"]["reason"])
+    lines += ["", "## Coortes e checkpoints", ""]
+    if report["cohorts"]["status"] == "declared":
+        lines += ["| Coorte | Estado | Material | Motivo |", "| --- | --- | --- | --- |"]
+        for row in report["cohorts"]["cohorts"]:
+            lines.append(f"| {row['id']} | {row['status']} | `{row.get('material_sha', 'UNKNOWN')}` | {row.get('reason', '—')} |")
+        lines += ["", "| Checkpoint | Coorte | Estado | Motivo |", "| --- | --- | --- | --- |"]
+        for row in report["cohorts"]["checkpoints"]:
+            lines.append(f"| {row['after']} | {row['cohort']} | {row['status']} | {row.get('reason', '—')} |")
+    else:
+        lines.append("UNKNOWN: " + report["cohorts"]["reason"])
     lines += ["", "## Registro G0 (#119)", "", f"Status: `{report['g0']['status']}`."]
     if report["g0"]["status"] == "UNKNOWN":
         lines.append("Motivo: " + report["g0"]["reason"])
@@ -1323,7 +1578,8 @@ def history_g0_lines(report: dict[str, Any]) -> list[str]:
         lines += ["", f"Workflows: {len(workflows['files'])}; disparo manual: {workflows.get('dispatch', 'UNKNOWN')}; "
                       f"checks obrigatórios: {len(report['g0']['checks']['required'])}; "
                       f"runs observados: {len(report['g0']['runs']['observed'])}; reexecuções: {report['g0']['runs'].get('reruns', 'UNKNOWN')}; "
-                      f"segundos de jobs: {report['g0']['runs'].get('accumulated_job_seconds', 'UNKNOWN')}."]
+                      f"segundos de jobs: {report['g0']['runs'].get('accumulated_job_seconds', 'UNKNOWN')} "
+                      f"({report['g0']['runs'].get('job_seconds_status', 'UNKNOWN')})."]
     return lines
 
 
@@ -1356,6 +1612,9 @@ def main() -> int:
     parser.add_argument("--controls", help="mapeamento teste/risco/oráculo da #112")
     parser.add_argument("--budgets", help="orçamentos por fase e ownership")
     parser.add_argument("--reconciliation", help="reconciliação das issues #112/#179/#241")
+    parser.add_argument("--hotspots", help="classificação de risco dos hotspots")
+    parser.add_argument("--cohorts", help="coortes e checkpoints por intervenção")
+    parser.add_argument("--artifact-record", help="registro oficial do artefato do run")
     parser.add_argument("--cohort", help="coorte esperada; divergência reprova a amostra")
     parser.add_argument("--out", required=True)
     parser.add_argument("--diagnosis", help="saída Markdown legível por humano")
@@ -1366,7 +1625,8 @@ def main() -> int:
         if args.cohort is not None and identity.get("cohort") != args.cohort:
             raise ValueError(f"mixed-cohort: identidade {identity.get('cohort')} difere de {args.cohort}")
         optional = {}
-        for key in ("workflow_map", "flows", "g0", "history", "controls", "budgets", "reconciliation"):
+        for key in ("workflow_map", "flows", "g0", "history", "controls", "budgets", "reconciliation",
+                    "hotspots", "cohorts", "artifact_record"):
             value = getattr(args, key)
             optional[key] = strict_object(read_bounded(Path(value)), key) if value else None
         report = build_report(
@@ -1374,6 +1634,7 @@ def main() -> int:
             root / args.context_budget, optional["workflow_map"], optional["flows"],
             optional["g0"], optional["history"], optional["controls"],
             optional["budgets"], optional["reconciliation"],
+            optional["hotspots"], optional["cohorts"], optional["artifact_record"],
         )
     except (OSError, ValueError) as exc:
         print(f"baseline: {exc}", file=sys.stderr)

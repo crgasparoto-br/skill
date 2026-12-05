@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "note": "Fixture de modelo: sem subject_sha de propósito, para não envelhecer a cada commit. Não é observação de sessão real nem prova de economia.",
+  "note": "Fixture de modelo: sem subject_sha de propósito, para não envelhecer a cada commit. Não é observação de sessão real nem prova de economia. Eventos de releitura, reconsulta, desvio, roteamento e recorrência carregam fase, causa sustentada, âncora e efeito no fluxo, como exige o requisito 13.",
   "scenarios": [
     {
       "id": "normal",
@@ -19,6 +19,8 @@
         {"kind": "retry", "fingerprint": "a"},
         {"kind": "check", "fingerprint": "b"},
         {"kind": "retry", "fingerprint": "b", "new_input": true},
+        {"kind": "re-read", "fingerprint": "b", "phase": "implementacao", "cause": "contrato reaberto pela correcao", "anchor": "SKILL.md#contrato", "effect": "leitura obrigatoria antes de editar"},
+        {"kind": "recurrence", "fingerprint": "b", "phase": "validacao", "cause": "mesmo achado reaparece apos correcao", "anchor": "lint", "effect": "novo ciclo de correcao"},
         {"kind": "publish", "fingerprint": "b"}
       ]
     },
@@ -29,6 +31,7 @@
         {"kind": "wait", "fingerprint": "a"},
         {"kind": "resume", "fingerprint": "a", "checkpoint": "step-3"},
         {"kind": "reuse", "fingerprint": "a"},
+        {"kind": "re-query", "fingerprint": "a", "phase": "coleta", "cause": "evidencia expirou durante a espera", "anchor": "run-245", "effect": "consulta repetida obrigatoria"},
         {"kind": "publish", "fingerprint": "a"}
       ]
     },
@@ -38,6 +41,8 @@
       "events": [
         {"kind": "retry", "fingerprint": "a", "attempt": 2},
         {"kind": "resume", "fingerprint": "a"},
+        {"kind": "plan-deviation", "fingerprint": "a", "phase": "planejamento", "cause": "limite atingido sem nova hipotese", "anchor": "retry-limit", "effect": "escalada para auditoria"},
+        {"kind": "routing-failure", "fingerprint": "a", "phase": "roteamento", "cause": "skill errada selecionada", "anchor": "entregar-issue", "effect": "reentrega no skill correto"},
         {"kind": "mystery"}
       ]
     }

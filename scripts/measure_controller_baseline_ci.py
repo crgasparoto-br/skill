@@ -216,6 +216,8 @@ def main() -> int:
         "--history", str(REFERENCES / "controller-baseline-history.json"),
         "--controls", str(REFERENCES / "controller-baseline-controls.json"),
         "--budgets", str(REFERENCES / "controller-baseline-budgets.json"),
+        "--hotspots", str(REFERENCES / "controller-baseline-hotspots.json"),
+        "--cohorts", str(REFERENCES / "controller-baseline-cohorts.json"),
         "--reconciliation", str(REFERENCES / "controller-baseline-reconciliation.json"),
         "--cohort", COHORT, "--out", str(root / "baseline.json"),
         "--diagnosis", str(root / "baseline.md"),
