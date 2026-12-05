@@ -13,6 +13,7 @@ Ler quando a entrega tocar latência, métricas por etapa, caminho crítico, ope
 - [Cobertura completa de metricas por etapa](#cobertura-completa-de-metricas-por-etapa)
 - [Necessidade do trabalho no caminho critico](#necessidade-do-trabalho-no-caminho-critico)
 - [Fidelidade do benchmark ao caminho produtivo](#fidelidade-do-benchmark-ao-caminho-produtivo)
+- [Benchmark A/A/B e controle de ruido](#benchmark-aab-e-controle-de-ruido)
 - [Gates de desempenho com escopo](#gates-de-desempenho-com-escopo)
 - [Evidencia adversarial](#evidencia-adversarial)
 - [Portao](#portao)
@@ -168,6 +169,34 @@ Em ambos os modos:
 ### Controle minimo `PERF-BENCH-PATH-001`
 
 Comparar o inventario produtivo com o caminho realmente exercitado pelo harness. O teste deve falhar quando um wrapper, lookup, resolucao ou outra operacao before-terminal existe em producao e nao aparece como coberta nem como ponte explicitamente provada.
+
+## Benchmark A/A/B e controle de ruido
+
+Quando houver comparacao antes/depois de suite, workflow, contexto, entrega ou promocao, nao aceitar media isolada nem alegacao de ganho sem controle A/A. O plano versionado `references/benchmark-aa-b-plan.json` e pre-declarado antes da medicao; `scripts/benchmark_aa_b.py` valida o plano, calcula ruido, classifica cada metrica e gera o relatorio. O relatorio versionado `docs/BENCHMARK_AA_B_248.md` registra a situacao atual: metrica nao medida permanece UNKNOWN.
+
+### Pre-declaracao
+
+Antes de medir, declarar coorte, workload representativo, entrypoint produtivo, ambiente, dependencias, comando, SHAs exatos de baseline e candidato, aquecimento, numero de rodadas, metrica, denominador, direcao, agregacao, proveniencia (`observed`/`fixture`), limitacoes e regra decisoria. A declaracao vem antes das amostras; alterar metrica, limiar ou coorte depois de ver o resultado reprova o benchmark.
+
+### Controle `PERF-BENCH-NOISE-001`
+
+Exigir A/A intercalado e rotacionado: cada rodada tem duas medicoes A e uma B, e a posicao de B rotaciona. Registrar amostras brutas por braco e resumo robusto (mediana e MAD/mediana), nunca apenas a media. O limiar material e o maior valor entre ruido A/A observado, dispersao intrarrodada e relevancia pre-declarada. Amostra com contagem diferente de `rounds`, valor nao finito, negativo ou booleano, `subject_sha` divergente ou `values_sha256` adulterado e invalida.
+
+### Controle `PERF-BENCH-DECISION-001`
+
+Classificar cada metrica como `improvement`, `regression`, `within-noise`, `invalid-sample`, `incomparable`, `fixture-only`, `rejected-gain` ou `unknown`, com delta absoluto e relativo. Ganho so e aceito com proveniencia observada, qualidade preservada e SHA exato; resultado de fixture nao comprova execucao real. Veredito `approved` exige todas as primarias classificadas e nenhuma regressao; `rejected` cobre regressao, amostra invalida, incomparabilidade, fixture promovido e ganho recusado; `inconclusive` cobre metrica UNKNOWN. A meta exploratoria de 30% e classificada separadamente (`attained`, `not-attained`, `inconclusive`, `unknown`) e projecao nunca substitui observacao.
+
+### Controle `PERF-BENCH-COHORT-001`
+
+Baseline e candidato precisam compartilhar repositorio, comando, entrypoint, ambiente, cache, paralelismo e todas as operacoes cobertas; omitir operacao produtiva, trocar runner/cache ou misturar denominador reprova. Comparar coortes equivalentes e checkpoints declarados: G0 e somente leitura, checkpoints pendentes ficam UNKNOWN, e intervencoes sobrepostas so podem ser reportadas como efeito combinado. Nao somar ganhos sobrepostos, nao contar end-to-end como soma de delivery/promotion e nao repetir auditoria apenas para gerar amostra.
+
+### Preservacao e recusa
+
+Antes de aceitar ganho, provar controles preservados, oraculo inalterado, cobertura equivalente (ou mapeamento com mesmo denominador), ausencia de regressao funcional e promocao com garantia preservada e sem reexecucao redundante na main. Recusar ganho aparente por abandonar validacao, duplicar escrita, ignorar rate limit/recuperacao, reduzir cobertura, trocar ambiente ou usar replay stale.
+
+### Portao
+
+Bloquear freeze/handoff quando o plano nao for pre-declarado, faltar A/A ou rotacao, faltar amostra bruta/dispersao, a regra decisoria nao for verificavel, a metrica estiver stale/adulterada, o ambiente/cache/workload for incomparavel, houver regressao material nao remediada, fixture for promovido a execucao real, ganho for recusado por perda de garantia, ou o relatorio converter UNKNOWN/projecao em ganho. Resultado abaixo da meta nao autoriza nova exclusao sem a governanca #112.
 
 ## Gates de desempenho com escopo
 

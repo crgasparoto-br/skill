@@ -36,7 +36,15 @@ def test_skill_activates_performance_critical_path_gate():
         "PERF-STAGE-ATTR-001",
         "PERF-CRITICAL-WORK-001",
         "PERF-BENCH-PATH-001",
+        "PERF-BENCH-NOISE-001",
+        "PERF-BENCH-DECISION-001",
+        "PERF-BENCH-COHORT-001",
     ]
+    for control in ("PERF-BENCH-NOISE-001", "PERF-BENCH-DECISION-001", "PERF-BENCH-COHORT-001"):
+        assert control in reference
+        assert control in skill
+    assert "scripts/benchmark_aa_b.py" in reference
+    assert "references/benchmark-aa-b-plan.json" in reference
 
 
 def test_planner_infers_performance_signal_and_registry_gate_from_requirements():

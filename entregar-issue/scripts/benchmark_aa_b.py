@@ -1,0 +1,425 @@
+#!/usr/bin/env python3
+"""Benchmark A/A/B com ruido, regra decisoria pre-declarada e preservacao semantica (#248).
+
+Consome um plano pre-declarado, valida identidade, comparabilidade, sequencia
+intercalada, amostras brutas e qualidade, e classifica cada metrica como
+`improvement`, `regression`, `within-noise`, `invalid-sample`, `fixture-only`,
+`rejected-gain` ou `unknown`. Ganho so e aceito com proveniencia observada,
+qualidade preservada e SHA exato; ausencia permanece UNKNOWN e nunca vira zero.
+
+Exit codes: 0 approved, 2 rejected, 3 inconclusive/UNKNOWN.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from benchmark_aa_b_plan import validate_plan
+from benchmark_aa_b_stats import classify, noise_estimate, relative_delta, summarize
+
+MAX_INPUT = 64 * 1024 * 1024
+SAMPLE_KEYS = ("aa", "baseline", "candidate")
+STAGES = ("delivery", "promotion", "end-to-end")
+DISPOSITIONS = {
+    "improvement": "ganho comprovado; sustentado por controles preservados",
+    "regression": "regressao material; remediar antes de qualquer conclusao",
+    "within-noise": "sem ganho material; nao declarar economia",
+    "reported": "indicador informativo; nao decide aprovacao",
+    "fixture-only": "fixture nao comprova execucao real",
+    "rejected-gain": "ganho aparente recusado por perda de garantia",
+    "invalid-sample": "amostra invalida; repetir a medicao",
+    "incomparable": "coorte incomparavel; repetir em ambiente equivalente",
+    "unknown": "UNKNOWN; nenhuma conclusao permitida",
+}
+
+
+def read_json(path: Path) -> Any:
+    data = path.read_bytes()
+    if len(data) > MAX_INPUT:
+        raise ValueError(f"entrada excede o limite de leitura: {path}")
+    return json.loads(data.decode("utf-8"))
+
+
+def has_samples(metric: dict[str, Any]) -> bool:
+    return any(metric.get(key) is not None for key in SAMPLE_KEYS)
+
+
+def evaluate_metric(
+    metric: dict[str, Any], measurement: dict[str, Any], baseline: dict[str, Any],
+    candidate: dict[str, Any], claim: str, quality_ok: bool | None,
+) -> dict[str, Any]:
+    relevance = metric.get("relevance", measurement["relevance"])
+    base_values = [float(value) for value in metric["baseline"]["values"]]
+    cand_values = [float(value) for value in metric["candidate"]["values"]]
+    aa_first = [float(value) for value in metric["aa"][0]["values"]]
+    aa_second = [float(value) for value in metric["aa"][1]["values"]]
+    base = summarize(base_values)
+    cand = summarize(cand_values)
+    noise = noise_estimate(aa_first, aa_second, relevance)
+    delta = relative_delta(base["median"], cand["median"])
+    classification = classify(delta, noise["threshold"], metric["direction"])
+    fixture = claim == "real-execution" and metric["provenance"] == "fixture"
+    if fixture:
+        classification = "fixture-only"
+    accepted = (
+        classification == "improvement" and quality_ok is True
+        and claim == "real-execution" and metric["provenance"] == "observed"
+    )
+    if quality_ok is False and classification == "improvement":
+        classification = "rejected-gain"
+        accepted = False
+    return {
+        "id": metric["id"],
+        "source": metric["source"],
+        "unit": metric["unit"],
+        "direction": metric["direction"],
+        "primary": metric["primary"],
+        "aggregation": metric["aggregation"],
+        "scenario": metric.get("scenario", "normal"),
+        "hotspot": metric.get("hotspot"),
+        "denominator": metric["denominator"],
+        "provenance": metric["provenance"],
+        "relevance": relevance,
+        "baseline_reference": metric.get("baseline_reference"),
+        "baseline": base,
+        "candidate": cand,
+        "noise": noise,
+        "delta": delta,
+        "classification": classification,
+        "accepted_gain": accepted,
+        "disposition": DISPOSITIONS[classification],
+        "claim_scope": "real-execution" if claim == "real-execution" and not fixture else "fixture",
+        "samples": {
+            "aa[0]": aa_first,
+            "aa[1]": aa_second,
+            "baseline": base_values,
+            "candidate": cand_values,
+        },
+    }
+
+
+def unknown_metric(metric: dict[str, Any], reason: str) -> dict[str, Any]:
+    return {
+        "id": metric.get("id"), "source": metric.get("source"), "primary": metric.get("primary"),
+        "denominator": metric.get("denominator"), "unit": metric.get("unit"),
+        "scenario": metric.get("scenario", "normal"), "hotspot": metric.get("hotspot"),
+        "classification": "unknown", "accepted_gain": False, "reason": reason,
+        "disposition": DISPOSITIONS["unknown"], "baseline_reference": metric.get("baseline_reference"),
+    }
+
+
+def evaluate_meta(meta: dict[str, Any], metrics: list[dict[str, Any]]) -> dict[str, Any]:
+    target = meta["target_reduction"]
+    found = next((item for item in metrics if item["id"] == meta["metric"]), None)
+    result = {"metric": meta["metric"], "target_reduction": target, "observed_delta": None, "status": "unknown"}
+    if found is None or found["classification"] == "unknown":
+        result["reason"] = "metrica nao medida; projecao nao substitui observacao"
+    else:
+        result["observed_delta"] = found["delta"]
+        if found["classification"] == "improvement" and found["accepted_gain"]:
+            result["status"] = "attained" if found["delta"] <= -target else "not-attained"
+        elif found["classification"] == "within-noise":
+            result["status"] = "not-attained"
+            result["reason"] = "variacao dentro do ruido A/A"
+        elif found["classification"] == "regression":
+            result["status"] = "not-attained"
+            result["reason"] = "regressao material"
+        else:
+            result["status"] = "inconclusive"
+            result["reason"] = f"classificacao {found['classification']}"
+    if result["status"] != "attained":
+        result["disposition"] = (
+            "objetivo de eficiencia nao comprovado; registrar disposicao explicita na epica #244 "
+            "e nao autorizar nova exclusao sem a governanca #112"
+        )
+    return result
+
+
+def summarize_sources(metrics: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    summary: dict[str, dict[str, int]] = {}
+    for item in metrics:
+        counts = summary.setdefault(item["source"], {})
+        key = item["classification"]
+        counts[key] = counts.get(key, 0) + 1
+        counts["total"] = counts.get("total", 0) + 1
+    return summary
+
+
+def evaluate(plan: dict[str, Any]) -> dict[str, Any]:
+    errors, quality_errors, context = validate_plan(plan)
+    report: dict[str, Any] = {
+        "schema_version": 1, "issue": plan.get("issue"), "claim": plan.get("claim"),
+        "verdict": "rejected", "gain_claimed": False,
+        "errors": errors, "quality_errors": quality_errors,
+        "metrics": [], "unknowns": [], "summary_by_source": {},
+        "checkpoints": context.get("checkpoints", []),
+        "interventions": context.get("interventions", []),
+        "limitations": plan.get("limitations", []),
+    }
+    if errors:
+        return report
+    baseline, candidate = context["baseline"], context["candidate"]
+    quality, promotion = context["quality"], context["promotion"]
+    pending = (
+        baseline["status"] == "pending" or candidate["status"] == "pending"
+        or quality["status"] == "pending" or promotion["status"] == "pending"
+    )
+    report["baseline"] = {key: baseline.get(key) for key in ("cohort", "subject_sha", "tree_sha", "status", "provenance", "runner")}
+    report["candidate"] = {key: candidate.get(key) for key in ("cohort", "subject_sha", "tree_sha", "status", "provenance", "runner")}
+    report["promotion"] = promotion
+    if pending:
+        report["comparability"] = dict.fromkeys((
+            "same_repository", "same_environment", "same_command",
+            "same_cache_policy", "same_parallelism", "same_tree",
+        ), "UNKNOWN")
+    else:
+        report["comparability"] = {
+            "same_repository": baseline.get("repository") == candidate.get("repository"),
+            "same_environment": baseline.get("environment") == candidate.get("environment"),
+            "same_command": baseline.get("command") == candidate.get("command"),
+            "same_cache_policy": baseline.get("cache_policy") == candidate.get("cache_policy"),
+            "same_parallelism": baseline.get("parallelism") == candidate.get("parallelism"),
+            "same_tree": baseline.get("tree_sha") == candidate.get("tree_sha"),
+        }
+    report["decision"] = {
+        "noise_basis": "aa", "relevance": context["measurement"].get("relevance"),
+        "rounds": context["measurement"].get("rounds"),
+        "cache_policy": baseline.get("cache_policy") if not pending else "UNKNOWN",
+        "parallelism": baseline.get("parallelism") if not pending else "UNKNOWN",
+        "rule": "material se |delta| >= max(ruido A/A, dispersao MAD/mediana, relevancia pre-declarada)",
+        "note": "cache e paralelismo precisam ser iguais; efeito deles nao e atribuido a otimizacao",
+    }
+    if pending:
+        report["verdict"] = "inconclusive"
+        report["quality"] = {"status": "pending"}
+        for metric in plan.get("metrics", []):
+            report["metrics"].append(unknown_metric(metric, "material, qualidade ou promocao pendente"))
+            report["unknowns"].append(metric.get("id"))
+        report["summary_by_source"] = summarize_sources(report["metrics"])
+        report["meta"] = evaluate_meta(plan["meta"], report["metrics"])
+        return report
+    quality_ok = not quality_errors
+    report["quality"] = {
+        "status": "declared", "controls_preserved": quality.get("controls_preserved"),
+        "semantic_evidence": quality.get("semantic_evidence"),
+        "functional_regression": quality.get("functional_regression"),
+        "oracle_unchanged": quality.get("oracle_unchanged"),
+        "coverage": quality.get("coverage"), "errors": quality_errors,
+    }
+    for metric in plan["metrics"]:
+        if not has_samples(metric):
+            report["metrics"].append(unknown_metric(metric, "metrica pre-declarada sem amostra observada"))
+            report["unknowns"].append(metric["id"])
+            continue
+        report["metrics"].append(evaluate_metric(metric, context["measurement"], baseline, candidate, plan["claim"], quality_ok))
+    report["summary_by_source"] = summarize_sources(report["metrics"])
+    report["meta"] = evaluate_meta(plan["meta"], report["metrics"])
+    primary = [item for item in report["metrics"] if item["primary"]]
+    rejected = {"regression", "invalid-sample", "incomparable", "fixture-only", "rejected-gain"}
+    if quality_errors or any(item["classification"] in rejected for item in primary):
+        report["verdict"] = "rejected"
+    elif any(item["classification"] == "unknown" for item in primary) or not primary:
+        report["verdict"] = "inconclusive"
+    else:
+        report["verdict"] = "approved"
+    report["gain_claimed"] = any(item.get("accepted_gain") for item in report["metrics"])
+    return report
+
+
+def fmt(value: Any) -> str:
+    if value is None:
+        return "UNKNOWN"
+    if isinstance(value, float):
+        return "inf" if value == float("inf") else f"{value:.6f}"
+    return str(value)
+
+
+def before_after(item: dict[str, Any]) -> tuple[str, str]:
+    if item["classification"] == "unknown":
+        reference = item.get("baseline_reference") or {}
+        return fmt(reference.get("value")), "UNKNOWN"
+    return fmt(item["baseline"]["median"]), fmt(item["candidate"]["median"])
+
+
+def _header_lines(report: dict[str, Any]) -> list[str]:
+    return [
+        f"# Benchmark A/A/B — {report.get('issue')}", "",
+        f"- Veredito: **{report['verdict']}**",
+        f"- Alegacao: `{report.get('claim')}`",
+        f"- Ganho comprovado: {'sim' if report.get('gain_claimed') else 'nao'}",
+        f"- Meta exploratoria de 30%: `{report.get('meta', {}).get('status', 'unknown')}`",
+        "- Plano: `entregar-issue/references/benchmark-aa-b-plan.json`; script: `entregar-issue/scripts/benchmark_aa_b.py`.", "",
+    ]
+
+
+def _cohort_lines(report: dict[str, Any]) -> list[str]:
+    lines = ["## Coortes e checkpoints", "", "| Checkpoint | Coorte | Status |", "| --- | --- | --- |"]
+    for item in report.get("checkpoints") or []:
+        lines.append(f"| {item.get('id')} | {item.get('cohort')} | {item.get('status')} |")
+    lines.append("")
+    return lines
+
+
+def _comparability_lines(report: dict[str, Any]) -> list[str]:
+    lines = ["## Comparabilidade", ""]
+    for key, value in (report.get("comparability") or {}).items():
+        lines.append(f"- `{key}`: {value}")
+    return lines
+
+
+def _decision_lines(report: dict[str, Any]) -> list[str]:
+    decision = report.get("decision") or {}
+    return [
+        "", "## Regra decisoria", "",
+        f"- Rodadas: {decision.get('rounds')}; ruido: {decision.get('noise_basis')}; relevancia: {decision.get('relevance')}.",
+        f"- {decision.get('rule')}.",
+        f"- Cache `{decision.get('cache_policy')}`; paralelismo `{decision.get('parallelism')}`; {decision.get('note')}.",
+    ]
+
+
+def _metric_table_lines(report: dict[str, Any]) -> list[str]:
+    lines = ["", "## Metricas", "", "| Metrica | Fonte | Cenario | Primaria | Mediana A1 | Mediana A2 | Mediana B | Delta | Ruido A/A | Dispersao | Limiar | Classificacao | Aceito |", "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |"]
+    for item in report["metrics"]:
+        if item["classification"] == "unknown":
+            lines.append(f"| `{item['id']}` | {item.get('source')} | {item.get('scenario')} | {item.get('primary')} | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |")
+            continue
+        noise = item["noise"]
+        lines.append(
+            f"| `{item['id']}` | {item['source']} | {item['scenario']} | {item['primary']} | "
+            f"{fmt(item['baseline']['median'])} | {fmt(noise['arm_b']['median'])} | {fmt(item['candidate']['median'])} | "
+            f"{fmt(item['delta'])} | {fmt(noise['aa_delta'])} | {fmt(noise['dispersion'])} | "
+            f"{fmt(noise['threshold'])} | {item['classification']} | {'sim' if item['accepted_gain'] else 'nao'} |"
+        )
+    return lines
+
+
+def _hotspot_lines(report: dict[str, Any]) -> list[str]:
+    lines = ["", "## Hotspots", ""]
+    hotspots = [item for item in report["metrics"] if item.get("hotspot")]
+    for item in hotspots:
+        lines.append(f"- `{item['hotspot']}`: `{item['id']}` — {item['classification']}; {item['disposition']}.")
+    if not hotspots:
+        lines.append("- Nenhum hotspot declarado.")
+    return lines
+
+
+def _sample_lines(report: dict[str, Any]) -> list[str]:
+    lines = ["", "## Amostras brutas", ""]
+    for item in report["metrics"]:
+        if item["classification"] == "unknown":
+            lines.append(f"- `{item['id']}`: sem amostra; referencia baseline {item.get('baseline_reference') or 'UNKNOWN'}.")
+            continue
+        samples = item["samples"]
+        lines.append(f"- `{item['id']}`: A1={samples['aa[0]']}; A2={samples['aa[1]']}; B={samples['baseline']}; C={samples['candidate']}.")
+    return lines
+
+
+def _quality_lines(report: dict[str, Any]) -> list[str]:
+    quality = report.get("quality") or {}
+    promotion = report.get("promotion") or {}
+    lines = [
+        "", "## Qualidade e preservacao semantica", "",
+        f"- Status: `{quality.get('status')}`; controles preservados: {quality.get('controls_preserved')}.",
+        f"- Evidencia semantica: {quality.get('semantic_evidence') or 'UNKNOWN'}.",
+        f"- Cobertura: {quality.get('coverage') or 'UNKNOWN'}.",
+    ]
+    if quality.get("errors"):
+        lines.append(f"- Falhas: {'; '.join(quality['errors'])}.")
+    lines.append(f"- Promocao: status `{promotion.get('status')}`; reexecucao na main: {promotion.get('main_reexecution', 'UNKNOWN')}; garantia preservada: {promotion.get('guarantee_preserved', 'UNKNOWN')}.")
+    return lines
+
+
+def _stage_lines(report: dict[str, Any]) -> list[str]:
+    lines = ["", "## Custo e tempo por etapa", "", "| Metrica | Denominador | Antes | Depois | Delta | Classificacao |", "| --- | --- | ---: | ---: | ---: | --- |"]
+    for item in report["metrics"]:
+        if item["source"] not in STAGES:
+            continue
+        before, after = before_after(item)
+        delta = "UNKNOWN" if item["classification"] == "unknown" else fmt(item["delta"])
+        lines.append(f"| `{item['id']}` | {item['denominator']} | {before} | {after} | {delta} | {item['classification']} |")
+    lines.append("- End-to-end nao e somado a delivery/promotion; tempo humano e filas nao observaveis ficam UNKNOWN.")
+    return lines
+
+
+def _meta_lines(report: dict[str, Any]) -> list[str]:
+    meta = report.get("meta") or {}
+    lines = ["", "## Meta exploratoria de 30%", "",
+             f"- Metrica: `{meta.get('metric')}`; alvo de reducao: {meta.get('target_reduction')}; delta observado: {fmt(meta.get('observed_delta'))}; status: `{meta.get('status')}`."]
+    if meta.get("reason"):
+        lines.append(f"- Motivo: {meta['reason']}.")
+    if meta.get("disposition"):
+        lines.append(f"- Disposicao: {meta['disposition']}.")
+    return lines
+
+
+def _attribution_lines(report: dict[str, Any]) -> list[str]:
+    lines = ["", "## Atribuicao e coortes", ""]
+    for item in report.get("interventions") or []:
+        lines.append(f"- {item.get('id')}: checkpoint {item.get('checkpoint')}, coorte {item.get('cohort')}, atribuicao {item.get('attribution')}, sobreposicoes {item.get('overlaps') or []}; efeito combinado nao isola intervencao nem pode ser somado.")
+    if not report.get("interventions"):
+        lines.append("- Nenhuma intervencao declarada.")
+    lines.append("- Nenhuma repeticao de auditoria e induzida apenas para gerar amostra.")
+    return lines
+
+
+def _summary_lines(report: dict[str, Any]) -> list[str]:
+    lines = ["", "## Resumo por fonte", "", "| Fonte | Total | Ganho | Regressao | Ruido | UNKNOWN |", "| --- | ---: | ---: | ---: | ---: | ---: |"]
+    for source, counts in sorted((report.get("summary_by_source") or {}).items()):
+        lines.append(f"| {source} | {counts.get('total', 0)} | {counts.get('improvement', 0)} | {counts.get('regression', 0)} | {counts.get('within-noise', 0)} | {counts.get('unknown', 0)} |")
+    return lines
+
+
+def _limit_lines(report: dict[str, Any]) -> list[str]:
+    lines = ["", "## Limites", ""]
+    lines += [f"- {item}" for item in report.get("limitations") or []] or ["- UNKNOWN."]
+    return lines
+
+
+def _error_lines(report: dict[str, Any]) -> list[str]:
+    lines = ["", "## Erros e UNKNOWN", ""]
+    lines += [f"- Erro: {error}" for error in report.get("errors") or []]
+    lines += [f"- Qualidade: {error}" for error in report.get("quality_errors") or []]
+    if report.get("unknowns"):
+        lines.append(f"- UNKNOWN: {', '.join(report['unknowns'])}.")
+    if not (report.get("errors") or report.get("quality_errors") or report.get("unknowns")):
+        lines.append("- Nenhum.")
+    return lines
+
+
+def render_markdown(report: dict[str, Any]) -> str:
+    lines: list[str] = []
+    for section in (
+        _header_lines, _cohort_lines, _comparability_lines, _decision_lines, _metric_table_lines,
+        _hotspot_lines, _sample_lines, _quality_lines, _stage_lines, _meta_lines,
+        _attribution_lines, _summary_lines, _limit_lines, _error_lines,
+    ):
+        lines.extend(section(report))
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plan", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--markdown", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        plan = read_json(args.plan)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"plano invalido: {exc}", file=sys.stderr)
+        return 2
+    report = evaluate(plan)
+    args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if args.markdown:
+        args.markdown.write_text(render_markdown(report), encoding="utf-8")
+    print(f"veredito: {report['verdict']}")
+    for error in report["errors"]:
+        print(f"erro: {error}", file=sys.stderr)
+    return {"approved": 0, "rejected": 2}.get(report["verdict"], 3)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

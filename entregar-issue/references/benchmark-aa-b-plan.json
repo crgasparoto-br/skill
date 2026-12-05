@@ -1,0 +1,369 @@
+{
+  "schema_version": 1,
+  "issue": "#248",
+  "claim": "real-execution",
+  "sum_individual_gains": false,
+  "baseline": {
+    "status": "declared",
+    "cohort": "ci-baseline-245",
+    "repository": "crgasparoto-br/skill",
+    "subject_sha": "c3391b354025b46ddfa26165128187a9360074fa",
+    "tree_sha": "8624e847ca0c3c4c32a7f382ab3b79202c9c26ec",
+    "provenance": "observed",
+    "runner": "github-hosted",
+    "environment": {
+      "os": "linux-x86_64",
+      "python": "3.12.16",
+      "image": "ubuntu26"
+    },
+    "command": "python -m pytest -q --junitxml=junit.xml",
+    "workload": {
+      "entrypoint": "python -m pytest",
+      "covered_operations": [
+        "collect",
+        "setup",
+        "call",
+        "teardown"
+      ]
+    },
+    "cache_policy": "cold",
+    "parallelism": 1
+  },
+  "candidate": {
+    "status": "pending",
+    "cohort": "post-247",
+    "reason": "a #247 ainda nao entregou o material candidato; nenhuma amostra foi coletada"
+  },
+  "measurement": {
+    "rounds": 6,
+    "min_rounds": 6,
+    "warmup_rounds": 1,
+    "sequence": [
+      "B",
+      "A",
+      "A",
+      "A",
+      "B",
+      "A",
+      "A",
+      "A",
+      "B",
+      "B",
+      "A",
+      "A",
+      "A",
+      "B",
+      "A",
+      "A",
+      "A",
+      "B"
+    ],
+    "noise_basis": "aa",
+    "relevance": 0.05
+  },
+  "metrics": [
+    {
+      "id": "suite.wall_seconds",
+      "source": "suite",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": true,
+      "denominator": "one full pytest run",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "relevance": 0.05,
+      "baseline_reference": {
+        "value": 375.675,
+        "source": "baseline.json#identity.wall_seconds"
+      },
+      "scenario": "normal"
+    },
+    {
+      "id": "suite.sum_case_seconds",
+      "source": "suite",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "sum of case seconds in one full pytest run",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "baseline_reference": {
+        "value": 369.427,
+        "source": "baseline.json#suite.sum_case_seconds"
+      },
+      "scenario": "normal"
+    },
+    {
+      "id": "suite.cases",
+      "source": "suite",
+      "unit": "cases",
+      "direction": "informational",
+      "primary": false,
+      "denominator": "cases discovered in one full pytest run",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "baseline_reference": {
+        "value": 4194,
+        "source": "baseline.json#suite.cases"
+      },
+      "scenario": "normal"
+    },
+    {
+      "id": "suite.skipped",
+      "source": "suite",
+      "unit": "cases",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "cases discovered in one full pytest run",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "baseline_reference": {
+        "value": 0,
+        "source": "baseline.json#suite.counts.skipped"
+      },
+      "scenario": "normal"
+    },
+    {
+      "id": "context.initial_load_bytes",
+      "source": "context",
+      "unit": "bytes",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "initial control-plane load for one delivery",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "baseline_reference": {
+        "value": 166457,
+        "source": "baseline.json#context_cost.initial_load_bytes"
+      },
+      "scenario": "normal"
+    },
+    {
+      "id": "quality.control_overhead_seconds",
+      "source": "quality",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "normal",
+      "denominator": "extra A/A rounds per benchmark",
+      "aggregation": "standalone",
+      "provenance": "observed"
+    },
+    {
+      "id": "context.repeated_commands",
+      "source": "context",
+      "unit": "commands",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "commands in one delivery session",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "scenario": "normal"
+    },
+    {
+      "id": "workflow.accumulated_minutes",
+      "source": "workflow",
+      "unit": "minutes",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "CI minutes for one develop-to-main cycle",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "scenario": "normal"
+    },
+    {
+      "id": "workflow.reexecutions",
+      "source": "workflow",
+      "unit": "runs",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "workflow runs for one develop-to-main cycle",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "scenario": "normal"
+    },
+    {
+      "id": "workflow.transient_error.seconds",
+      "source": "workflow",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "transient-error",
+      "denominator": "one transient failure in the develop-to-main cycle",
+      "aggregation": "standalone",
+      "provenance": "observed"
+    },
+    {
+      "id": "workflow.uncertain_write.seconds",
+      "source": "workflow",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "uncertain-write",
+      "denominator": "one uncertain write in the develop-to-main cycle",
+      "aggregation": "standalone",
+      "provenance": "observed"
+    },
+    {
+      "id": "workflow.resume.seconds",
+      "source": "workflow",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "resume",
+      "denominator": "one resumed workflow in the develop-to-main cycle",
+      "aggregation": "standalone",
+      "provenance": "observed"
+    },
+    {
+      "id": "workflow.limit_reached.seconds",
+      "source": "workflow",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "limit-reached",
+      "denominator": "one limit-reached run in the develop-to-main cycle",
+      "aggregation": "standalone",
+      "provenance": "observed"
+    },
+    {
+      "id": "workflow.redundant_calls",
+      "source": "workflow",
+      "unit": "calls",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "normal",
+      "denominator": "workflow calls in one develop-to-main cycle",
+      "aggregation": "standalone",
+      "provenance": "observed"
+    },
+    {
+      "id": "hotspot.tests.test_eval_harness.seconds",
+      "source": "suite",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "normal",
+      "hotspot": "tests.test_eval_harness",
+      "denominator": "one hotspot case in one full pytest run",
+      "aggregation": "component",
+      "provenance": "observed",
+      "baseline_reference": {
+        "value": 57.135,
+        "source": "baseline.json#suite.hotspots[0].seconds"
+      }
+    },
+    {
+      "id": "delivery.seconds",
+      "source": "delivery",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "one pull request from open to merge in develop",
+      "aggregation": "component",
+      "provenance": "observed",
+      "scenario": "normal"
+    },
+    {
+      "id": "promotion.seconds",
+      "source": "promotion",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "one develop-to-main promotion",
+      "aggregation": "component",
+      "provenance": "observed",
+      "scenario": "normal"
+    },
+    {
+      "id": "end_to_end.seconds",
+      "source": "end-to-end",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "one issue from branch to main publication",
+      "aggregation": "end-to-end",
+      "provenance": "observed",
+      "scenario": "normal"
+    }
+  ],
+  "quality": {
+    "status": "pending",
+    "reason": "a preservacao semantica so pode ser declarada quando o candidato #247 existir"
+  },
+  "checkpoints": [
+    {
+      "id": "#245/G0",
+      "cohort": "g0-pre-migration",
+      "status": "read-only"
+    },
+    {
+      "id": "#245/engineering-baseline",
+      "cohort": "ci-baseline-245",
+      "status": "measured"
+    },
+    {
+      "id": "#246",
+      "cohort": "post-246",
+      "status": "pending"
+    },
+    {
+      "id": "#247",
+      "cohort": "post-247",
+      "status": "pending"
+    },
+    {
+      "id": "G5",
+      "cohort": "post-g5",
+      "status": "pending"
+    },
+    {
+      "id": "main-promotion",
+      "cohort": "main-promotion",
+      "status": "pending"
+    }
+  ],
+  "interventions": [
+    {
+      "id": "#246",
+      "checkpoint": "post-246",
+      "cohort": "post-246",
+      "attribution": "combined",
+      "overlaps": [
+        "#247"
+      ]
+    },
+    {
+      "id": "#247",
+      "checkpoint": "post-247",
+      "cohort": "post-247",
+      "attribution": "combined",
+      "overlaps": [
+        "#246"
+      ]
+    },
+    {
+      "id": "G5",
+      "checkpoint": "G5",
+      "cohort": "post-g5",
+      "attribution": "combined",
+      "overlaps": [
+        "#246",
+        "#247"
+      ]
+    }
+  ],
+  "meta": {
+    "target_reduction": 0.3,
+    "metric": "suite.wall_seconds"
+  },
+  "limitations": [
+    "tempo humano e filas de operador nao sao observaveis no GitHub Actions",
+    "historico anterior a #245 nao e reconstruido; G0 permanece somente leitura",
+    "projecao de 30% nao substitui resultado observado"
+  ],
+  "promotion": {
+    "status": "pending",
+    "reason": "promocao develop -> main so sera observavel quando o candidato #247 existir"
+  }
+}
