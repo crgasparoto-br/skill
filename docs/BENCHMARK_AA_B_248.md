@@ -3,8 +3,8 @@
 - Veredito: **inconclusive**
 - Alegacao: `real-execution`
 - Ganho comprovado: nao
-- Meta exploratoria de 30%: `unknown`
-- Plano: `entregar-issue/references/benchmark-aa-b-plan.json`; script: `entregar-issue/scripts/benchmark_aa_b.py`.
+- Meta de reducao de 30%: `unknown`
+- Plano: `entregar-issue/references/benchmark-aa-b-plan.json`; digest: `sha256:97ea5238de839fd6f2f2f8580ec2d3425ce75e094e6a1c0706187029310fb409`; script: `entregar-issue/scripts/benchmark_aa_b.py`.
 
 ## Coortes e checkpoints
 
@@ -24,12 +24,13 @@
 - `same_command`: UNKNOWN
 - `same_cache_policy`: UNKNOWN
 - `same_parallelism`: UNKNOWN
-- `same_tree`: UNKNOWN
+- `same_cohort`: UNKNOWN
+- `workload`: UNKNOWN
 
 ## Regra decisoria
 
 - Rodadas: 6; ruido: aa; relevancia: 0.05.
-- material se |delta| >= max(ruido A/A, dispersao MAD/mediana, relevancia pre-declarada).
+- material se |delta| >= max(ruido A/A, dispersao MAD escalada de todos os bracos, relevancia pre-declarada).
 - Cache `UNKNOWN`; paralelismo `UNKNOWN`; cache e paralelismo precisam ser iguais; efeito deles nao e atribuido a otimizacao.
 
 ## Metricas
@@ -83,9 +84,10 @@
 ## Qualidade e preservacao semantica
 
 - Status: `pending`; controles preservados: None.
-- Evidencia semantica: UNKNOWN.
+- Evidencia semantica: UNKNOWN; JUnit: UNKNOWN.
+- Mapa de controles: UNKNOWN; adversariais: UNKNOWN.
 - Cobertura: UNKNOWN.
-- Promocao: status `pending`; reexecucao na main: UNKNOWN; garantia preservada: UNKNOWN.
+- Promocao: status `pending`; reexecucao na main: UNKNOWN; cadeia: UNKNOWN; garantia preservada: UNKNOWN.
 
 ## Custo e tempo por etapa
 
@@ -96,7 +98,7 @@
 | `end_to_end.seconds` | one issue from branch to main publication | UNKNOWN | UNKNOWN | UNKNOWN | unknown |
 - End-to-end nao e somado a delivery/promotion; tempo humano e filas nao observaveis ficam UNKNOWN.
 
-## Meta exploratoria de 30%
+## Meta de reducao de 30%
 
 - Metrica: `suite.wall_seconds`; alvo de reducao: 0.3; delta observado: UNKNOWN; status: `unknown`.
 - Motivo: metrica nao medida; projecao nao substitui observacao.
@@ -104,8 +106,8 @@
 
 ## Atribuicao e coortes
 
-- #246: checkpoint post-246, coorte post-246, atribuicao combined, sobreposicoes ['#247']; efeito combinado nao isola intervencao nem pode ser somado.
-- #247: checkpoint post-247, coorte post-247, atribuicao combined, sobreposicoes ['#246']; efeito combinado nao isola intervencao nem pode ser somado.
+- #246: checkpoint #246, coorte post-246, atribuicao combined, sobreposicoes ['#247']; efeito combinado nao isola intervencao nem pode ser somado.
+- #247: checkpoint #247, coorte post-247, atribuicao combined, sobreposicoes ['#246']; efeito combinado nao isola intervencao nem pode ser somado.
 - G5: checkpoint G5, coorte post-g5, atribuicao combined, sobreposicoes ['#246', '#247']; efeito combinado nao isola intervencao nem pode ser somado.
 - Nenhuma repeticao de auditoria e induzida apenas para gerar amostra.
 
@@ -126,6 +128,7 @@
 - tempo humano e filas de operador nao sao observaveis no GitHub Actions
 - historico anterior a #245 nao e reconstruido; G0 permanece somente leitura
 - projecao de 30% nao substitui resultado observado
+- cache e paralelismo declarados nao sao registrados na baseline #245; a comparabilidade desses campos permanece UNKNOWN ate a reexecucao #247
 
 ## Erros e UNKNOWN
 

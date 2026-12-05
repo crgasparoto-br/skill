@@ -24,7 +24,8 @@
         "setup",
         "call",
         "teardown"
-      ]
+      ],
+      "params": {}
     },
     "cache_policy": "cold",
     "parallelism": 1
@@ -326,7 +327,7 @@
   "interventions": [
     {
       "id": "#246",
-      "checkpoint": "post-246",
+      "checkpoint": "#246",
       "cohort": "post-246",
       "attribution": "combined",
       "overlaps": [
@@ -335,7 +336,7 @@
     },
     {
       "id": "#247",
-      "checkpoint": "post-247",
+      "checkpoint": "#247",
       "cohort": "post-247",
       "attribution": "combined",
       "overlaps": [
@@ -360,7 +361,8 @@
   "limitations": [
     "tempo humano e filas de operador nao sao observaveis no GitHub Actions",
     "historico anterior a #245 nao e reconstruido; G0 permanece somente leitura",
-    "projecao de 30% nao substitui resultado observado"
+    "projecao de 30% nao substitui resultado observado",
+    "cache e paralelismo declarados nao sao registrados na baseline #245; a comparabilidade desses campos permanece UNKNOWN ate a reexecucao #247"
   ],
   "promotion": {
     "status": "pending",

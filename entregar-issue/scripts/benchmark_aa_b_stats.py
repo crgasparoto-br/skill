@@ -3,7 +3,9 @@
 
 O modulo concentra apenas a matematica que precisa ser rederivada pela auditoria:
 resumo robusto (mediana e desvio absoluto mediano), ruido A/A, limiar de
-materialidade e classificacao. Nao le arquivos nem conhece o schema do plano.
+materialidade e classificacao. O limiar e conservador: alem do ruido A/A, entram
+a dispersao de todos os bracos (escalada para equivalente normal) e a relevancia
+pre-declarada. Nao le arquivos nem conhece o schema do plano.
 """
 from __future__ import annotations
 
@@ -13,6 +15,7 @@ from typing import Any
 
 DIRECTIONS = ("lower-is-better", "higher-is-better", "informational")
 EPSILON = 1e-12
+MAD_SCALE = 1.4826
 
 
 def is_number(value: Any) -> bool:
@@ -42,7 +45,7 @@ def summarize(values: list[float]) -> dict[str, Any]:
         "samples": len(values),
         "median": center,
         "mad": deviation,
-        "relative_mad": deviation / abs(center) if abs(center) > EPSILON else 0.0,
+        "relative_mad": (deviation * MAD_SCALE) / abs(center) if abs(center) > EPSILON else 0.0,
         "min": float(min(values)),
         "max": float(max(values)),
     }
@@ -76,24 +79,34 @@ def relative_delta(baseline: float, candidate: float) -> float:
     return (candidate - baseline) / abs(baseline)
 
 
-def noise_estimate(aa_a: list[float], aa_b: list[float], relevance: float) -> dict[str, Any]:
-    """Ruido A/A observado e dispersao intrarrodada; o limiar e o maior dos tres."""
+def noise_estimate(
+    aa_a: list[float], aa_b: list[float], relevance: float,
+    baseline: list[float] | None = None, candidate: list[float] | None = None,
+) -> dict[str, Any]:
+    """Ruido A/A observado e dispersao de todos os bracos; o limiar e o maior valor."""
     first = summarize(aa_a)
     second = summarize(aa_b)
     denominator = max(abs(first["median"]), abs(second["median"]), EPSILON)
     aa_delta = abs(first["median"] - second["median"]) / denominator
-    threshold = max(aa_delta, first["relative_mad"], second["relative_mad"], relevance)
+    dispersions = [first["relative_mad"], second["relative_mad"]]
+    for values in (baseline, candidate):
+        if values:
+            dispersions.append(summarize(values)["relative_mad"])
+    dispersion = max(dispersions)
+    threshold = max(aa_delta, dispersion, relevance)
     return {
         "arm_a": first,
         "arm_b": second,
         "aa_delta": aa_delta,
-        "dispersion": max(first["relative_mad"], second["relative_mad"]),
+        "dispersion": dispersion,
         "relevance": relevance,
         "threshold": threshold,
     }
 
 
 def classify(delta: float, threshold: float, direction: str) -> str:
+    if direction not in DIRECTIONS:
+        raise ValueError(f"direcao desconhecida: {direction!r}")
     if direction == "informational":
         return "reported"
     if direction == "lower-is-better":

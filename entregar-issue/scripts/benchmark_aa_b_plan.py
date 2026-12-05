@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Schema fail-closed do plano pre-declarado de benchmark A/A/B (#248).
 
-A validacao roda antes de qualquer comparacao: coorte, workload, ambiente,
-comando, SHAs, rodadas, sequencia intercalada, metricas, denominadores,
-checkpoints, intervencoes e qualidade precisam existir antes da medicao. Um
-material pendente e aceito como pre-declaracao, mas nunca vira amostra.
+Valida coorte, workload, ambiente, comando, SHAs, rodadas, sequencia, metricas,
+denominadores, digests, checkpoints, intervencoes, qualidade e promocao antes
+da medicao; material pendente e pre-declaracao, nunca amostra, e amostra sem
+digest, stale ou com denominador misturado e recusada antes do delta.
 """
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ from typing import Any
 from benchmark_aa_b_stats import DIRECTIONS, is_number, sequence_errors
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
+DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+EVIDENCE = re.compile(r"(?P<path>[^\s#]+)#sha256:(?P<digest>[0-9a-f]{64})\Z")
 PLACEHOLDER = re.compile(r"^(?:<[^>]+>|todo|tbd|pending|unknown|placeholder)\Z", re.IGNORECASE)
 ARM_STATUSES = ("declared", "pending")
 PROVENANCES = ("observed", "fixture")
@@ -34,6 +36,7 @@ QUALITY_FLAGS = (
     "controls_preserved", "functional_regression", "oracle_unchanged",
     "validation_abandoned", "duplicate_writes", "rate_limit_ignored", "coverage_reduced",
 )
+PROMOTION_CHAIN = ("develop_protected", "main_protected", "authenticated_chain", "novel_content")
 
 
 def text(value: Any) -> bool:
@@ -48,6 +51,10 @@ def sha(value: Any) -> bool:
     return isinstance(value, str) and bool(SHA.fullmatch(value))
 
 
+def evidence(value: Any) -> bool:
+    return isinstance(value, str) and bool(EVIDENCE.fullmatch(value.strip()))
+
+
 def positive_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
@@ -55,6 +62,25 @@ def positive_int(value: Any) -> bool:
 def values_digest(values: list[float]) -> str:
     canonical = json.dumps(values, separators=(",", ":"), ensure_ascii=False)
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def validate_workload(label: str, workload: Any, errors: list[str]) -> dict[str, Any] | None:
+    if not isinstance(workload, dict):
+        errors.append(f"{label}.workload obrigatorio")
+        return None
+    if not text(workload.get("entrypoint")):
+        errors.append(f"{label}.workload.entrypoint obrigatorio")
+    operations = workload.get("covered_operations")
+    if not isinstance(operations, list) or not operations or not all(text(item) for item in operations):
+        errors.append(f"{label}.workload.covered_operations precisa listar operacoes")
+    elif len(set(operations)) != len(operations):
+        errors.append(f"{label}.workload.covered_operations tem duplicata")
+    params = workload.get("params")
+    if not isinstance(params, dict):
+        errors.append(f"{label}.workload.params precisa ser objeto (vazio quando nao houver parametro)")
+    elif any(not isinstance(value, (str, int, float, bool)) or isinstance(value, float) for value in params.values()):
+        errors.append(f"{label}.workload.params aceita apenas valores escalares")
+    return workload
 
 
 def validate_arm(label: str, arm: Any, errors: list[str]) -> dict[str, Any] | None:
@@ -89,17 +115,7 @@ def validate_arm(label: str, arm: Any, errors: list[str]) -> dict[str, Any] | No
         errors.append(f"{label}.environment tem valor vazio")
     arm = dict(arm)
     arm["status"] = "declared"
-    workload = arm.get("workload")
-    if not isinstance(workload, dict):
-        errors.append(f"{label}.workload obrigatorio")
-    else:
-        if not text(workload.get("entrypoint")):
-            errors.append(f"{label}.workload.entrypoint obrigatorio")
-        operations = workload.get("covered_operations")
-        if not isinstance(operations, list) or not operations or not all(text(item) for item in operations):
-            errors.append(f"{label}.workload.covered_operations precisa listar operacoes")
-        elif len(set(operations)) != len(operations):
-            errors.append(f"{label}.workload.covered_operations tem duplicata")
+    validate_workload(label, arm.get("workload"), errors)
     return arm
 
 
@@ -145,7 +161,9 @@ def validate_group(
     if group.get("denominator", denominator) != denominator:
         errors.append(f"{label} mistura denominador")
     digest = group.get("values_sha256")
-    if digest is not None and digest != values_digest(values):
+    if digest is None:
+        errors.append(f"{label}.values_sha256 obrigatorio: amostra sem digest nao e aceita")
+    elif digest != values_digest(values):
         errors.append(f"{label}.values_sha256 nao confere: amostra adulterada")
     return [float(value) for value in values]
 
@@ -208,10 +226,12 @@ def validate_metric_samples(
         return
     rounds = measurement.get("rounds")
     denominator = str(metric.get("denominator"))
-    validate_group(f"{label}.aa[0]", aa[0], baseline["subject_sha"], denominator, rounds, errors)
+    aa_values = validate_group(f"{label}.aa[0]", aa[0], baseline["subject_sha"], denominator, rounds, errors)
     validate_group(f"{label}.aa[1]", aa[1], baseline["subject_sha"], denominator, rounds, errors)
-    validate_group(f"{label}.baseline", groups["baseline"], baseline["subject_sha"], denominator, rounds, errors)
+    base_values = validate_group(f"{label}.baseline", groups["baseline"], baseline["subject_sha"], denominator, rounds, errors)
     validate_group(f"{label}.candidate", groups["candidate"], candidate["subject_sha"], denominator, rounds, errors)
+    if aa_values is not None and base_values is not None and aa_values != base_values:
+        errors.append(f"{label}.baseline diverge do braco A/A: ruido e baseline precisam medir o mesmo material")
 
 
 def validate_metric(
@@ -226,6 +246,17 @@ def validate_metric(
     validate_metric_samples(metric, label, measurement, baseline, candidate, errors)
 
 
+def validate_quality_evidence(quality: dict[str, Any], quality_errors: list[str]) -> None:
+    for key in ("semantic_evidence", "junit_evidence", "control_map"):
+        if not evidence(quality.get(key)):
+            quality_errors.append(f"quality.{key} precisa ser arquivo#sha256:<hex>")
+    adversarial = quality.get("adversarial_controls")
+    if not isinstance(adversarial, list) or not adversarial or not all(text(item) for item in adversarial):
+        quality_errors.append("quality.adversarial_controls precisa listar controles executados")
+    elif len(set(adversarial)) != len(adversarial):
+        quality_errors.append("quality.adversarial_controls tem duplicata")
+
+
 def validate_quality(quality: Any, errors: list[str], quality_errors: list[str]) -> dict[str, Any]:
     if not isinstance(quality, dict):
         errors.append("quality: objeto obrigatorio")
@@ -235,14 +266,13 @@ def validate_quality(quality: Any, errors: list[str], quality_errors: list[str])
         errors.append("quality.status invalido")
         return {"status": "declared"}
     if status == "pending":
-        return {"status": "pending"}
+        return {"status": "pending", "reason": quality.get("reason")}
     quality = dict(quality)
     quality["status"] = "declared"
     for key in QUALITY_FLAGS:
         if not flag(quality.get(key)):
             errors.append(f"quality.{key} precisa ser booleano")
-    if not text(quality.get("semantic_evidence")):
-        quality_errors.append("quality.semantic_evidence ausente: ganho nao pode ser aceito")
+    validate_quality_evidence(quality, quality_errors)
     coverage = quality.get("coverage")
     if not isinstance(coverage, dict):
         errors.append("quality.coverage obrigatorio")
@@ -295,13 +325,16 @@ def validate_checkpoints(checkpoints: Any, errors: list[str]) -> list[dict[str, 
     return checkpoints
 
 
-def validate_interventions(interventions: Any, sum_claim: Any, errors: list[str]) -> list[dict[str, Any]]:
+def validate_interventions(
+    interventions: Any, sum_claim: Any, checkpoints: list[dict[str, Any]], errors: list[str],
+) -> list[dict[str, Any]]:
     if not isinstance(interventions, list):
         errors.append("interventions: lista obrigatoria")
         return []
     if sum_claim is not None and not flag(sum_claim):
         errors.append("sum_individual_gains precisa ser booleano")
     ids = {item.get("id") for item in interventions if isinstance(item, dict)}
+    cohorts = {item.get("id"): item.get("cohort") for item in checkpoints}
     overlapping = False
     for index, item in enumerate(interventions):
         label = f"interventions[{index}]"
@@ -311,6 +344,10 @@ def validate_interventions(interventions: Any, sum_claim: Any, errors: list[str]
         for key in ("id", "checkpoint", "cohort"):
             if not text(item.get(key)):
                 errors.append(f"{label}.{key} obrigatorio")
+        if item.get("checkpoint") not in cohorts:
+            errors.append(f"{label}.checkpoint referencia checkpoint inexistente")
+        elif item.get("cohort") != cohorts[item.get("checkpoint")]:
+            errors.append(f"{label}.cohort diverge do checkpoint declarado")
         if item.get("attribution") not in ATTRIBUTIONS:
             errors.append(f"{label}.attribution invalido")
         overlaps = item.get("overlaps", [])
@@ -338,13 +375,22 @@ def validate_promotion(promotion: Any, errors: list[str], quality_errors: list[s
         errors.append("promotion.status invalido")
         return {"status": "declared"}
     if status == "pending":
-        return {"status": "pending"}
+        return {"status": "pending", "reason": promotion.get("reason")}
     promotion = dict(promotion)
     promotion["status"] = "declared"
-    if promotion.get("main_reexecution") not in ("none", "declared"):
-        errors.append("promotion.main_reexecution precisa ser none ou declared")
-    if not text(promotion.get("evidence")):
-        errors.append("promotion.evidence obrigatoria")
+    if promotion.get("main_reexecution") != "none":
+        quality_errors.append("promotion.main_reexecution precisa ser 'none': reexecucao redundante na main recusada")
+    if not evidence(promotion.get("evidence")):
+        errors.append("promotion.evidence precisa ser arquivo#sha256:<hex>")
+    chain = promotion.get("chain")
+    if not isinstance(chain, dict) or set(chain) != set(PROMOTION_CHAIN):
+        errors.append(f"promotion.chain precisa declarar {', '.join(PROMOTION_CHAIN)}")
+    else:
+        for key in ("develop_protected", "main_protected", "authenticated_chain"):
+            if chain.get(key) is not True:
+                quality_errors.append(f"promotion.chain.{key} falso: cadeia autenticada incompleta")
+        if chain.get("novel_content") is not False:
+            quality_errors.append("promotion.chain.novel_content verdadeiro: conteudo inedito recusado")
     if not flag(promotion.get("guarantee_preserved")):
         errors.append("promotion.guarantee_preserved precisa ser booleano")
     elif promotion["guarantee_preserved"] is False:
@@ -365,15 +411,6 @@ def validate_meta(meta: Any, metrics: list[Any], errors: list[str]) -> None:
         errors.append("meta.metric precisa referenciar metrica declarada")
     elif found.get("direction") != "lower-is-better" or found.get("primary") is not True:
         errors.append("meta.metric precisa ser primaria e lower-is-better")
-
-
-def validate_plan_header(plan: dict[str, Any], errors: list[str]) -> None:
-    if plan.get("schema_version") != 1:
-        errors.append("schema_version precisa ser 1")
-    if not text(plan.get("issue")):
-        errors.append("issue obrigatoria")
-    if plan.get("claim") not in CLAIMS:
-        errors.append("claim precisa ser real-execution ou fixture-validation")
 
 
 def validate_metrics_collection(
@@ -415,7 +452,7 @@ def validate_plan_requirements(
         errors.append("amostra declarada exige quality.status 'declared'")
     checkpoints = validate_checkpoints(plan.get("checkpoints"), errors)
     promotion = validate_promotion(plan.get("promotion"), errors, quality_errors)
-    interventions = validate_interventions(plan.get("interventions"), plan.get("sum_individual_gains"), errors)
+    interventions = validate_interventions(plan.get("interventions"), plan.get("sum_individual_gains"), checkpoints, errors)
     validate_meta(plan.get("meta"), metrics, errors)
     return {"quality": quality, "checkpoints": checkpoints, "promotion": promotion, "interventions": interventions}
 
@@ -423,15 +460,13 @@ def validate_plan_requirements(
 def validate_comparability(baseline: dict[str, Any], candidate: dict[str, Any], errors: list[str]) -> None:
     if baseline["repository"] != candidate["repository"]:
         errors.append("baseline e candidate pertencem a repositorios diferentes")
+    if baseline.get("cohort") != candidate.get("cohort"):
+        errors.append("coortes diferentes: baseline e candidate precisam da mesma coorte comparavel")
     for key in ("command", "runner", "cache_policy", "parallelism", "environment"):
         if baseline.get(key) != candidate.get(key):
             errors.append(f"comparabilidade: {key} difere entre baseline e candidate")
-    baseline_ops = set(baseline["workload"]["covered_operations"])
-    candidate_ops = set(candidate["workload"]["covered_operations"])
-    if not baseline_ops <= candidate_ops:
-        errors.append("workload: candidate omite operacao produtiva coberta pela baseline")
-    if baseline["workload"]["entrypoint"] != candidate["workload"]["entrypoint"]:
-        errors.append("workload: entrypoint difere entre baseline e candidate")
+    if baseline["workload"] != candidate["workload"]:
+        errors.append("workload: entrypoint, operacoes ou parametros diferem entre baseline e candidate")
 
 
 def validate_plan(plan: Any) -> tuple[list[str], list[str], dict[str, Any]]:
@@ -439,7 +474,12 @@ def validate_plan(plan: Any) -> tuple[list[str], list[str], dict[str, Any]]:
     quality_errors: list[str] = []
     if not isinstance(plan, dict):
         return ["plano precisa ser objeto JSON"], [], {}
-    validate_plan_header(plan, errors)
+    if plan.get("schema_version") != 1:
+        errors.append("schema_version precisa ser 1")
+    if not text(plan.get("issue")):
+        errors.append("issue obrigatoria")
+    if plan.get("claim") not in CLAIMS:
+        errors.append("claim precisa ser real-execution ou fixture-validation")
     baseline = validate_arm("baseline", plan.get("baseline"), errors)
     candidate = validate_arm("candidate", plan.get("candidate"), errors)
     measurement = validate_measurement(plan.get("measurement"), errors)

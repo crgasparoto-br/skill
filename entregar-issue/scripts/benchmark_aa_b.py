@@ -2,27 +2,31 @@
 """Benchmark A/A/B com ruido, regra decisoria pre-declarada e preservacao semantica (#248).
 
 Consome um plano pre-declarado, valida identidade, comparabilidade, sequencia
-intercalada, amostras brutas e qualidade, e classifica cada metrica como
-`improvement`, `regression`, `within-noise`, `invalid-sample`, `fixture-only`,
-`rejected-gain` ou `unknown`. Ganho so e aceito com proveniencia observada,
-qualidade preservada e SHA exato; ausencia permanece UNKNOWN e nunca vira zero.
+intercalada, amostras brutas, digest, proveniencia, qualidade e promocao, e
+classifica cada metrica como `improvement`, `regression`, `within-noise`,
+`invalid-sample`, `fixture-only`, `rejected-gain` ou `unknown`. Ganho so e aceito
+com proveniencia observada, qualidade preservada e SHA exato; ausencia permanece
+UNKNOWN e nunca vira zero. Qualquer metrica recusada (primaria ou secundaria)
+impede o veredito `approved`.
 
 Exit codes: 0 approved, 2 rejected, 3 inconclusive/UNKNOWN.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
 from typing import Any
 
-from benchmark_aa_b_plan import validate_plan
+from benchmark_aa_b_plan import SOURCES, validate_plan
 from benchmark_aa_b_stats import classify, noise_estimate, relative_delta, summarize
 
 MAX_INPUT = 64 * 1024 * 1024
 SAMPLE_KEYS = ("aa", "baseline", "candidate")
-STAGES = ("delivery", "promotion", "end-to-end")
+STAGES = tuple(source for source in SOURCES if source in ("delivery", "promotion", "end-to-end"))
+REJECTED = ("regression", "invalid-sample", "fixture-only", "rejected-gain")
 DISPOSITIONS = {
     "improvement": "ganho comprovado; sustentado por controles preservados",
     "regression": "regressao material; remediar antes de qualquer conclusao",
@@ -30,8 +34,7 @@ DISPOSITIONS = {
     "reported": "indicador informativo; nao decide aprovacao",
     "fixture-only": "fixture nao comprova execucao real",
     "rejected-gain": "ganho aparente recusado por perda de garantia",
-    "invalid-sample": "amostra invalida; repetir a medicao",
-    "incomparable": "coorte incomparavel; repetir em ambiente equivalente",
+    "invalid-sample": "amostra invalida ou sem identidade; repetir a medicao",
     "unknown": "UNKNOWN; nenhuma conclusao permitida",
 }
 
@@ -58,15 +61,20 @@ def evaluate_metric(
     aa_second = [float(value) for value in metric["aa"][1]["values"]]
     base = summarize(base_values)
     cand = summarize(cand_values)
-    noise = noise_estimate(aa_first, aa_second, relevance)
+    noise = noise_estimate(aa_first, aa_second, relevance, base_values, cand_values)
+    provenance = metric["provenance"]
+    arms_consistent = provenance == baseline.get("provenance") == candidate.get("provenance")
     delta = relative_delta(base["median"], cand["median"])
-    classification = classify(delta, noise["threshold"], metric["direction"])
-    fixture = claim == "real-execution" and metric["provenance"] == "fixture"
-    if fixture:
-        classification = "fixture-only"
+    if not arms_consistent or base["median"] <= 0:
+        classification = "invalid-sample"
+        delta = None
+    else:
+        classification = classify(delta, noise["threshold"], metric["direction"])
+        if claim == "real-execution" and provenance == "fixture":
+            classification = "fixture-only"
     accepted = (
         classification == "improvement" and quality_ok is True
-        and claim == "real-execution" and metric["provenance"] == "observed"
+        and claim == "real-execution" and provenance == "observed" and arms_consistent
     )
     if quality_ok is False and classification == "improvement":
         classification = "rejected-gain"
@@ -81,7 +89,7 @@ def evaluate_metric(
         "scenario": metric.get("scenario", "normal"),
         "hotspot": metric.get("hotspot"),
         "denominator": metric["denominator"],
-        "provenance": metric["provenance"],
+        "provenance": provenance,
         "relevance": relevance,
         "baseline_reference": metric.get("baseline_reference"),
         "baseline": base,
@@ -91,7 +99,7 @@ def evaluate_metric(
         "classification": classification,
         "accepted_gain": accepted,
         "disposition": DISPOSITIONS[classification],
-        "claim_scope": "real-execution" if claim == "real-execution" and not fixture else "fixture",
+        "claim_scope": "real-execution" if claim == "real-execution" and provenance == "observed" else "fixture",
         "samples": {
             "aa[0]": aa_first,
             "aa[1]": aa_second,
@@ -114,7 +122,10 @@ def unknown_metric(metric: dict[str, Any], reason: str) -> dict[str, Any]:
 def evaluate_meta(meta: dict[str, Any], metrics: list[dict[str, Any]]) -> dict[str, Any]:
     target = meta["target_reduction"]
     found = next((item for item in metrics if item["id"] == meta["metric"]), None)
-    result = {"metric": meta["metric"], "target_reduction": target, "observed_delta": None, "status": "unknown"}
+    result = {
+        "metric": meta["metric"], "target_reduction": target, "label": f"Meta de reducao de {target:.0%}",
+        "observed_delta": None, "status": "unknown",
+    }
     if found is None or found["classification"] == "unknown":
         result["reason"] = "metrica nao medida; projecao nao substitui observacao"
     else:
@@ -148,17 +159,21 @@ def summarize_sources(metrics: list[dict[str, Any]]) -> dict[str, dict[str, int]
     return summary
 
 
-def evaluate(plan: dict[str, Any]) -> dict[str, Any]:
-    errors, quality_errors, context = validate_plan(plan)
+def evaluate(plan: Any, source: str | None = None) -> dict[str, Any]:
     report: dict[str, Any] = {
-        "schema_version": 1, "issue": plan.get("issue"), "claim": plan.get("claim"),
+        "schema_version": 1, "issue": plan.get("issue") if isinstance(plan, dict) else None,
+        "claim": plan.get("claim") if isinstance(plan, dict) else None,
+        "plan": {"source": source, "sha256": "sha256:" + hashlib.sha256(
+            json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest() if isinstance(plan, dict) else None},
         "verdict": "rejected", "gain_claimed": False,
-        "errors": errors, "quality_errors": quality_errors,
+        "errors": [], "quality_errors": [],
         "metrics": [], "unknowns": [], "summary_by_source": {},
-        "checkpoints": context.get("checkpoints", []),
-        "interventions": context.get("interventions", []),
-        "limitations": plan.get("limitations", []),
+        "checkpoints": [], "interventions": [],
+        "limitations": plan.get("limitations", []) if isinstance(plan, dict) else [],
     }
+    errors, quality_errors, context = validate_plan(plan)
+    report["errors"], report["quality_errors"] = errors, quality_errors
     if errors:
         return report
     baseline, candidate = context["baseline"], context["candidate"]
@@ -167,13 +182,15 @@ def evaluate(plan: dict[str, Any]) -> dict[str, Any]:
         baseline["status"] == "pending" or candidate["status"] == "pending"
         or quality["status"] == "pending" or promotion["status"] == "pending"
     )
+    report["checkpoints"] = context["checkpoints"]
+    report["interventions"] = context["interventions"]
     report["baseline"] = {key: baseline.get(key) for key in ("cohort", "subject_sha", "tree_sha", "status", "provenance", "runner")}
     report["candidate"] = {key: candidate.get(key) for key in ("cohort", "subject_sha", "tree_sha", "status", "provenance", "runner")}
     report["promotion"] = promotion
     if pending:
         report["comparability"] = dict.fromkeys((
             "same_repository", "same_environment", "same_command",
-            "same_cache_policy", "same_parallelism", "same_tree",
+            "same_cache_policy", "same_parallelism", "same_cohort", "workload",
         ), "UNKNOWN")
     else:
         report["comparability"] = {
@@ -182,19 +199,20 @@ def evaluate(plan: dict[str, Any]) -> dict[str, Any]:
             "same_command": baseline.get("command") == candidate.get("command"),
             "same_cache_policy": baseline.get("cache_policy") == candidate.get("cache_policy"),
             "same_parallelism": baseline.get("parallelism") == candidate.get("parallelism"),
-            "same_tree": baseline.get("tree_sha") == candidate.get("tree_sha"),
+            "same_cohort": baseline.get("cohort") == candidate.get("cohort"),
+            "workload": "identical" if baseline.get("workload") == candidate.get("workload") else "differs",
         }
     report["decision"] = {
         "noise_basis": "aa", "relevance": context["measurement"].get("relevance"),
         "rounds": context["measurement"].get("rounds"),
         "cache_policy": baseline.get("cache_policy") if not pending else "UNKNOWN",
         "parallelism": baseline.get("parallelism") if not pending else "UNKNOWN",
-        "rule": "material se |delta| >= max(ruido A/A, dispersao MAD/mediana, relevancia pre-declarada)",
+        "rule": "material se |delta| >= max(ruido A/A, dispersao MAD escalada de todos os bracos, relevancia pre-declarada)",
         "note": "cache e paralelismo precisam ser iguais; efeito deles nao e atribuido a otimizacao",
     }
     if pending:
         report["verdict"] = "inconclusive"
-        report["quality"] = {"status": "pending"}
+        report["quality"] = {"status": "pending", "reason": quality.get("reason")}
         for metric in plan.get("metrics", []):
             report["metrics"].append(unknown_metric(metric, "material, qualidade ou promocao pendente"))
             report["unknowns"].append(metric.get("id"))
@@ -205,6 +223,8 @@ def evaluate(plan: dict[str, Any]) -> dict[str, Any]:
     report["quality"] = {
         "status": "declared", "controls_preserved": quality.get("controls_preserved"),
         "semantic_evidence": quality.get("semantic_evidence"),
+        "junit_evidence": quality.get("junit_evidence"), "control_map": quality.get("control_map"),
+        "adversarial_controls": quality.get("adversarial_controls"),
         "functional_regression": quality.get("functional_regression"),
         "oracle_unchanged": quality.get("oracle_unchanged"),
         "coverage": quality.get("coverage"), "errors": quality_errors,
@@ -218,14 +238,13 @@ def evaluate(plan: dict[str, Any]) -> dict[str, Any]:
     report["summary_by_source"] = summarize_sources(report["metrics"])
     report["meta"] = evaluate_meta(plan["meta"], report["metrics"])
     primary = [item for item in report["metrics"] if item["primary"]]
-    rejected = {"regression", "invalid-sample", "incomparable", "fixture-only", "rejected-gain"}
-    if quality_errors or any(item["classification"] in rejected for item in primary):
+    if quality_errors or any(item["classification"] in REJECTED for item in report["metrics"]):
         report["verdict"] = "rejected"
     elif any(item["classification"] == "unknown" for item in primary) or not primary:
         report["verdict"] = "inconclusive"
     else:
         report["verdict"] = "approved"
-    report["gain_claimed"] = any(item.get("accepted_gain") for item in report["metrics"])
+    report["gain_claimed"] = report["verdict"] != "rejected" and any(item.get("accepted_gain") for item in report["metrics"])
     return report
 
 
@@ -245,13 +264,15 @@ def before_after(item: dict[str, Any]) -> tuple[str, str]:
 
 
 def _header_lines(report: dict[str, Any]) -> list[str]:
+    meta = report.get("meta") or {}
+    plan = report.get("plan") or {}
     return [
         f"# Benchmark A/A/B — {report.get('issue')}", "",
         f"- Veredito: **{report['verdict']}**",
         f"- Alegacao: `{report.get('claim')}`",
         f"- Ganho comprovado: {'sim' if report.get('gain_claimed') else 'nao'}",
-        f"- Meta exploratoria de 30%: `{report.get('meta', {}).get('status', 'unknown')}`",
-        "- Plano: `entregar-issue/references/benchmark-aa-b-plan.json`; script: `entregar-issue/scripts/benchmark_aa_b.py`.", "",
+        f"- {meta.get('label', 'Meta')}: `{meta.get('status', 'unknown')}`",
+        f"- Plano: `{plan.get('source') or 'UNKNOWN'}`; digest: `{plan.get('sha256') or 'UNKNOWN'}`; script: `entregar-issue/scripts/benchmark_aa_b.py`.", "",
     ]
 
 
@@ -323,12 +344,13 @@ def _quality_lines(report: dict[str, Any]) -> list[str]:
     lines = [
         "", "## Qualidade e preservacao semantica", "",
         f"- Status: `{quality.get('status')}`; controles preservados: {quality.get('controls_preserved')}.",
-        f"- Evidencia semantica: {quality.get('semantic_evidence') or 'UNKNOWN'}.",
+        f"- Evidencia semantica: {quality.get('semantic_evidence') or 'UNKNOWN'}; JUnit: {quality.get('junit_evidence') or 'UNKNOWN'}.",
+        f"- Mapa de controles: {quality.get('control_map') or 'UNKNOWN'}; adversariais: {quality.get('adversarial_controls') or 'UNKNOWN'}.",
         f"- Cobertura: {quality.get('coverage') or 'UNKNOWN'}.",
     ]
     if quality.get("errors"):
         lines.append(f"- Falhas: {'; '.join(quality['errors'])}.")
-    lines.append(f"- Promocao: status `{promotion.get('status')}`; reexecucao na main: {promotion.get('main_reexecution', 'UNKNOWN')}; garantia preservada: {promotion.get('guarantee_preserved', 'UNKNOWN')}.")
+    lines.append(f"- Promocao: status `{promotion.get('status')}`; reexecucao na main: {promotion.get('main_reexecution', 'UNKNOWN')}; cadeia: {promotion.get('chain', 'UNKNOWN')}; garantia preservada: {promotion.get('guarantee_preserved', 'UNKNOWN')}.")
     return lines
 
 
@@ -346,7 +368,7 @@ def _stage_lines(report: dict[str, Any]) -> list[str]:
 
 def _meta_lines(report: dict[str, Any]) -> list[str]:
     meta = report.get("meta") or {}
-    lines = ["", "## Meta exploratoria de 30%", "",
+    lines = ["", f"## {meta.get('label', 'Meta')}", "",
              f"- Metrica: `{meta.get('metric')}`; alvo de reducao: {meta.get('target_reduction')}; delta observado: {fmt(meta.get('observed_delta'))}; status: `{meta.get('status')}`."]
     if meta.get("reason"):
         lines.append(f"- Motivo: {meta['reason']}.")
@@ -411,8 +433,8 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"plano invalido: {exc}", file=sys.stderr)
         return 2
-    report = evaluate(plan)
-    args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    report = evaluate(plan, str(args.plan))
+    args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
     if args.markdown:
         args.markdown.write_text(render_markdown(report), encoding="utf-8")
     print(f"veredito: {report['verdict']}")
