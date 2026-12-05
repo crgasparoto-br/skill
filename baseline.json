@@ -1,11 +1,12 @@
 {
   "binding": {
     "checkout": {
-      "head": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "head": "61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d",
       "status": "verified",
-      "tree": "79c5ae7d477d137c462ca48db176deebc2004a98"
+      "tree": "52193bb7e8cf1db1cb83c6d423208b188e655b5a"
     },
     "config_sha256": {
+      ".github/workflows/controller-baseline.yml": "sha256:718d6e389aafa5c1bd7980e6ca0c646ae5e35d391bff010e2406f17a2cf4dcef",
       ".github/workflows/dependency-audit.yml": "sha256:142ea624c96ba50b3dce284ad861a6e7013346415ba04f559f51b2f1f8ef3fb5",
       ".github/workflows/dot-ci-advisory.yml": "sha256:f80a41818665d7dc0ec7f80faa7c5884c744a69f8ad94eaa6760698b0b1bb3e4",
       ".github/workflows/github-audit-mcp-lock.yml": "sha256:192704bdcdd5e9ff6cbd658a4de2cbd11f3c0175567d4d97e491757c6c34ea7b",
@@ -19,21 +20,23 @@
       ".github/workflows/reusable-publish-handoff.yml": "sha256:11ee9c2ca696c5743d7abd753c52dc5a348af719390bb3e57d7a72a477577deb",
       ".github/workflows/session-review.yml": "sha256:0614685b55f367c24bfb7e1975a1151f614440eb5c3d70cf7a5f2c8b927b04a6",
       ".github/workflows/solo-audit-attestation.yml": "sha256:7e3ebd558e7ea47edcb66ccf984d0e44ed536bd88f22f6acc5d0933f74e81841",
-      ".github/workflows/validate.yml": "sha256:1029c927c97983dc482609c187ff944f8384d95a8c256e19e458cc98a3d937dd",
+      ".github/workflows/validate.yml": "sha256:b5b17ddfd9ef479f65a97e32f112488a42104eb4346fc6aabdb6e335710b3c86",
       "config/context-budget.json": "sha256:541e1b6bcc871dbf3fb830029440c9eab3d59ff9dae26160cac9ffff1b438728",
       "pytest.ini": "sha256:09f1a1c98d995d5187690a75bd283e4c6930890788327e7745f9b3e7254ff452"
     },
     "environment": {
       "declared": {
-        "os": "linux-aarch64",
-        "python": "3.12.3",
+        "image": "ubuntu26",
+        "os": "linux-x86_64",
+        "python": "3.12.16",
         "runner": "github-hosted"
       },
       "reason": "ambiente remoto não é observado localmente; só o run/attempt o identifica",
       "status": "declared"
     },
     "facts": "validated",
-    "junit_sha256": "sha256:ba173323c4aa56fd930bf15e0abb96283399fa698712ab792cda530f18d89d22",
+    "junit_sha256": "sha256:1f0365d8538cbc03b7f326368003993a891081c04714abccd4bb57419e89b005",
+    "junit_subject_sha": "61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d",
     "merge_preview": {
       "head_sha": null,
       "reason": "merge preview não declarado; HEAD e merge SHA não são equivalentes por presunção",
@@ -53,24 +56,92 @@
         "unit": "bytes"
       },
       {
-        "consumption": 4133,
+        "consumption": 4174,
         "limit": 5000,
         "measure": "suite_cases",
         "ownership": "validate",
         "phase": "suite-cases",
-        "source": "histórico declarado: 3689 casos no run 46415950120",
+        "reference_delta": 485,
+        "reference_run": 46415950120,
+        "reference_value": 3689,
+        "source": "teto declarado; referência histórica de 3689 casos no run 46415950120 é comparada com o consumo do material medido",
+        "source_consistency": "divergent",
         "status": "within",
         "unit": "cases"
       },
       {
-        "consumption": 478.718,
+        "consumption": 335.308,
         "limit": 600,
         "measure": "suite_seconds",
         "ownership": "validate",
         "phase": "suite-seconds",
-        "source": "histórico declarado: 417,57 s de pytest no run 46415950120",
+        "reference_delta": -82.262,
+        "reference_run": 46415950120,
+        "reference_value": 417.57,
+        "source": "teto declarado; referência histórica de 417,57 s de pytest no run 46415950120 é comparada com o consumo do material medido",
+        "source_consistency": "divergent",
         "status": "within",
         "unit": "seconds"
+      },
+      {
+        "consumption": null,
+        "limit": 12,
+        "measure": "UNKNOWN",
+        "ownership": "entregar-issue",
+        "phase": "flow-cycles",
+        "source": "ciclos por tarefa não são instrumentados pelo relatório; ausência é UNKNOWN, não zero",
+        "status": "UNKNOWN",
+        "unit": "cycles"
+      },
+      {
+        "consumption": null,
+        "limit": 6,
+        "measure": "UNKNOWN",
+        "ownership": "entregar-issue",
+        "phase": "retry-attempts",
+        "source": "tentativas de retry não são instrumentadas; os cenários de fluxo são fixture declarada",
+        "status": "UNKNOWN",
+        "unit": "attempts"
+      },
+      {
+        "consumption": null,
+        "limit": 40,
+        "measure": "UNKNOWN",
+        "ownership": "entregar-issue",
+        "phase": "observations",
+        "source": "observações de sessão não são contadas pelo relatório",
+        "status": "UNKNOWN",
+        "unit": "observations"
+      },
+      {
+        "consumption": null,
+        "limit": 200,
+        "measure": "UNKNOWN",
+        "ownership": "validate",
+        "phase": "github-calls",
+        "source": "chamadas à API do GitHub não são instrumentadas pelo pytest",
+        "status": "UNKNOWN",
+        "unit": "calls"
+      },
+      {
+        "consumption": null,
+        "limit": 600,
+        "measure": "UNKNOWN",
+        "ownership": "entregar-issue",
+        "phase": "materializations",
+        "source": "tempo de materialização de ambiente não é separado do tempo de parede",
+        "status": "UNKNOWN",
+        "unit": "seconds"
+      },
+      {
+        "consumption": null,
+        "limit": 60000,
+        "measure": "UNKNOWN",
+        "ownership": "operator",
+        "phase": "pr-substitution",
+        "source": "substituição do corpo da PR não é cronometrada nem medida pelo relatório",
+        "status": "UNKNOWN",
+        "unit": "bytes"
       },
       {
         "consumption": null,
@@ -114,7 +185,7 @@
       "modules": [
         "tests.test_eval_harness"
       ],
-      "seconds": 136.752,
+      "seconds": 130.476,
       "status": "measured"
     },
     {
@@ -124,16 +195,18 @@
       "modules": [
         "higienizar-repositorio.tests.test_hygiene_profile"
       ],
-      "seconds": 82.763,
+      "seconds": 36.185,
       "status": "measured"
     },
     {
       "candidate": "semantic-mutation-saturation",
-      "cases": 0,
+      "cases": 32,
       "match": "semantic_mutation",
-      "modules": [],
-      "seconds": null,
-      "status": "UNKNOWN"
+      "modules": [
+        "tests.test_semantic_mutation_saturation_gate"
+      ],
+      "seconds": 38.658,
+      "status": "measured"
     },
     {
       "candidate": "handoff-postcondition",
@@ -160,7 +233,7 @@
         "entregar-issue.tests.test_universal_post_write_handoff_guard",
         "tests.test_release_handoff"
       ],
-      "seconds": 131.871,
+      "seconds": 68.433,
       "status": "measured"
     },
     {
@@ -170,7 +243,7 @@
       "modules": [
         "entregar-issue.tests.test_codebase_grounding"
       ],
-      "seconds": 30.271,
+      "seconds": 13.928,
       "status": "measured"
     },
     {
@@ -180,7 +253,7 @@
       "modules": [
         "entregar-issue.tests.test_publisher_git_evidence_boundary"
       ],
-      "seconds": 0.028,
+      "seconds": 0.023,
       "status": "measured"
     }
   ],
@@ -1075,8 +1148,8 @@
       },
       {
         "allowance_matches": null,
-        "byte_utilization": 0.8637,
-        "bytes": 15035,
+        "byte_utilization": 0.9404,
+        "bytes": 16370,
         "exceeds_bytes": false,
         "exceeds_line_chars": false,
         "exception": false,
@@ -1085,7 +1158,7 @@
           "max_bytes": 17408,
           "max_line_chars": 1000
         },
-        "max_line_chars": 828,
+        "max_line_chars": 854,
         "path": "entregar-issue/references/controller-execution-efficiency.md"
       },
       {
@@ -1932,84 +2005,280 @@
   "controls": {
     "controls": [
       {
-        "area": "identidade do material",
-        "oracle": "identidade sem campo obrigatório é recusada antes da medição",
-        "risk": "medir material que não é o SHA declarado",
-        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_missing_identity_field_is_rejected",
+        "area": "contexto medido",
+        "oracle": "bytes, casos e workflows são lidos das fontes reais",
+        "risk": "baseline sem medição de control planes",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_measures_context_suite_and_workflows",
         "test_executed": true
       },
       {
-        "area": "checkout divergente",
-        "oracle": "HEAD/tree do checkout precisam coincidir com a identidade",
-        "risk": "relatório de outro checkout atribuído ao SHA",
-        "test": "entregar-issue.tests.test_controller_baseline.CheckoutBindingTest::test_divergent_checkout_is_rejected",
+        "area": "parede ausente",
+        "oracle": "parede ausente é UNKNOWN, não ganho",
+        "risk": "ausência de tempo virar zero",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_missing_wall_time_is_unknown_not_zero",
         "test_executed": true
       },
       {
-        "area": "JUnit vinculado ao artefato",
+        "area": "sobreposição",
+        "oracle": "parede menor que a soma é sobreposição",
+        "risk": "paralelismo virar ganho de tempo",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_wall_below_case_sum_is_overlap_not_gain",
+        "test_executed": true
+      },
+      {
+        "area": "dupla contagem",
+        "oracle": "ID repetido reprova a amostra",
+        "risk": "mesmo caso somado duas vezes",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_duplicate_case_id_is_rejected",
+        "test_executed": true
+      },
+      {
+        "area": "totais de falha",
+        "oracle": "falhas declaradas precisam fechar com os casos",
+        "risk": "zero declarado esconder falha",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_declared_failure_totals_must_match_parsed_cases",
+        "test_executed": true
+      },
+      {
+        "area": "subtestes sem recibo",
+        "oracle": "diferença sem recibo fica UNKNOWN",
+        "risk": "diferença declarada virar subteste inventado",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_declared_tests_above_cases_do_not_become_subtests_without_facts",
+        "test_executed": true
+      },
+      {
+        "area": "subtestes com recibo",
+        "oracle": "recibo de fatos fornece a contagem",
+        "risk": "contagem de subtestes sem fonte",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_facts_supply_the_subtest_count",
+        "test_executed": true
+      },
+      {
+        "area": "zero explícito",
+        "oracle": "caso com falha contradiz o total declarado",
+        "risk": "atributo zero esconder caso com falha",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_explicit_zero_failures_cannot_hide_failed_cases",
+        "test_executed": true
+      },
+      {
+        "area": "tempos ausentes",
+        "oracle": "soma indisponível é UNKNOWN",
+        "risk": "tempo ausente virar zero",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_absent_times_are_unknown_not_zero",
+        "test_executed": true
+      },
+      {
+        "area": "ambiente divergente",
+        "oracle": "runtime local precisa coincidir com a identidade",
+        "risk": "medição local apresentada como remota",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_divergent_environment_is_rejected",
+        "test_executed": true
+      },
+      {
+        "area": "remoto sem recibo",
+        "oracle": "GitHub-hosted exige recibo de fatos",
+        "risk": "execução remota sem recibo",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_github_hosted_requires_facts",
+        "test_executed": true
+      },
+      {
+        "area": "run divergente",
+        "oracle": "run_id do recibo precisa coincidir",
+        "risk": "recibo de outro run",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_github_hosted_facts_bind_the_run",
+        "test_executed": true
+      },
+      {
+        "area": "merge preview ausente",
+        "oracle": "ausência de merge preview é UNKNOWN",
+        "risk": "presumir igualdade de HEAD e merge",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_merge_preview_absence_is_unknown",
+        "test_executed": true
+      },
+      {
+        "area": "G0 ausente",
+        "oracle": "G0 ausente é UNKNOWN somente leitura",
+        "risk": "reconstruir G0 sem fonte",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_g0_absence_is_unknown_and_observed_requires_fields",
+        "test_executed": true
+      },
+      {
+        "area": "histórico observado",
+        "oracle": "observação histórica precisa se declarar declared",
+        "risk": "histórico virar coorte medida",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_history_must_be_declared_not_observed",
+        "test_executed": true
+      },
+      {
+        "area": "comando reutilizável",
+        "oracle": "comando de teste declarado é inventariado",
+        "risk": "suíte em workflow reutilizável ficar invisível",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_declared_test_command_of_reusable_workflow_is_inventoried",
+        "test_executed": true
+      },
+      {
+        "area": "runner indireto",
+        "oracle": "script coletor é classificado como indireto",
+        "risk": "coletor indireto ficar invisível",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_quoted_indirect_runner_is_inventoried",
+        "test_executed": true
+      },
+      {
+        "area": "MCP sem suíte",
+        "oracle": "MCP sem passo de suíte é UNKNOWN",
+        "risk": "MCP declarado virar teste executado",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_mcp_suite_without_workflow_step_is_unknown",
+        "test_executed": true
+      },
+      {
+        "area": "controles executados",
+        "oracle": "teste do controle é conferido no JUnit",
+        "risk": "controle apontar teste inexistente",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_controls_map_tests_to_execution",
+        "test_executed": true
+      },
+      {
+        "area": "total abaixo",
+        "oracle": "total abaixo dos casos reprova",
+        "risk": "total declarado menor que os casos",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_declared_total_below_parsed_cases_is_rejected",
+        "test_executed": true
+      },
+      {
+        "area": "artefato stale",
         "oracle": "digest do JUnit difere do artefato declarado",
         "risk": "JUnit de outro run somado à baseline",
         "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_stale_artifact_digest_is_rejected",
         "test_executed": true
       },
       {
-        "area": "dupla contagem",
-        "oracle": "ID de caso repetido reprova a amostra",
-        "risk": "mesmo caso somado duas vezes",
-        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_duplicate_case_id_is_rejected",
+        "area": "outro HEAD",
+        "oracle": "subject_sha do recibo precisa coincidir",
+        "risk": "recibo de outro material",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_facts_from_another_head_are_rejected",
         "test_executed": true
       },
       {
-        "area": "totais declarados",
-        "oracle": "total declarado precisa fechar com os casos lidos",
-        "risk": "métrica fabricada escondendo falhas reais",
-        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_explicit_zero_failures_cannot_hide_failed_cases",
+        "area": "digest do JUnit",
+        "oracle": "junit_sha256 precisa coincidir com os bytes lidos",
+        "risk": "recibo apontar outro JUnit",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_facts_junit_digest_must_match_read_bytes",
         "test_executed": true
       },
       {
-        "area": "ausência de métrica",
-        "oracle": "sem tempo, soma e comparação de parede ficam UNKNOWN",
-        "risk": "ausência convertida em zero",
-        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_absent_times_are_unknown_not_zero",
+        "area": "execução falha",
+        "oracle": "exit_code diferente de zero reprova",
+        "risk": "suíte falha virar baseline",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_failed_execution_is_not_a_baseline",
         "test_executed": true
       },
       {
-        "area": "equivalência de ambiente",
-        "oracle": "ambiente local declarado é conferido com o runtime",
-        "risk": "falsa equivalência entre ambientes",
-        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_divergent_environment_is_rejected",
+        "area": "workflow inexistente",
+        "oracle": "caminho do mapa precisa existir",
+        "risk": "mapa apontar workflow ausente",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_workflow_map_cannot_reference_missing_workflow",
         "test_executed": true
       },
       {
-        "area": "execução remota",
-        "oracle": "runner GitHub-hosted exige recibo de fatos",
-        "risk": "JUnit remoto sem vínculo de run/attempt",
-        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_github_hosted_requires_facts",
+        "area": "propósito declarado",
+        "oracle": "propósito declarado remove o UNKNOWN",
+        "risk": "workflow sem propósito",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_workflow_map_supplies_declared_purpose",
         "test_executed": true
       },
       {
-        "area": "coorte",
-        "oracle": "coorte divergente da declarada reprova a amostra",
-        "risk": "coortes misturadas",
-        "test": "entregar-issue.tests.test_controller_baseline.BaselineCliTest::test_cli_rejects_mixed_cohort",
+        "area": "fluxo fixture",
+        "oracle": "fluxo é declarado fixture",
+        "risk": "fixture virar observação real",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_flows_are_reported_as_fixture_and_unknown_observation",
         "test_executed": true
       },
       {
         "area": "determinismo",
         "oracle": "duas execuções produzem o mesmo JSON",
-        "risk": "relatório não reproduzível",
+        "risk": "relatório variar sem mudança de fonte",
         "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_report_is_deterministic",
+        "test_executed": true
+      },
+      {
+        "area": "identidade incompleta",
+        "oracle": "campo obrigatório ausente reprova",
+        "risk": "medir sem identidade completa",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_missing_identity_field_is_rejected",
+        "test_executed": true
+      },
+      {
+        "area": "tempo negativo",
+        "oracle": "tempo negativo reprova",
+        "risk": "tempo negativo distorcer soma",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_negative_time_is_rejected",
+        "test_executed": true
+      },
+      {
+        "area": "exceção de contexto",
+        "oracle": "exceção precisa coincidir com os bytes medidos",
+        "risk": "exceção de orçamento sem medição",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineReportTest::test_allowance_must_be_an_actual_measurement",
+        "test_executed": true
+      },
+      {
+        "area": "cenários de fluxo",
+        "oracle": "retry sem nova hipótese é repetição evitável",
+        "risk": "retry evitável virar passo material",
+        "test": "entregar-issue.tests.test_controller_baseline.FlowScenarioTest::test_scenarios_classify_required_work_and_avoidable_repetition",
+        "test_executed": true
+      },
+      {
+        "area": "fluxo de outro material",
+        "oracle": "subject_sha do fluxo precisa coincidir",
+        "risk": "cenário de outro SHA",
+        "test": "entregar-issue.tests.test_controller_baseline.FlowScenarioTest::test_scenarios_from_another_material_are_rejected",
+        "test_executed": true
+      },
+      {
+        "area": "cenários duplicados",
+        "oracle": "id de cenário precisa ser único",
+        "risk": "cenário contado duas vezes",
+        "test": "entregar-issue.tests.test_controller_baseline.FlowScenarioTest::test_duplicate_scenario_ids_are_rejected",
+        "test_executed": true
+      },
+      {
+        "area": "checkout divergente",
+        "oracle": "HEAD/tree do checkout precisam coincidir ou ser ancestral",
+        "risk": "relatório de outro checkout atribuído ao SHA",
+        "test": "entregar-issue.tests.test_controller_baseline.CheckoutBindingTest::test_divergent_checkout_is_rejected",
+        "test_executed": true
+      },
+      {
+        "area": "CLI JSON e Markdown",
+        "oracle": "CLI grava JSON determinístico e Markdown",
+        "risk": "saída sem diagnóstico humano",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineCliTest::test_cli_writes_json_and_markdown",
+        "test_executed": true
+      },
+      {
+        "area": "coorte misturada",
+        "oracle": "cohort divergente reprova",
+        "risk": "medições de coortes diferentes somadas",
+        "test": "entregar-issue.tests.test_controller_baseline.BaselineCliTest::test_cli_rejects_mixed_cohort",
+        "test_executed": true
+      },
+      {
+        "area": "baseline consumida",
+        "oracle": "resumo consome coorte, SHAs, casos e parede",
+        "risk": "consumidor ignorar a baseline",
+        "test": "entregar-issue.tests.test_controller_performance_contract::test_efficiency_report_consumes_controller_baseline",
         "test_executed": true
       }
     ],
     "status": "declared"
   },
   "declared_discrepancy": {
-    "cases": 4133,
-    "declared_tests": 4209,
+    "cases": 4174,
+    "declared_tests": 4250,
     "difference": 76,
-    "reason": "total declarado excede os casos lidos sem recibo próprio de subtestes",
-    "status": "UNKNOWN"
+    "status": "subtests-declared",
+    "subtests": 76
   },
   "flows": {
     "provenance": "fixture",
@@ -2083,10 +2352,13 @@
   },
   "g0": {
     "availability": {
-      "artifacts": "UNKNOWN: artefatos históricos não são recuperados por este coletor; não são reconstruídos",
-      "runs": "histórico completo não é recuperado por este coletor; só os 4 runs consultados"
+      "artifacts": "observed no run 47507567389 (artifact 15926779212)",
+      "jobs": "observed",
+      "mcp_calls": "UNKNOWN: chamadas MCP não são instrumentadas",
+      "runs": "observed"
     },
-    "captured_at": "2026-12-05T09:44:46Z",
+    "captured_at": "2026-12-05T10:44:45Z",
+    "captured_at_check": "verified",
     "checks": {
       "required": [
         {
@@ -2138,60 +2410,216 @@
       ]
     },
     "provenance": {
-      "captured_by": "gh api (somente leitura) + leitura local dos workflows",
-      "method": "consulta pontual; nada é reconstruído quando o registro não cobre o dado",
-      "read_only": true
+      "captured_at_source": "relógio do ambiente de execução",
+      "captured_by": "gh api (somente leitura) + leitura local dos workflows"
     },
     "read_only": true,
     "runs": {
+      "accumulated_job_seconds": 3076.0,
       "observed": [
         {
           "attempt": 1,
           "conclusion": "success",
           "event": "push",
+          "head_sha": "def91a51ada31ce38fe43b70a988bd55f6d39730",
+          "id": 47507556586,
+          "jobs": [
+            {
+              "completed_at": "2026-12-05T10:13:15Z",
+              "conclusion": "success",
+              "duration_seconds": 470.0,
+              "duration_status": "observed",
+              "id": 145635192288,
+              "name": "Measure controller baseline",
+              "started_at": "2026-12-05T10:05:25Z"
+            }
+          ],
+          "started_at": "2026-12-05T10:05:22Z",
+          "updated_at": "2026-12-05T10:13:16Z",
+          "workflow": "Measure controller baseline"
+        },
+        {
+          "attempt": 1,
+          "conclusion": "success",
+          "event": "pull_request",
+          "head_sha": "def91a51ada31ce38fe43b70a988bd55f6d39730",
+          "id": 47507567390,
+          "jobs": [
+            {
+              "completed_at": "2026-12-05T10:12:50Z",
+              "conclusion": "success",
+              "duration_seconds": 439.0,
+              "duration_status": "observed",
+              "id": 145635224985,
+              "name": "Structure and tests",
+              "started_at": "2026-12-05T10:05:31Z"
+            }
+          ],
+          "started_at": "2026-12-05T10:05:29Z",
+          "updated_at": "2026-12-05T10:12:51Z",
+          "workflow": "Validate skills"
+        },
+        {
+          "attempt": 1,
+          "conclusion": "success",
+          "event": "pull_request",
+          "head_sha": "def91a51ada31ce38fe43b70a988bd55f6d39730",
+          "id": 47507567389,
+          "jobs": [
+            {
+              "completed_at": "2026-12-05T10:12:41Z",
+              "conclusion": "success",
+              "duration_seconds": 430.0,
+              "duration_status": "observed",
+              "id": 145635224800,
+              "name": "Measure controller baseline",
+              "started_at": "2026-12-05T10:05:31Z"
+            }
+          ],
+          "started_at": "2026-12-05T10:05:29Z",
+          "updated_at": "2026-12-05T10:12:41Z",
+          "workflow": "Measure controller baseline"
+        },
+        {
+          "attempt": 1,
+          "conclusion": "success",
+          "event": "push",
           "head_sha": "34cd305bec95ff6de2065aa127550796dce22906",
-          "id": 46415950120
+          "id": 46415950120,
+          "jobs": [
+            {
+              "completed_at": "2026-11-30T12:18:01Z",
+              "conclusion": "success",
+              "duration_seconds": 489.0,
+              "duration_status": "observed",
+              "id": 141838564335,
+              "name": "Structure and tests",
+              "started_at": "2026-11-30T12:09:52Z"
+            }
+          ],
+          "started_at": "2026-11-30T12:09:50Z",
+          "updated_at": "2026-11-30T12:18:01Z",
+          "workflow": "Validate skills"
         },
         {
           "attempt": 1,
           "conclusion": "success",
           "event": "push",
           "head_sha": "40bb54dd257b8f3732b4e252e57d46875491790e",
-          "id": 46339077927
+          "id": 46339077927,
+          "jobs": [
+            {
+              "completed_at": "2026-11-30T02:16:39Z",
+              "conclusion": "success",
+              "duration_seconds": 451.0,
+              "duration_status": "observed",
+              "id": 141586176391,
+              "name": "Structure and tests",
+              "started_at": "2026-11-30T02:09:08Z"
+            }
+          ],
+          "started_at": "2026-11-30T02:09:06Z",
+          "updated_at": "2026-11-30T02:16:40Z",
+          "workflow": "Validate skills"
         },
         {
           "attempt": 1,
           "conclusion": "success",
           "event": "push",
           "head_sha": "b37dd1b0951b3c698c4cdd6d397d06c0539b8604",
-          "id": 46252397976
+          "id": 46252397976,
+          "jobs": [
+            {
+              "completed_at": "2026-11-29T10:34:36Z",
+              "conclusion": "success",
+              "duration_seconds": 434.0,
+              "duration_status": "observed",
+              "id": 141313368094,
+              "name": "Structure and tests",
+              "started_at": "2026-11-29T10:27:22Z"
+            }
+          ],
+          "started_at": "2026-11-29T10:27:20Z",
+          "updated_at": "2026-11-29T10:34:37Z",
+          "workflow": "Validate skills"
         },
         {
           "attempt": 1,
           "conclusion": "success",
           "event": "pull_request",
           "head_sha": "0d5cde421834c14e19a49ce7663b9933e0dc926f",
-          "id": 46411288673
+          "id": 46411288673,
+          "jobs": [
+            {
+              "completed_at": "2026-11-30T11:45:07Z",
+              "conclusion": "success",
+              "duration_seconds": 351.0,
+              "duration_status": "observed",
+              "id": 141822573412,
+              "name": "collect / Collect exact-SHA technical evidence",
+              "started_at": "2026-11-30T11:39:16Z"
+            },
+            {
+              "completed_at": "2026-11-30T11:45:21Z",
+              "conclusion": "success",
+              "duration_seconds": 12.0,
+              "duration_status": "observed",
+              "id": 141825589077,
+              "name": "collect / Require native GitHub audit evidence (exact SHA)",
+              "started_at": "2026-11-30T11:45:09Z"
+            },
+            {
+              "completed_at": "2026-11-30T11:45:07Z",
+              "conclusion": "skipped",
+              "duration_seconds": null,
+              "duration_status": "clock-skew",
+              "id": 141825591239,
+              "name": "collect / Require certified semantic handoff (exact SHA)",
+              "started_at": "2026-11-30T11:45:08Z"
+            }
+          ],
+          "started_at": "2026-11-30T11:39:14Z",
+          "updated_at": "2026-11-30T11:45:21Z",
+          "workflow": "Collect and certify exact-SHA handoff"
         }
       ],
-      "reruns": "UNKNOWN: cobertura limitada aos 4 runs observados; nenhum declara attempt > 1, o que não prova ausência de reexecução no histórico",
-      "source": "gh api repos/crgasparoto-br/skill/actions/runs/{id}"
+      "reruns": "UNKNOWN: cobertura limitada aos runs observados; nenhum declara attempt > 1, o que não prova ausência de reexecução no histórico",
+      "source": "gh api repos/crgasparoto-br/skill/actions/runs/{id} e /jobs"
     },
     "schema_version": 1,
-    "source": "gh api repos/crgasparoto-br/skill (branches, rulesets, actions/runs) e leitura local dos workflows — somente leitura, sem execução de workflow",
+    "source": "gh api repos/crgasparoto-br/skill (branches, rulesets, actions/runs e jobs) e leitura local dos workflows — somente leitura, sem execução de workflow",
     "status": "observed",
     "workflows": {
       "dispatch": [
+        ".github/workflows/controller-baseline.yml",
         ".github/workflows/dependency-audit.yml",
         ".github/workflows/github-audit-mcp-lock.yml",
         ".github/workflows/github-audit-mcp.yml"
       ],
-      "dispatch_reason": "workflows com workflow_dispatch podem ser disparados manualmente, mas nenhum deles é caminho de baseline: a medição só roda no validate.yml",
+      "dispatch_reason": "workflow_dispatch é o caminho da medição da baseline (controller-baseline.yml); o validate.yml não mede e o controller-baseline.yml não roda em push/pull_request",
       "files": [
         {
           "dispatch": true,
           "gate": false,
+          "hash_status": "verified",
           "jobs": 1,
+          "measure_steps": 1,
+          "path": ".github/workflows/controller-baseline.yml",
+          "permissions": {
+            "contents": "read"
+          },
+          "pytest_steps": 0,
+          "sha256": "sha256:718d6e389aafa5c1bd7980e6ca0c646ae5e35d391bff010e2406f17a2cf4dcef",
+          "triggers": [
+            "workflow_dispatch"
+          ]
+        },
+        {
+          "dispatch": true,
+          "gate": false,
+          "hash_status": "verified",
+          "jobs": 1,
+          "measure_steps": 0,
           "path": ".github/workflows/dependency-audit.yml",
           "permissions": {
             "contents": "read"
@@ -2207,7 +2635,9 @@
         {
           "dispatch": false,
           "gate": false,
+          "hash_status": "verified",
           "jobs": 1,
+          "measure_steps": 0,
           "path": ".github/workflows/dot-ci-advisory.yml",
           "permissions": {
             "actions": "read",
@@ -2224,7 +2654,9 @@
         {
           "dispatch": true,
           "gate": false,
+          "hash_status": "verified",
           "jobs": 1,
+          "measure_steps": 0,
           "path": ".github/workflows/github-audit-mcp-lock.yml",
           "permissions": {
             "contents": "read"
@@ -2239,7 +2671,9 @@
         {
           "dispatch": true,
           "gate": false,
+          "hash_status": "verified",
           "jobs": 1,
+          "measure_steps": 0,
           "path": ".github/workflows/github-audit-mcp.yml",
           "permissions": {
             "contents": "read"
@@ -2255,7 +2689,9 @@
         {
           "dispatch": false,
           "gate": false,
+          "hash_status": "verified",
           "jobs": 1,
+          "measure_steps": 0,
           "path": ".github/workflows/handoff-evidence.yml",
           "permissions": {
             "contents": "read",
@@ -2271,7 +2707,9 @@
         {
           "dispatch": false,
           "gate": false,
+          "hash_status": "verified",
           "jobs": 1,
+          "measure_steps": 0,
           "path": ".github/workflows/independent-audit-gate.yml",
           "permissions": {
             "actions": "read",
@@ -2288,7 +2726,9 @@
         {
           "dispatch": false,
           "gate": false,
+          "hash_status": "verified",
           "jobs": 2,
+          "measure_steps": 0,
           "path": ".github/workflows/main-native-evidence.yml",
           "permissions": {
             "contents": "read",
@@ -2304,7 +2744,9 @@
         {
           "dispatch": false,
           "gate": false,
+          "hash_status": "verified",
           "jobs": 1,
+          "measure_steps": 0,
           "path": ".github/workflows/prepare-neutral-audit-packet.yml",
           "permissions": {
             "actions": "read",
@@ -2323,7 +2765,9 @@
         {
           "dispatch": false,
           "gate": false,
+          "hash_status": "verified",
           "jobs": 1,
+          "measure_steps": 0,
           "path": ".github/workflows/publish-handoff.yml",
           "permissions": {
             "actions": "read",
@@ -2339,7 +2783,9 @@
         {
           "dispatch": false,
           "gate": false,
+          "hash_status": "verified",
           "jobs": 3,
+          "measure_steps": 0,
           "path": ".github/workflows/reusable-handoff.yml",
           "permissions": {
             "contents": "read",
@@ -2355,7 +2801,9 @@
         {
           "dispatch": false,
           "gate": false,
+          "hash_status": "verified",
           "jobs": 1,
+          "measure_steps": 0,
           "path": ".github/workflows/reusable-publish-handoff.yml",
           "permissions": {
             "actions": "read",
@@ -2371,7 +2819,9 @@
         {
           "dispatch": false,
           "gate": false,
+          "hash_status": "verified",
           "jobs": 1,
+          "measure_steps": 0,
           "path": ".github/workflows/session-review.yml",
           "permissions": {
             "actions": "read",
@@ -2393,7 +2843,9 @@
         {
           "dispatch": false,
           "gate": false,
+          "hash_status": "verified",
           "jobs": 1,
+          "measure_steps": 0,
           "path": ".github/workflows/solo-audit-attestation.yml",
           "permissions": {
             "actions": "read",
@@ -2416,20 +2868,23 @@
         {
           "dispatch": false,
           "gate": true,
+          "hash_status": "verified",
           "jobs": 1,
+          "measure_steps": 0,
           "path": ".github/workflows/validate.yml",
           "permissions": {
             "contents": "read"
           },
           "pytest_steps": 1,
-          "sha256": "sha256:1029c927c97983dc482609c187ff944f8384d95a8c256e19e458cc98a3d937dd",
+          "sha256": "sha256:b5b17ddfd9ef479f65a97e32f112488a42104eb4346fc6aabdb6e335710b3c86",
           "triggers": [
             "pull_request",
             "push"
           ]
         }
       ],
-      "gate": ".github/workflows/validate.yml"
+      "gate": ".github/workflows/validate.yml",
+      "measurement": ".github/workflows/controller-baseline.yml"
     }
   },
   "history": {
@@ -2493,8 +2948,9 @@
     "cohort": "ci-baseline-245",
     "command": "python -m pytest -q --junitxml=junit.xml",
     "environment": {
-      "os": "linux-aarch64",
-      "python": "3.12.3",
+      "image": "ubuntu26",
+      "os": "linux-x86_64",
+      "python": "3.12.16",
       "runner": "github-hosted"
     },
     "head_sha": null,
@@ -2502,12 +2958,14 @@
     "provenance": "observed",
     "repository": "crgasparoto-br/skill",
     "schema_version": 1,
-    "subject_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
-    "tree_sha": "79c5ae7d477d137c462ca48db176deebc2004a98",
-    "wall_seconds": null,
+    "subject_sha": "61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d",
+    "tree_sha": "52193bb7e8cf1db1cb83c6d423208b188e655b5a",
+    "wall_seconds": 339.575,
     "workflow": {
       "attempt": 1,
-      "run_id": 1
+      "job": "measure",
+      "name": "Measure controller baseline",
+      "run_id": 47512554767
     }
   },
   "mcp_suite": {
@@ -2563,1003 +3021,893 @@
   "report": "controller-baseline",
   "schema_version": 1,
   "suite": {
-    "cases": 4133,
+    "cases": 4174,
     "cases_without_time": 0,
     "counts": {
       "errors": 0,
       "failures": 0,
-      "passed": 4132,
-      "skipped": 1,
-      "tests": 4133
+      "passed": 4174,
+      "skipped": 0,
+      "tests": 4174
     },
-    "declared_tests": 4209,
+    "declared_tests": 4250,
     "hotspots": [
       {
         "id": "tests.test_eval_harness::test_closed_provider_streams_still_kill_running_process",
         "module": "tests.test_eval_harness",
-        "seconds": 57.144
+        "seconds": 57.115
       },
       {
         "id": "tests.test_eval_harness::test_timeout_kills_descendant_after_provider_leader_exits",
         "module": "tests.test_eval_harness",
-        "seconds": 57.112
+        "seconds": 57.083
       },
       {
         "id": "higienizar-repositorio.tests.test_hygiene_profile::test_repository_tree_passes_the_gate",
         "module": "higienizar-repositorio.tests.test_hygiene_profile",
-        "seconds": 29.476
-      },
-      {
-        "id": "higienizar-repositorio.tests.test_hygiene_profile::test_generator_partial_write_leaves_no_work_item",
-        "module": "higienizar-repositorio.tests.test_hygiene_profile",
-        "seconds": 15.039
-      },
-      {
-        "id": "higienizar-repositorio.tests.test_hygiene_profile::test_repository_work_items_match_the_scan",
-        "module": "higienizar-repositorio.tests.test_hygiene_profile",
-        "seconds": 14.816
-      },
-      {
-        "id": "higienizar-repositorio.tests.test_hygiene_profile::test_generator_refuses_output_that_cannot_be_created",
-        "module": "higienizar-repositorio.tests.test_hygiene_profile",
-        "seconds": 14.551
+        "seconds": 12.596
       },
       {
         "id": "tests.test_eval_harness::test_provider_stdout_is_reassembled_incrementally",
         "module": "tests.test_eval_harness",
-        "seconds": 10.604
+        "seconds": 10.157
+      },
+      {
+        "id": "higienizar-repositorio.tests.test_hygiene_profile::test_repository_work_items_match_the_scan",
+        "module": "higienizar-repositorio.tests.test_hygiene_profile",
+        "seconds": 6.599
+      },
+      {
+        "id": "higienizar-repositorio.tests.test_hygiene_profile::test_generator_refuses_output_that_cannot_be_created",
+        "module": "higienizar-repositorio.tests.test_hygiene_profile",
+        "seconds": 6.362
+      },
+      {
+        "id": "higienizar-repositorio.tests.test_hygiene_profile::test_generator_partial_write_leaves_no_work_item",
+        "module": "higienizar-repositorio.tests.test_hygiene_profile",
+        "seconds": 6.289
       },
       {
         "id": "entregar-issue.tests.test_handoff_postcondition::test_official_critical_postcondition_replays_historical_gate_before_final_handoff[first-escape]",
         "module": "entregar-issue.tests.test_handoff_postcondition",
-        "seconds": 5.276
+        "seconds": 2.911
       },
       {
-        "id": "entregar-issue.tests.test_handoff_postcondition::test_official_critical_postcondition_replays_historical_gate_before_final_handoff[previous-snapshot]",
-        "module": "entregar-issue.tests.test_handoff_postcondition",
-        "seconds": 4.048
+        "id": "tests.test_semantic_mutation_saturation_gate::test_valid_language_neutral_gate",
+        "module": "tests.test_semantic_mutation_saturation_gate",
+        "seconds": 2.863
       },
       {
-        "id": "entregar-issue.tests.test_publish_actions_handoff::test_first_critical_reaudit_handoff_proves_material_parent_absence[critical-targeted]",
-        "module": "entregar-issue.tests.test_publish_actions_handoff",
-        "seconds": 3.479
+        "id": "tests.test_semantic_mutation_saturation_gate::test_plain_locator_is_not_a_canonical_scope_exclusion",
+        "module": "tests.test_semantic_mutation_saturation_gate",
+        "seconds": 2.3
       }
     ],
+    "junit_subject_sha": "61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d",
+    "junit_tree_sha": "52193bb7e8cf1db1cb83c6d423208b188e655b5a",
     "modules": [
       {
         "cases": 114,
         "module": "tests.test_eval_harness",
-        "seconds": 136.752,
-        "share": 0.2857,
+        "seconds": 130.476,
+        "share": 0.3891,
+        "without_time": 0
+      },
+      {
+        "cases": 32,
+        "module": "tests.test_semantic_mutation_saturation_gate",
+        "seconds": 38.658,
+        "share": 0.1153,
         "without_time": 0
       },
       {
         "cases": 224,
         "module": "higienizar-repositorio.tests.test_hygiene_profile",
-        "seconds": 82.763,
-        "share": 0.1729,
+        "seconds": 36.185,
+        "share": 0.1079,
         "without_time": 0
       },
       {
         "cases": 19,
         "module": "entregar-issue.tests.test_handoff_postcondition",
-        "seconds": 59.476,
-        "share": 0.1242,
+        "seconds": 30.83,
+        "share": 0.0919,
         "without_time": 0
       },
       {
         "cases": 88,
         "module": "entregar-issue.tests.test_publish_actions_handoff",
-        "seconds": 50.821,
-        "share": 0.1062,
+        "seconds": 26.242,
+        "share": 0.0783,
         "without_time": 0
       },
       {
         "cases": 47,
         "module": "entregar-issue.tests.test_codebase_grounding",
-        "seconds": 30.271,
-        "share": 0.0632,
-        "without_time": 0
-      },
-      {
-        "cases": 27,
-        "module": "entregar-issue.tests.test_bind_grounding_execution",
-        "seconds": 8.856,
-        "share": 0.0185,
+        "seconds": 13.928,
+        "share": 0.0415,
         "without_time": 0
       },
       {
         "cases": 16,
         "module": "entregar-issue.tests.test_handoff_certificate_contract",
-        "seconds": 8.368,
-        "share": 0.0175,
+        "seconds": 4.192,
+        "share": 0.0125,
         "without_time": 0
       },
       {
         "cases": 15,
         "module": "entregar-issue.tests.test_canonical_rejection_terminal",
-        "seconds": 7.787,
-        "share": 0.0163,
+        "seconds": 3.745,
+        "share": 0.0112,
+        "without_time": 0
+      },
+      {
+        "cases": 27,
+        "module": "entregar-issue.tests.test_bind_grounding_execution",
+        "seconds": 3.424,
+        "share": 0.0102,
         "without_time": 0
       },
       {
         "cases": 73,
         "module": "tests.test_main_evidence_isolation",
-        "seconds": 6.947,
-        "share": 0.0145,
-        "without_time": 0
-      },
-      {
-        "cases": 22,
-        "module": "entregar-issue.tests.test_canonical_rejection_compatibility",
-        "seconds": 5.14,
-        "share": 0.0107,
+        "seconds": 3.228,
+        "share": 0.0096,
         "without_time": 0
       },
       {
         "cases": 36,
         "module": "entregar-issue.tests.test_handoff_postcondition_records",
-        "seconds": 4.867,
-        "share": 0.0102,
+        "seconds": 2.466,
+        "share": 0.0074,
         "without_time": 0
       },
       {
-        "cases": 21,
-        "module": "auditar-issue.tests.test_controller_audit_result",
-        "seconds": 4.379,
-        "share": 0.0091,
-        "without_time": 0
-      },
-      {
-        "cases": 12,
-        "module": "entregar-issue.tests.test_canonical_rejection_anchor",
-        "seconds": 4.336,
-        "share": 0.0091,
-        "without_time": 0
-      },
-      {
-        "cases": 5,
-        "module": "auditar-issue.tests.test_external_audit",
-        "seconds": 4.175,
-        "share": 0.0087,
+        "cases": 22,
+        "module": "entregar-issue.tests.test_canonical_rejection_compatibility",
+        "seconds": 2.391,
+        "share": 0.0071,
         "without_time": 0
       },
       {
         "cases": 53,
         "module": "entregar-issue.tests.test_produce_actions_handoff_evidence",
-        "seconds": 3.295,
-        "share": 0.0069,
-        "without_time": 0
-      },
-      {
-        "cases": 51,
-        "module": "tests.test_lint_gate",
-        "seconds": 3.215,
+        "seconds": 2.238,
         "share": 0.0067,
         "without_time": 0
       },
       {
-        "cases": 27,
-        "module": "entregar-issue.tests.test_terminal_handoff_contract",
-        "seconds": 3.185,
-        "share": 0.0067,
+        "cases": 12,
+        "module": "entregar-issue.tests.test_canonical_rejection_anchor",
+        "seconds": 2.079,
+        "share": 0.0062,
+        "without_time": 0
+      },
+      {
+        "cases": 21,
+        "module": "auditar-issue.tests.test_controller_audit_result",
+        "seconds": 1.927,
+        "share": 0.0057,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "auditar-issue.tests.test_external_audit",
+        "seconds": 1.793,
+        "share": 0.0053,
         "without_time": 0
       },
       {
         "cases": 30,
         "module": "entregar-issue.tests.test_certificate_postcondition_replay",
-        "seconds": 3.085,
-        "share": 0.0064,
+        "seconds": 1.762,
+        "share": 0.0053,
         "without_time": 0
       },
       {
-        "cases": 14,
-        "module": "entregar-issue.tests.test_benchmark_validator_cli_regression",
-        "seconds": 2.502,
-        "share": 0.0052,
+        "cases": 27,
+        "module": "entregar-issue.tests.test_terminal_handoff_contract",
+        "seconds": 1.593,
+        "share": 0.0048,
         "without_time": 0
       },
       {
-        "cases": 20,
-        "module": "entregar-issue.tests.test_code_growth",
-        "seconds": 2.26,
-        "share": 0.0047,
-        "without_time": 0
-      },
-      {
-        "cases": 19,
-        "module": "tests.test_audit_completeness_gate",
-        "seconds": 2.234,
-        "share": 0.0047,
-        "without_time": 0
-      },
-      {
-        "cases": 10,
-        "module": "auditar-issue.tests.test_certified_delivery_preflight",
-        "seconds": 2.195,
-        "share": 0.0046,
+        "cases": 51,
+        "module": "tests.test_lint_gate",
+        "seconds": 1.426,
+        "share": 0.0043,
         "without_time": 0
       },
       {
         "cases": 23,
         "module": "entregar-issue.tests.test_resolve_trusted_audit_transport",
-        "seconds": 2.191,
-        "share": 0.0046,
-        "without_time": 0
-      },
-      {
-        "cases": 215,
-        "module": "tests.test_auditor_registry_policy",
-        "seconds": 2.037,
-        "share": 0.0043,
+        "seconds": 1.343,
+        "share": 0.004,
         "without_time": 0
       },
       {
         "cases": 19,
-        "module": "entregar-issue.tests.test_audit_escape_prevention_contract",
-        "seconds": 1.736,
+        "module": "tests.test_audit_completeness_gate",
+        "seconds": 1.296,
+        "share": 0.0039,
+        "without_time": 0
+      },
+      {
+        "cases": 20,
+        "module": "entregar-issue.tests.test_code_growth",
+        "seconds": 1.207,
         "share": 0.0036,
         "without_time": 0
       },
       {
-        "cases": 11,
-        "module": "entregar-issue.tests.test_cross_surface_saturation",
-        "seconds": 1.68,
+        "cases": 14,
+        "module": "entregar-issue.tests.test_benchmark_validator_cli_regression",
+        "seconds": 1.162,
         "share": 0.0035,
         "without_time": 0
       },
       {
-        "cases": 16,
-        "module": "entregar-issue.tests.test_delivery_saturation_regression",
-        "seconds": 1.603,
+        "cases": 10,
+        "module": "auditar-issue.tests.test_certified_delivery_preflight",
+        "seconds": 1.121,
         "share": 0.0033,
         "without_time": 0
       },
       {
         "cases": 58,
         "module": "entregar-issue.tests.test_runner_grounding_execution",
-        "seconds": 1.554,
+        "seconds": 1.08,
         "share": 0.0032,
         "without_time": 0
       },
       {
-        "cases": 23,
-        "module": "auditar-issue.tests.test_connector_preflight",
-        "seconds": 1.54,
+        "cases": 37,
+        "module": "entregar-issue.tests.test_first_audit_escape_bootstrap",
+        "seconds": 1.064,
         "share": 0.0032,
         "without_time": 0
       },
       {
         "cases": 72,
         "module": "tests.test_versioning",
-        "seconds": 1.391,
+        "seconds": 1.011,
+        "share": 0.003,
+        "without_time": 0
+      },
+      {
+        "cases": 23,
+        "module": "auditar-issue.tests.test_connector_preflight",
+        "seconds": 0.98,
         "share": 0.0029,
         "without_time": 0
       },
       {
-        "cases": 13,
-        "module": "entregar-issue.tests.test_requirement_attack_saturation",
-        "seconds": 1.315,
-        "share": 0.0027,
-        "without_time": 0
-      },
-      {
-        "cases": 37,
-        "module": "entregar-issue.tests.test_first_audit_escape_bootstrap",
-        "seconds": 1.261,
-        "share": 0.0026,
-        "without_time": 0
-      },
-      {
-        "cases": 12,
-        "module": "entregar-issue.tests.test_skill_genericity",
-        "seconds": 1.23,
-        "share": 0.0026,
-        "without_time": 0
-      },
-      {
-        "cases": 20,
-        "module": "entregar-issue.tests.test_evidence_source_locations",
-        "seconds": 1.166,
+        "cases": 11,
+        "module": "entregar-issue.tests.test_cross_surface_saturation",
+        "seconds": 0.821,
         "share": 0.0024,
+        "without_time": 0
+      },
+      {
+        "cases": 19,
+        "module": "entregar-issue.tests.test_audit_escape_prevention_contract",
+        "seconds": 0.812,
+        "share": 0.0024,
+        "without_time": 0
+      },
+      {
+        "cases": 16,
+        "module": "entregar-issue.tests.test_delivery_saturation_regression",
+        "seconds": 0.77,
+        "share": 0.0023,
         "without_time": 0
       },
       {
         "cases": 12,
         "module": "tests.test_restore_ci_git_bundle",
-        "seconds": 1.06,
-        "share": 0.0022,
+        "seconds": 0.716,
+        "share": 0.0021,
         "without_time": 0
       },
       {
-        "cases": 186,
-        "module": "tests.test_verify_solo_audit_attestation",
-        "seconds": 1.035,
-        "share": 0.0022,
+        "cases": 13,
+        "module": "entregar-issue.tests.test_requirement_attack_saturation",
+        "seconds": 0.628,
+        "share": 0.0019,
+        "without_time": 0
+      },
+      {
+        "cases": 215,
+        "module": "tests.test_auditor_registry_policy",
+        "seconds": 0.626,
+        "share": 0.0019,
+        "without_time": 0
+      },
+      {
+        "cases": 20,
+        "module": "entregar-issue.tests.test_evidence_source_locations",
+        "seconds": 0.606,
+        "share": 0.0018,
+        "without_time": 0
+      },
+      {
+        "cases": 12,
+        "module": "entregar-issue.tests.test_skill_genericity",
+        "seconds": 0.571,
+        "share": 0.0017,
         "without_time": 0
       },
       {
         "cases": 49,
         "module": "tests.test_session_review_workflows",
-        "seconds": 1.028,
-        "share": 0.0021,
-        "without_time": 0
-      },
-      {
-        "cases": 12,
-        "module": "tests.test_session_review_dossier",
-        "seconds": 0.964,
-        "share": 0.002,
+        "seconds": 0.566,
+        "share": 0.0017,
         "without_time": 0
       },
       {
         "cases": 8,
         "module": "auditar-issue.tests.test_reaudit_readiness_contract",
-        "seconds": 0.961,
-        "share": 0.002,
+        "seconds": 0.559,
+        "share": 0.0017,
+        "without_time": 0
+      },
+      {
+        "cases": 186,
+        "module": "tests.test_verify_solo_audit_attestation",
+        "seconds": 0.489,
+        "share": 0.0015,
+        "without_time": 0
+      },
+      {
+        "cases": 12,
+        "module": "tests.test_session_review_dossier",
+        "seconds": 0.478,
+        "share": 0.0014,
         "without_time": 0
       },
       {
         "cases": 10,
         "module": "entregar-issue.tests.test_delivery_target_binding",
-        "seconds": 0.846,
-        "share": 0.0018,
+        "seconds": 0.455,
+        "share": 0.0014,
         "without_time": 0
       },
       {
         "cases": 3,
         "module": "entregar-issue.tests.test_canonical_path_escape",
-        "seconds": 0.81,
-        "share": 0.0017,
-        "without_time": 0
-      },
-      {
-        "cases": 533,
-        "module": "tests.test_audit_verdict_header",
-        "seconds": 0.8,
-        "share": 0.0017,
-        "without_time": 0
-      },
-      {
-        "cases": 56,
-        "module": "tests.test_session_certificate_event",
-        "seconds": 0.704,
-        "share": 0.0015,
+        "seconds": 0.372,
+        "share": 0.0011,
         "without_time": 0
       },
       {
         "cases": 3,
         "module": "entregar-issue.tests.test_controller_context",
-        "seconds": 0.632,
-        "share": 0.0013,
+        "seconds": 0.317,
+        "share": 0.0009,
         "without_time": 0
       },
       {
-        "cases": 166,
-        "module": "tests.test_release_handoff",
-        "seconds": 0.618,
-        "share": 0.0013,
-        "without_time": 0
-      },
-      {
-        "cases": 3,
-        "module": "corrigir-ci.tests.test_delivery_recovery_envelope_contract",
-        "seconds": 0.602,
-        "share": 0.0013,
-        "without_time": 0
-      },
-      {
-        "cases": 2,
-        "module": "entregar-issue.tests.test_specification_closure_pipeline",
-        "seconds": 0.521,
-        "share": 0.0011,
+        "cases": 57,
+        "module": "entregar-issue.tests.test_controller_baseline",
+        "seconds": 0.289,
+        "share": 0.0009,
         "without_time": 0
       },
       {
         "cases": 24,
         "module": "tests.test_main_native_session_route",
-        "seconds": 0.519,
-        "share": 0.0011,
+        "seconds": 0.281,
+        "share": 0.0008,
         "without_time": 0
       },
       {
         "cases": 183,
         "module": "tests.test_dependency_locks",
-        "seconds": 0.514,
-        "share": 0.0011,
+        "seconds": 0.27,
+        "share": 0.0008,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "corrigir-ci.tests.test_delivery_recovery_envelope_contract",
+        "seconds": 0.265,
+        "share": 0.0008,
+        "without_time": 0
+      },
+      {
+        "cases": 166,
+        "module": "tests.test_release_handoff",
+        "seconds": 0.264,
+        "share": 0.0008,
+        "without_time": 0
+      },
+      {
+        "cases": 56,
+        "module": "tests.test_session_certificate_event",
+        "seconds": 0.264,
+        "share": 0.0008,
         "without_time": 0
       },
       {
         "cases": 9,
         "module": "entregar-issue.tests.test_handoff_recovery_classifier",
-        "seconds": 0.498,
-        "share": 0.001,
+        "seconds": 0.259,
+        "share": 0.0008,
         "without_time": 0
       },
       {
-        "cases": 49,
-        "module": "entregar-issue.tests.test_controller_baseline",
-        "seconds": 0.469,
-        "share": 0.001,
+        "cases": 2,
+        "module": "entregar-issue.tests.test_specification_closure_pipeline",
+        "seconds": 0.248,
+        "share": 0.0007,
         "without_time": 0
       },
       {
-        "cases": 5,
-        "module": "entregar-issue.tests.test_retention_coverage_contract",
-        "seconds": 0.463,
-        "share": 0.001,
+        "cases": 4,
+        "module": "entregar-issue.tests.test_controller_performance_contract",
+        "seconds": 0.245,
+        "share": 0.0007,
         "without_time": 0
       },
       {
         "cases": 6,
         "module": "tests.test_reachability",
-        "seconds": 0.446,
-        "share": 0.0009,
+        "seconds": 0.226,
+        "share": 0.0007,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "entregar-issue.tests.test_retention_coverage_contract",
+        "seconds": 0.225,
+        "share": 0.0007,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_node_test_execution_reporter",
+        "seconds": 0.222,
+        "share": 0.0007,
         "without_time": 0
       },
       {
         "cases": 1,
         "module": "auditar-issue.tests.test_large_artifact_consumption",
-        "seconds": 0.434,
-        "share": 0.0009,
+        "seconds": 0.194,
+        "share": 0.0006,
         "without_time": 0
       },
       {
         "cases": 2,
         "module": "auditar-issue.tests.test_evidence_profile_preflight",
-        "seconds": 0.407,
-        "share": 0.0009,
+        "seconds": 0.192,
+        "share": 0.0006,
         "without_time": 0
       },
       {
         "cases": 117,
         "module": "entregar-issue.tests.test_issue_acceptance_criteria_reconciliation",
-        "seconds": 0.381,
-        "share": 0.0008,
+        "seconds": 0.184,
+        "share": 0.0005,
+        "without_time": 0
+      },
+      {
+        "cases": 533,
+        "module": "tests.test_audit_verdict_header",
+        "seconds": 0.182,
+        "share": 0.0005,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_run_attested_gate",
+        "seconds": 0.178,
+        "share": 0.0005,
         "without_time": 0
       },
       {
         "cases": 6,
         "module": "auditar-issue.tests.test_issue_local_scope_contract",
-        "seconds": 0.378,
-        "share": 0.0008,
+        "seconds": 0.174,
+        "share": 0.0005,
         "without_time": 0
       },
       {
         "cases": 6,
         "module": "entregar-issue.tests.test_quantitative_evidence_freshness",
-        "seconds": 0.355,
-        "share": 0.0007,
-        "without_time": 0
-      },
-      {
-        "cases": 121,
-        "module": "tests.test_session_review_runner",
-        "seconds": 0.325,
-        "share": 0.0007,
-        "without_time": 0
-      },
-      {
-        "cases": 5,
-        "module": "entregar-issue.tests.test_composition_contract",
-        "seconds": 0.308,
-        "share": 0.0006,
+        "seconds": 0.174,
+        "share": 0.0005,
         "without_time": 0
       },
       {
         "cases": 6,
         "module": "entregar-issue.tests.test_result_only_pr_recovery",
-        "seconds": 0.308,
-        "share": 0.0006,
-        "without_time": 0
-      },
-      {
-        "cases": 2,
-        "module": "auditar-issue.tests.test_audit_remediation_gate_replay",
-        "seconds": 0.303,
-        "share": 0.0006,
-        "without_time": 0
-      },
-      {
-        "cases": 2,
-        "module": "entregar-issue.tests.test_audit_remediation_gate_replay",
-        "seconds": 0.301,
-        "share": 0.0006,
-        "without_time": 0
-      },
-      {
-        "cases": 6,
-        "module": "entregar-issue.tests.test_atomic_obligation_saturation",
-        "seconds": 0.297,
-        "share": 0.0006,
+        "seconds": 0.162,
+        "share": 0.0005,
         "without_time": 0
       },
       {
         "cases": 6,
         "module": "entregar-issue.tests.test_learning_generalization",
-        "seconds": 0.294,
-        "share": 0.0006,
+        "seconds": 0.153,
+        "share": 0.0005,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "entregar-issue.tests.test_composition_contract",
+        "seconds": 0.148,
+        "share": 0.0004,
         "without_time": 0
       },
       {
         "cases": 6,
         "module": "auditar-issue.tests.test_delivery_saturation_preflight",
-        "seconds": 0.288,
-        "share": 0.0006,
+        "seconds": 0.144,
+        "share": 0.0004,
+        "without_time": 0
+      },
+      {
+        "cases": 121,
+        "module": "tests.test_session_review_runner",
+        "seconds": 0.138,
+        "share": 0.0004,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "auditar-issue.tests.test_audit_remediation_gate_replay",
+        "seconds": 0.136,
+        "share": 0.0004,
         "without_time": 0
       },
       {
         "cases": 43,
         "module": "tests.test_dot_ci_advisory",
-        "seconds": 0.284,
-        "share": 0.0006,
-        "without_time": 0
-      },
-      {
-        "cases": 5,
-        "module": "corrigir-ci.tests.test_ci_terminal_state_guard",
-        "seconds": 0.266,
-        "share": 0.0006,
-        "without_time": 0
-      },
-      {
-        "cases": 3,
-        "module": "entregar-issue.tests.test_controller_performance_contract",
-        "seconds": 0.245,
-        "share": 0.0005,
-        "without_time": 0
-      },
-      {
-        "cases": 66,
-        "module": "tests.test_validation_parity",
-        "seconds": 0.234,
-        "share": 0.0005,
-        "without_time": 0
-      },
-      {
-        "cases": 5,
-        "module": "entregar-issue.tests.test_validate_delivery_completion",
-        "seconds": 0.232,
-        "share": 0.0005,
-        "without_time": 0
-      },
-      {
-        "cases": 4,
-        "module": "tests.test_package_chatgpt_skill",
-        "seconds": 0.216,
-        "share": 0.0005,
-        "without_time": 0
-      },
-      {
-        "cases": 2,
-        "module": "auditar-issue.tests.test_handoff_base_origin",
-        "seconds": 0.211,
-        "share": 0.0004,
-        "without_time": 0
-      },
-      {
-        "cases": 4,
-        "module": "entregar-issue.tests.test_independent_rejection_closure",
-        "seconds": 0.21,
-        "share": 0.0004,
-        "without_time": 0
-      },
-      {
-        "cases": 11,
-        "module": "tests.test_v030_002_cases",
-        "seconds": 0.198,
-        "share": 0.0004,
-        "without_time": 0
-      },
-      {
-        "cases": 4,
-        "module": "corrigir-ci.tests.test_handoff_target_binding_guard",
-        "seconds": 0.191,
-        "share": 0.0004,
-        "without_time": 0
-      },
-      {
-        "cases": 14,
-        "module": "entregar-issue.tests.test_runtime_graph",
-        "seconds": 0.179,
+        "seconds": 0.135,
         "share": 0.0004,
         "without_time": 0
       },
       {
         "cases": 6,
-        "module": "auditar-issue.tests.test_audit_transport_native_contract",
-        "seconds": 0.173,
+        "module": "entregar-issue.tests.test_atomic_obligation_saturation",
+        "seconds": 0.133,
         "share": 0.0004,
         "without_time": 0
       },
       {
         "cases": 2,
-        "module": "auditar-issue.tests.test_handoff_recovery_scope",
-        "seconds": 0.15,
+        "module": "entregar-issue.tests.test_audit_remediation_gate_replay",
+        "seconds": 0.132,
+        "share": 0.0004,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "corrigir-ci.tests.test_ci_terminal_state_guard",
+        "seconds": 0.118,
+        "share": 0.0004,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "entregar-issue.tests.test_validate_delivery_completion",
+        "seconds": 0.117,
+        "share": 0.0003,
+        "without_time": 0
+      },
+      {
+        "cases": 66,
+        "module": "tests.test_validation_parity",
+        "seconds": 0.11,
         "share": 0.0003,
         "without_time": 0
       },
       {
         "cases": 4,
-        "module": "tests.test_risk_saturation_target_binding",
-        "seconds": 0.145,
+        "module": "entregar-issue.tests.test_independent_rejection_closure",
+        "seconds": 0.104,
         "share": 0.0003,
         "without_time": 0
       },
       {
-        "cases": 11,
-        "module": "tests.test_review_packet_preflight",
-        "seconds": 0.137,
-        "share": 0.0003,
-        "without_time": 0
-      },
-      {
-        "cases": 3,
-        "module": "auditar-issue.tests.test_rejection_continuity",
-        "seconds": 0.13,
-        "share": 0.0003,
-        "without_time": 0
-      },
-      {
-        "cases": 14,
-        "module": "entregar-issue.tests.test_deterministic_planning",
-        "seconds": 0.13,
-        "share": 0.0003,
-        "without_time": 0
-      },
-      {
-        "cases": 5,
-        "module": "entregar-issue.tests.test_delivery_native_audit_contract",
-        "seconds": 0.128,
+        "cases": 4,
+        "module": "tests.test_package_chatgpt_skill",
+        "seconds": 0.102,
         "share": 0.0003,
         "without_time": 0
       },
       {
         "cases": 2,
+        "module": "auditar-issue.tests.test_handoff_base_origin",
+        "seconds": 0.101,
+        "share": 0.0003,
+        "without_time": 0
+      },
+      {
+        "cases": 11,
+        "module": "tests.test_v030_002_cases",
+        "seconds": 0.093,
+        "share": 0.0003,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "corrigir-ci.tests.test_handoff_target_binding_guard",
+        "seconds": 0.092,
+        "share": 0.0003,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "auditar-issue.tests.test_audit_transport_native_contract",
+        "seconds": 0.08,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 14,
+        "module": "entregar-issue.tests.test_runtime_graph",
+        "seconds": 0.078,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 11,
+        "module": "tests.test_review_packet_preflight",
+        "seconds": 0.076,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "tests.test_risk_saturation_target_binding",
+        "seconds": 0.073,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "auditar-issue.tests.test_handoff_recovery_scope",
+        "seconds": 0.07,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
         "module": "entregar-issue.tests.test_issue_pr_scope_identity",
-        "seconds": 0.119,
+        "seconds": 0.064,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "entregar-issue.tests.test_delivery_native_audit_contract",
+        "seconds": 0.062,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "auditar-issue.tests.test_rejection_continuity",
+        "seconds": 0.061,
+        "share": 0.0002,
+        "without_time": 0
+      },
+      {
+        "cases": 14,
+        "module": "entregar-issue.tests.test_deterministic_planning",
+        "seconds": 0.058,
         "share": 0.0002,
         "without_time": 0
       },
       {
         "cases": 2,
         "module": "auditar-issue.tests.test_normative_section_coverage",
-        "seconds": 0.118,
+        "seconds": 0.054,
         "share": 0.0002,
         "without_time": 0
       },
       {
         "cases": 3,
         "module": "entregar-issue.tests.test_finalize_after_ci_contract",
-        "seconds": 0.08,
-        "share": 0.0002,
-        "without_time": 0
-      },
-      {
-        "cases": 38,
-        "module": "entregar-issue.tests.test_prepare_actions_handoff",
-        "seconds": 0.08,
-        "share": 0.0002,
-        "without_time": 0
-      },
-      {
-        "cases": 3,
-        "module": "entregar-issue.tests.test_benchmark_source_context",
-        "seconds": 0.077,
-        "share": 0.0002,
-        "without_time": 0
-      },
-      {
-        "cases": 2,
-        "module": "auditar-issue.tests.test_rejection_identity_contract",
-        "seconds": 0.074,
-        "share": 0.0002,
-        "without_time": 0
-      },
-      {
-        "cases": 73,
-        "module": "tests.test_external_homologation",
-        "seconds": 0.072,
-        "share": 0.0002,
-        "without_time": 0
-      },
-      {
-        "cases": 5,
-        "module": "entregar-issue.tests.test_ecosystem_contracts",
-        "seconds": 0.071,
+        "seconds": 0.041,
         "share": 0.0001,
         "without_time": 0
       },
       {
         "cases": 24,
         "module": "entregar-issue.tests.test_require_actions_handoff_certificate",
-        "seconds": 0.068,
+        "seconds": 0.037,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "entregar-issue.tests.test_benchmark_source_context",
+        "seconds": 0.036,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "auditar-issue.tests.test_rejection_identity_contract",
+        "seconds": 0.034,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 5,
+        "module": "entregar-issue.tests.test_ecosystem_contracts",
+        "seconds": 0.034,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 38,
+        "module": "entregar-issue.tests.test_prepare_actions_handoff",
+        "seconds": 0.034,
         "share": 0.0001,
         "without_time": 0
       },
       {
         "cases": 31,
         "module": "entregar-issue.tests.test_validate_native_actions_evidence",
-        "seconds": 0.068,
+        "seconds": 0.033,
         "share": 0.0001,
         "without_time": 0
       },
       {
         "cases": 14,
         "module": "tests.test_catalog_governance",
-        "seconds": 0.065,
-        "share": 0.0001,
-        "without_time": 0
-      },
-      {
-        "cases": 4,
-        "module": "tests.test_native_audit_workflows",
-        "seconds": 0.065,
-        "share": 0.0001,
-        "without_time": 0
-      },
-      {
-        "cases": 1,
-        "module": "entregar-issue.tests.test_run_attested_gate",
-        "seconds": 0.055,
-        "share": 0.0001,
-        "without_time": 0
-      },
-      {
-        "cases": 16,
-        "module": "tests.test_reference_indexes",
-        "seconds": 0.053,
-        "share": 0.0001,
-        "without_time": 0
-      },
-      {
-        "cases": 70,
-        "module": "tests.test_session_review",
-        "seconds": 0.053,
-        "share": 0.0001,
-        "without_time": 0
-      },
-      {
-        "cases": 53,
-        "module": "tests.test_session_review_parity_dispatch",
-        "seconds": 0.053,
+        "seconds": 0.032,
         "share": 0.0001,
         "without_time": 0
       },
       {
         "cases": 1,
         "module": "entregar-issue.tests.test_merge_audit_escape_patterns",
-        "seconds": 0.051,
+        "seconds": 0.026,
         "share": 0.0001,
         "without_time": 0
       },
       {
-        "cases": 7,
-        "module": "tests.test_platform_adapters",
-        "seconds": 0.048,
+        "cases": 4,
+        "module": "tests.test_native_audit_workflows",
+        "seconds": 0.026,
         "share": 0.0001,
         "without_time": 0
       },
       {
         "cases": 16,
-        "module": "tests.test_context_budget",
-        "seconds": 0.047,
-        "share": 0.0001,
-        "without_time": 0
-      },
-      {
-        "cases": 12,
-        "module": "tests.test_issue_templates",
-        "seconds": 0.041,
-        "share": 0.0001,
-        "without_time": 0
-      },
-      {
-        "cases": 21,
-        "module": "entregar-issue.tests.test_handoff_merge_preview",
-        "seconds": 0.039,
-        "share": 0.0001,
-        "without_time": 0
-      },
-      {
-        "cases": 1,
-        "module": "entregar-issue.tests.test_node_test_execution_reporter",
-        "seconds": 0.038,
-        "share": 0.0001,
-        "without_time": 0
-      },
-      {
-        "cases": 91,
-        "module": "tests.test_verify_independent_pr_audit",
-        "seconds": 0.036,
-        "share": 0.0001,
-        "without_time": 0
-      },
-      {
-        "cases": 40,
-        "module": "design-interface.tests.test_design_system_resolution",
-        "seconds": 0.033,
-        "share": 0.0001,
-        "without_time": 0
-      },
-      {
-        "cases": 53,
-        "module": "tests.test_plan_session_ruleset_m2",
-        "seconds": 0.03,
+        "module": "tests.test_reference_indexes",
+        "seconds": 0.025,
         "share": 0.0001,
         "without_time": 0
       },
       {
         "cases": 2,
         "module": "entregar-issue.tests.test_publisher_git_evidence_boundary",
-        "seconds": 0.028,
+        "seconds": 0.023,
         "share": 0.0001,
         "without_time": 0
       },
       {
-        "cases": 11,
-        "module": "tests.test_external_homologation_documentation",
-        "seconds": 0.028,
+        "cases": 16,
+        "module": "tests.test_context_budget",
+        "seconds": 0.023,
         "share": 0.0001,
         "without_time": 0
       },
       {
-        "cases": 6,
-        "module": "tests.test_solo_audit_attestation_workflow",
-        "seconds": 0.026,
+        "cases": 7,
+        "module": "tests.test_platform_adapters",
+        "seconds": 0.023,
         "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 12,
+        "module": "tests.test_issue_templates",
+        "seconds": 0.022,
+        "share": 0.0001,
+        "without_time": 0
+      },
+      {
+        "cases": 21,
+        "module": "entregar-issue.tests.test_handoff_merge_preview",
+        "seconds": 0.015,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 40,
+        "module": "design-interface.tests.test_design_system_resolution",
+        "seconds": 0.014,
+        "share": 0.0,
         "without_time": 0
       },
       {
         "cases": 5,
         "module": "tests.test_authenticated_mixed_session",
-        "seconds": 0.024,
-        "share": 0.0001,
+        "seconds": 0.012,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 6,
+        "module": "tests.test_solo_audit_attestation_workflow",
+        "seconds": 0.01,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 11,
+        "module": "tests.test_external_homologation_documentation",
+        "seconds": 0.009,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 53,
+        "module": "tests.test_session_review_parity_dispatch",
+        "seconds": 0.007,
+        "share": 0.0,
         "without_time": 0
       },
       {
         "cases": 3,
         "module": "tests.test_semantic_saturation_domain_neutral",
-        "seconds": 0.017,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 24,
-        "module": "tests.test_configurar_ruleset",
-        "seconds": 0.016,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 20,
-        "module": "tests.test_technical_artifact_origin",
-        "seconds": 0.016,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 3,
-        "module": "entregar-issue.tests.test_post_ci_refreeze_contract",
-        "seconds": 0.012,
+        "seconds": 0.006,
         "share": 0.0,
         "without_time": 0
       },
       {
         "cases": 3,
         "module": "entregar-issue.tests.test_large_artifact_transport",
-        "seconds": 0.011,
+        "seconds": 0.005,
         "share": 0.0,
         "without_time": 0
       },
       {
-        "cases": 7,
-        "module": "auditar-issue.tests.test_report_order_contract",
-        "seconds": 0.007,
+        "cases": 3,
+        "module": "entregar-issue.tests.test_post_ci_refreeze_contract",
+        "seconds": 0.004,
         "share": 0.0,
         "without_time": 0
       },
       {
         "cases": 6,
         "module": "entregar-issue.tests.test_build_test_candidate_index",
-        "seconds": 0.006,
+        "seconds": 0.002,
         "share": 0.0,
         "without_time": 0
       },
       {
-        "cases": 6,
-        "module": "entregar-issue.tests.test_vitest_execution_reports",
-        "seconds": 0.006,
+        "cases": 24,
+        "module": "tests.test_configurar_ruleset",
+        "seconds": 0.002,
         "share": 0.0,
         "without_time": 0
       },
       {
-        "cases": 10,
-        "module": "entregar-issue.tests.test_runner_grounding_provenance",
-        "seconds": 0.005,
+        "cases": 73,
+        "module": "tests.test_external_homologation",
+        "seconds": 0.002,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 53,
+        "module": "tests.test_plan_session_ruleset_m2",
+        "seconds": 0.002,
         "share": 0.0,
         "without_time": 0
       },
       {
         "cases": 4,
         "module": "auditar-issue.tests.test_controller_mode_contract",
-        "seconds": 0.004,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 4,
-        "module": "auditar-issue.tests.test_audit_escape_feedback",
-        "seconds": 0.002,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 4,
-        "module": "auditar-issue.tests.test_result_only_handoff_contract",
-        "seconds": 0.002,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 2,
-        "module": "corrigir-ci.tests.test_controller_separation_contract",
-        "seconds": 0.002,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 2,
-        "module": "entregar-issue.tests.test_controller_github_actions_policy",
-        "seconds": 0.002,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 3,
-        "module": "entregar-issue.tests.test_performance_critical_path_contract",
-        "seconds": 0.002,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 2,
-        "module": "entregar-issue.tests.test_shift_left_audit_contract",
-        "seconds": 0.002,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 2,
-        "module": "entregar-issue.tests.test_single_invocation_controller",
-        "seconds": 0.002,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 3,
-        "module": "tests.test_review_context_origin",
-        "seconds": 0.002,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 1,
-        "module": "auditar-issue.tests.test_code_growth_audit_contract",
-        "seconds": 0.001,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 1,
-        "module": "auditar-issue.tests.test_contract_manifest_consistency",
-        "seconds": 0.001,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 1,
-        "module": "auditar-issue.tests.test_documentation_semantic_drift_contract",
         "seconds": 0.001,
         "share": 0.0,
         "without_time": 0
@@ -3572,121 +3920,58 @@
         "without_time": 0
       },
       {
-        "cases": 1,
-        "module": "auditar-issue.tests.test_public_boundary_escape_controls",
-        "seconds": 0.001,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 4,
-        "module": "corrigir-ci.tests.test_handoff_recertification_contract",
-        "seconds": 0.001,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 1,
-        "module": "design-interface.tests.test_contract_sync",
-        "seconds": 0.001,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
         "cases": 2,
-        "module": "documentacao-repositorio.tests.test_delivery_contract",
-        "seconds": 0.001,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 1,
-        "module": "entregar-issue.tests.test_audit_escape_closure_contract",
+        "module": "entregar-issue.tests.test_controller_github_actions_policy",
         "seconds": 0.001,
         "share": 0.0,
         "without_time": 0
       },
       {
         "cases": 3,
-        "module": "entregar-issue.tests.test_ci_autopilot_contract",
+        "module": "entregar-issue.tests.test_performance_critical_path_contract",
         "seconds": 0.001,
         "share": 0.0,
         "without_time": 0
       },
       {
-        "cases": 2,
-        "module": "entregar-issue.tests.test_connector_only_handoff_contract",
+        "cases": 10,
+        "module": "entregar-issue.tests.test_runner_grounding_provenance",
         "seconds": 0.001,
         "share": 0.0,
         "without_time": 0
       },
       {
-        "cases": 7,
-        "module": "entregar-issue.tests.test_delivery_efficiency_contract",
-        "seconds": 0.001,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 1,
-        "module": "entregar-issue.tests.test_documentation_semantic_drift_contract",
-        "seconds": 0.001,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 2,
-        "module": "entregar-issue.tests.test_evidence_effect_scope_contract",
-        "seconds": 0.001,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 1,
-        "module": "entregar-issue.tests.test_input_parser_skill_contract",
-        "seconds": 0.001,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 2,
-        "module": "entregar-issue.tests.test_original_pr_preservation_contract",
+        "cases": 3,
+        "module": "tests.test_review_context_origin",
         "seconds": 0.001,
         "share": 0.0,
         "without_time": 0
       },
       {
         "cases": 4,
-        "module": "entregar-issue.tests.test_throughput_quality_contract",
-        "seconds": 0.001,
+        "module": "auditar-issue.tests.test_audit_escape_feedback",
+        "seconds": 0.0,
         "share": 0.0,
         "without_time": 0
       },
       {
-        "cases": 2,
-        "module": "fluxos-conversacionais.tests.test_delivery_contract",
-        "seconds": 0.001,
+        "cases": 1,
+        "module": "auditar-issue.tests.test_code_growth_audit_contract",
+        "seconds": 0.0,
         "share": 0.0,
         "without_time": 0
       },
       {
-        "cases": 2,
-        "module": "revisar-issue.tests.test_delivery_contract",
-        "seconds": 0.001,
+        "cases": 1,
+        "module": "auditar-issue.tests.test_contract_manifest_consistency",
+        "seconds": 0.0,
         "share": 0.0,
         "without_time": 0
       },
       {
-        "cases": 9,
-        "module": "tests.test_authenticated_runner_git_snapshot",
-        "seconds": 0.001,
-        "share": 0.0,
-        "without_time": 0
-      },
-      {
-        "cases": 31,
-        "module": "tests.test_verify_web_external_audit",
-        "seconds": 0.001,
+        "cases": 1,
+        "module": "auditar-issue.tests.test_documentation_semantic_drift_contract",
+        "seconds": 0.0,
         "share": 0.0,
         "without_time": 0
       },
@@ -3707,6 +3992,27 @@
       {
         "cases": 3,
         "module": "auditar-issue.tests.test_provider_call_and_secret_audit_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "auditar-issue.tests.test_public_boundary_escape_controls",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 7,
+        "module": "auditar-issue.tests.test_report_order_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "auditar-issue.tests.test_result_only_handoff_contract",
         "seconds": 0.0,
         "share": 0.0,
         "without_time": 0
@@ -3733,8 +4039,29 @@
         "without_time": 0
       },
       {
+        "cases": 2,
+        "module": "corrigir-ci.tests.test_controller_separation_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "corrigir-ci.tests.test_handoff_recertification_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
         "cases": 1,
         "module": "design-interface.tests.test_audience_semantics",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "design-interface.tests.test_contract_sync",
         "seconds": 0.0,
         "share": 0.0,
         "without_time": 0
@@ -3754,8 +4081,29 @@
         "without_time": 0
       },
       {
+        "cases": 2,
+        "module": "documentacao-repositorio.tests.test_delivery_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
         "cases": 1,
         "module": "documentacao-repositorio.tests.test_semantic_transition_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_audit_escape_closure_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 3,
+        "module": "entregar-issue.tests.test_ci_autopilot_contract",
         "seconds": 0.0,
         "share": 0.0,
         "without_time": 0
@@ -3768,6 +4116,34 @@
         "without_time": 0
       },
       {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_connector_only_handoff_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 7,
+        "module": "entregar-issue.tests.test_delivery_efficiency_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_documentation_semantic_drift_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_evidence_effect_scope_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
         "cases": 3,
         "module": "entregar-issue.tests.test_independent_rejection_handoff_contract",
         "seconds": 0.0,
@@ -3775,8 +4151,22 @@
         "without_time": 0
       },
       {
+        "cases": 1,
+        "module": "entregar-issue.tests.test_input_parser_skill_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
         "cases": 2,
         "module": "entregar-issue.tests.test_internal_delegation_ownership",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_original_pr_preservation_contract",
         "seconds": 0.0,
         "share": 0.0,
         "without_time": 0
@@ -3810,6 +4200,27 @@
         "without_time": 0
       },
       {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_shift_left_audit_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "entregar-issue.tests.test_single_invocation_controller",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 4,
+        "module": "entregar-issue.tests.test_throughput_quality_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
         "cases": 4,
         "module": "entregar-issue.tests.test_universal_post_write_handoff_guard",
         "seconds": 0.0,
@@ -3838,8 +4249,22 @@
         "without_time": 0
       },
       {
+        "cases": 6,
+        "module": "entregar-issue.tests.test_vitest_execution_reports",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
         "cases": 1,
         "module": "fluxos-conversacionais.tests.test_controller_resume_hints_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 2,
+        "module": "fluxos-conversacionais.tests.test_delivery_contract",
         "seconds": 0.0,
         "share": 0.0,
         "without_time": 0
@@ -3859,61 +4284,110 @@
         "without_time": 0
       },
       {
+        "cases": 2,
+        "module": "revisar-issue.tests.test_delivery_contract",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
         "cases": 1,
         "module": "revisar-issue.tests.test_invariant_taxonomy",
         "seconds": 0.0,
         "share": 0.0,
         "without_time": 0
+      },
+      {
+        "cases": 9,
+        "module": "tests.test_authenticated_runner_git_snapshot",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 70,
+        "module": "tests.test_session_review",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 20,
+        "module": "tests.test_technical_artifact_origin",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 91,
+        "module": "tests.test_verify_independent_pr_audit",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
+      },
+      {
+        "cases": 31,
+        "module": "tests.test_verify_web_external_audit",
+        "seconds": 0.0,
+        "share": 0.0,
+        "without_time": 0
       }
     ],
-    "subtests_declared": null,
-    "sum_case_seconds": 478.718
+    "subtests_declared": 76,
+    "sum_case_seconds": 335.308
   },
   "unknowns": [
+    "budget-source-divergent:suite-cases:485",
+    "budget-source-divergent:suite-seconds:-82.262",
     "budget-unknown:audit",
     "budget-unknown:correction",
+    "budget-unknown:flow-cycles",
+    "budget-unknown:github-calls",
+    "budget-unknown:materializations",
+    "budget-unknown:observations",
+    "budget-unknown:pr-substitution",
+    "budget-unknown:retry-attempts",
     "budget-unknown:review",
-    "declared-tests-above-cases: 76 declarados a mais sem recibo de subtestes",
     "flow-identity: fixture de modelo sem SHA do material",
     "flow-observation: cenários são fixture, não sessão real",
-    "merge-preview: merge preview não declarado; HEAD e merge SHA não são equivalentes por presunção",
-    "subtest-identity: subtestes sem contagem própria no recibo de fatos",
-    "wall_comparison: tempo de parede não instrumentado"
+    "merge-preview: merge preview não declarado; HEAD e merge SHA não são equivalentes por presunção"
   ],
   "wall_comparison": {
-    "reason": "tempo de parede não instrumentado",
-    "status": "UNKNOWN"
+    "overhead_seconds": 4.267,
+    "status": "serial",
+    "sum_case_seconds": 335.308,
+    "wall_seconds": 339.575,
+    "wall_to_sum_ratio": 1.0127
   },
   "workflows": [
     {
       "authority": {
         "permissions": {
-          "contents": "read",
-          "issues": "read",
-          "pull-requests": "read"
+          "contents": "read"
         }
       },
-      "command": "python -m pytest -vv --junitxml=\"$EVIDENCE_DIR/pytest-exact-head.xml\"",
+      "command": "python scripts/measure_controller_baseline_ci.py --root .",
       "gate": false,
       "isolation": {
         "container": false,
         "container_image": null,
-        "runs_on": "UNKNOWN"
+        "runs_on": "ubuntu-latest"
       },
-      "job": "collect",
+      "job": "measure",
       "junit_configured": true,
-      "kind": "direct",
-      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "kind": "indirect",
+      "material_sha": "61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d",
+      "material_source": "head",
       "merge_preview_sha": null,
-      "ownership": "handoff",
-      "purpose": "coleta de evidência de handoff com pytest exato no HEAD via workflow reutilizável",
-      "runner": "pytest",
-      "step": "with.test-command",
+      "ownership": "controller-baseline",
+      "purpose": "medição da baseline em workflow sob demanda: executa a suíte uma única vez, cronometrada, e publica JSON, Markdown, JUnit e recibos do SHA medido",
+      "runner": "measured-suite",
+      "step": "Run skill tests and measure controller baseline",
       "triggers": [
-        "pull_request"
+        "workflow_dispatch"
       ],
-      "workflow": ".github/workflows/handoff-evidence.yml",
-      "workflow_sha256": "sha256:f47392ce7b906ed527cd4aea92b4ae9e42753d21c12febec822a068e0704504f"
+      "workflow": ".github/workflows/controller-baseline.yml",
+      "workflow_sha256": "sha256:718d6e389aafa5c1bd7980e6ca0c646ae5e35d391bff010e2406f17a2cf4dcef"
     },
     {
       "authority": {
@@ -3923,27 +4397,28 @@
           "pull-requests": "read"
         }
       },
-      "command": "set -euo pipefail trusted=\"$GITHUB_WORKSPACE/trusted-main-tooling\" test \"$(git -C \"$trusted\" rev-parse HEAD)\" = \"$BASE_SHA\" locks=\"$RUNNER_TEMP/main-locks\" wheels=\"$RUNNER_TEMP/main-wheels\" mkdir -p \"$locks/entregar-issue\" \"$locks/auditar-issue\" \"$wheels\" for file in requirements.lock.txt entregar-issue/requirements-dev.lock.txt auditar-issue/requirements-dev.lock.txt; do cp -- \"$trusted/$file\" \"$locks/$file\" done python -m pip --isolated download --require-hashes --only-binary=:all: --dest \"$wheels\" \\ -r \"$locks/requirements.lock.txt\" -r \"$locks/entregar-issue/requirements-dev.lock.txt\" \\ -r \"$locks/auditar-issue/requirements-dev.lock.txt\" image=$(python -I -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])[\"IMAGE\"])' \"$trusted/scripts/run_main_evidence_tests.py\") /usr/bin/docker pull --platform linux/amd64 \"$image\"",
-      "gate": false,
+      "command": "python -m pytest -vv --junitxml=\"$EVIDENCE_DIR/pytest-exact-head.xml\"",
+      "gate": true,
       "isolation": {
         "container": false,
         "container_image": null,
-        "runs_on": "ubuntu-24.04"
+        "runs_on": "UNKNOWN"
       },
       "job": "collect",
-      "junit_configured": false,
-      "kind": "indirect",
-      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "junit_configured": true,
+      "kind": "direct",
+      "material_sha": "61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d",
+      "material_source": "head",
       "merge_preview_sha": null,
-      "ownership": "main-native-evidence",
-      "purpose": "coletor protegido de evidência nativa da main, com pytest isolado em container",
-      "runner": "isolated-pytest-collector",
-      "step": "Stage wheels only from protected base locks and pull pinned runtime",
+      "ownership": "handoff",
+      "purpose": "coleta de evidência de handoff com pytest exato no HEAD via workflow reutilizável; produz o check obrigatório collect",
+      "runner": "pytest",
+      "step": "with.test-command",
       "triggers": [
         "pull_request"
       ],
-      "workflow": ".github/workflows/main-native-evidence.yml",
-      "workflow_sha256": "sha256:2a9985135babf0050873e42c24f70bd691efaf46062ea544301f9eb41c059a7e"
+      "workflow": ".github/workflows/handoff-evidence.yml",
+      "workflow_sha256": "sha256:f47392ce7b906ed527cd4aea92b4ae9e42753d21c12febec822a068e0704504f"
     },
     {
       "authority": {
@@ -3963,42 +4438,13 @@
       "job": "collect",
       "junit_configured": false,
       "kind": "indirect",
-      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "material_sha": "61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d",
+      "material_source": "head",
       "merge_preview_sha": null,
       "ownership": "main-native-evidence",
-      "purpose": "coletor protegido de evidência nativa da main, com pytest isolado em container",
+      "purpose": "coletor protegido de evidência nativa da main, com pytest executado por script próprio em job sem rede (sem container declarado)",
       "runner": "isolated-pytest-collector",
       "step": "Run exact material tests in isolated no-network runtime",
-      "triggers": [
-        "pull_request"
-      ],
-      "workflow": ".github/workflows/main-native-evidence.yml",
-      "workflow_sha256": "sha256:2a9985135babf0050873e42c24f70bd691efaf46062ea544301f9eb41c059a7e"
-    },
-    {
-      "authority": {
-        "permissions": {
-          "contents": "read",
-          "issues": "read",
-          "pull-requests": "read"
-        }
-      },
-      "command": "set -euo pipefail scripts=\"$GITHUB_WORKSPACE/trusted-main-tooling/entregar-issue/scripts\" command=$(python -I -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])[\"TEST_COMMAND\"])' \"$GITHUB_WORKSPACE/trusted-main-tooling/scripts/run_main_evidence_tests.py\") python \"$scripts/prepare_actions_handoff.py\" --phase record-tests --root material --out \"$EVIDENCE_DIR\" \\ --test-command \"$command\" --exit-code 0 python \"$scripts/build_test_candidate_index.py\" --junit \"$EVIDENCE_DIR/pytest-exact-head.xml\" \\ --head-sha \"$MATERIAL_SHA\" --out \"$EVIDENCE_DIR/test-candidate-index.json\"",
-      "gate": false,
-      "isolation": {
-        "container": false,
-        "container_image": null,
-        "runs_on": "ubuntu-24.04"
-      },
-      "job": "collect",
-      "junit_configured": false,
-      "kind": "indirect",
-      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
-      "merge_preview_sha": null,
-      "ownership": "main-native-evidence",
-      "purpose": "coletor protegido de evidência nativa da main, com pytest isolado em container",
-      "runner": "isolated-pytest-collector",
-      "step": "Record technical test facts and candidate controls",
       "triggers": [
         "pull_request"
       ],
@@ -4023,10 +4469,11 @@
       "job": "verify",
       "junit_configured": false,
       "kind": "indirect",
-      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "material_sha": "61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d",
+      "material_source": "head",
       "merge_preview_sha": null,
       "ownership": "main-native-evidence",
-      "purpose": "coletor protegido de evidência nativa da main, com pytest isolado em container",
+      "purpose": "coletor protegido de evidência nativa da main, com pytest executado por script próprio em job sem rede (sem container declarado)",
       "runner": "isolated-pytest-collector",
       "step": "Verify authenticated exact-main evidence, without approving",
       "triggers": [
@@ -4044,7 +4491,7 @@
         }
       },
       "command": "pytest (texto declarado)",
-      "gate": false,
+      "gate": true,
       "isolation": {
         "container": false,
         "container_image": null,
@@ -4053,10 +4500,11 @@
       "job": "workflow-level",
       "junit_configured": true,
       "kind": "declared",
-      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "material_sha": "61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d",
+      "material_source": "head",
       "merge_preview_sha": null,
       "ownership": "handoff",
-      "purpose": "workflow reutilizável que executa o comando de teste declarado e publica JUnit de evidência",
+      "purpose": "workflow reutilizável que executa o comando de teste declarado no HEAD e publica JUnit de evidência",
       "runner": "pytest",
       "step": "texto do workflow",
       "triggers": [
@@ -4071,28 +4519,29 @@
           "contents": "read"
         }
       },
-      "command": "pytest (texto declarado)",
+      "command": "python -m pytest -q",
       "gate": true,
       "isolation": {
         "container": false,
         "container_image": null,
-        "runs_on": "UNKNOWN"
+        "runs_on": "ubuntu-latest"
       },
-      "job": "workflow-level",
+      "job": "validate",
       "junit_configured": false,
-      "kind": "declared",
-      "material_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
+      "kind": "direct",
+      "material_sha": "61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d",
+      "material_source": "merge",
       "merge_preview_sha": null,
       "ownership": "validate",
       "purpose": "validação oficial em push e pull_request: catálogo, contratos, docs, higiene, reachability, budget, lint e suíte",
       "runner": "pytest",
-      "step": "texto do workflow",
+      "step": "Run skill tests",
       "triggers": [
         "pull_request",
         "push"
       ],
       "workflow": ".github/workflows/validate.yml",
-      "workflow_sha256": "sha256:1029c927c97983dc482609c187ff944f8384d95a8c256e19e458cc98a3d937dd"
+      "workflow_sha256": "sha256:b5b17ddfd9ef479f65a97e32f112488a42104eb4346fc6aabdb6e335710b3c86"
     }
   ]
 }

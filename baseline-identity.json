@@ -2,22 +2,25 @@
   "schema_version": 1,
   "repository": "crgasparoto-br/skill",
   "cohort": "ci-baseline-245",
-  "subject_sha": "3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e",
-  "tree_sha": "79c5ae7d477d137c462ca48db176deebc2004a98",
+  "subject_sha": "61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d",
+  "tree_sha": "52193bb7e8cf1db1cb83c6d423208b188e655b5a",
   "base_ref": "develop",
   "base_sha": "55109d288d75f10f953846369fdf18212f19a570",
   "command": "python -m pytest -q --junitxml=junit.xml",
   "environment": {
     "runner": "github-hosted",
-    "os": "linux-aarch64",
-    "python": "3.12.3"
+    "os": "linux-x86_64",
+    "python": "3.12.16",
+    "image": "ubuntu26"
   },
   "provenance": "observed",
   "workflow": {
-    "run_id": 1,
-    "attempt": 1
+    "name": "Measure controller baseline",
+    "run_id": 47512554767,
+    "attempt": 1,
+    "job": "measure"
   },
   "head_sha": null,
   "merge_preview_sha": null,
-  "wall_seconds": null
+  "wall_seconds": 339.575
 }

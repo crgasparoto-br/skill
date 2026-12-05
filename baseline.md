@@ -1,11 +1,11 @@
 # Baseline de eficiência — ci-baseline-245
 
 - Repositório: `crgasparoto-br/skill`
-- Material: `3ebf1cdf931d90a2adca1dcc8287dc8f7a8bc61e` (tree `79c5ae7d477d137c462ca48db176deebc2004a98`)
+- Material: `61b7b97f767dd3636e3cf1fde6a36e7b1c4d8f4d` (tree `52193bb7e8cf1db1cb83c6d423208b188e655b5a`)
 - Base: `develop` em `55109d288d75f10f953846369fdf18212f19a570`
 - Proveniência: `observed`; runner `github-hosted`
 - Comando: `python -m pytest -q --junitxml=junit.xml`
-- Checkout: `verified`; JUnit `sha256:ba173323c4aa56fd930bf15e0abb96283399fa698712ab792cda530f18d89d22`
+- Checkout: `verified`; JUnit `sha256:1f0365d8538cbc03b7f326368003993a891081c04714abccd4bb57419e89b005`
 - Ambiente: `declared`; merge preview: `UNKNOWN`
 
 ## Custo de contexto
@@ -73,7 +73,7 @@ Control planes: 8; referências: 107; carga inicial: 166457 bytes; exceções: 7
 | `entregar-issue/references/connector-only-handoff.md` | 7104 | 17408 | 0.41 | não |
 | `entregar-issue/references/controller-adversarial-evidence.md` | 6996 | 17408 | 0.40 | não |
 | `entregar-issue/references/controller-audit-contract.md` | 4303 | 17408 | 0.25 | não |
-| `entregar-issue/references/controller-execution-efficiency.md` | 15035 | 17408 | 0.86 | não |
+| `entregar-issue/references/controller-execution-efficiency.md` | 16370 | 17408 | 0.94 | não |
 | `entregar-issue/references/controller-input-parser-controls.md` | 956 | 17408 | 0.05 | não |
 | `entregar-issue/references/controller-loop-protocol.md` | 3636 | 17408 | 0.21 | não |
 | `entregar-issue/references/controller-result-template.md` | 2724 | 17408 | 0.16 | não |
@@ -132,45 +132,51 @@ Control planes: 8; referências: 107; carga inicial: 166457 bytes; exceções: 7
 
 ## Suíte
 
-Casos: 4133 (passados 4132, falhas 0, erros 0, skips 1); soma dos casos: 478.718 s; subtestes declarados: UNKNOWN; casos sem tempo: 0.
-Total declarado x casos lidos: UNKNOWN: total declarado excede os casos lidos sem recibo próprio de subtestes.
+Casos: 4174 (passados 4174, falhas 0, erros 0, skips 0); soma dos casos: 335.308 s; subtestes declarados: 76; casos sem tempo: 0.
+Total declarado x casos lidos: explicado por 76 subtestes declarados no recibo.
 
 | Módulo | Casos | Segundos | Participação |
 | --- | ---: | ---: | ---: |
-| `tests.test_eval_harness` | 114 | 136.752 | 0.29 |
-| `higienizar-repositorio.tests.test_hygiene_profile` | 224 | 82.763 | 0.17 |
-| `entregar-issue.tests.test_handoff_postcondition` | 19 | 59.476 | 0.12 |
-| `entregar-issue.tests.test_publish_actions_handoff` | 88 | 50.821 | 0.11 |
-| `entregar-issue.tests.test_codebase_grounding` | 47 | 30.271 | 0.06 |
-| `entregar-issue.tests.test_bind_grounding_execution` | 27 | 8.856 | 0.02 |
-| `entregar-issue.tests.test_handoff_certificate_contract` | 16 | 8.368 | 0.02 |
-| `entregar-issue.tests.test_canonical_rejection_terminal` | 15 | 7.787 | 0.02 |
-| `tests.test_main_evidence_isolation` | 73 | 6.947 | 0.01 |
-| `entregar-issue.tests.test_canonical_rejection_compatibility` | 22 | 5.14 | 0.01 |
+| `tests.test_eval_harness` | 114 | 130.476 | 0.39 |
+| `tests.test_semantic_mutation_saturation_gate` | 32 | 38.658 | 0.12 |
+| `higienizar-repositorio.tests.test_hygiene_profile` | 224 | 36.185 | 0.11 |
+| `entregar-issue.tests.test_handoff_postcondition` | 19 | 30.83 | 0.09 |
+| `entregar-issue.tests.test_publish_actions_handoff` | 88 | 26.242 | 0.08 |
+| `entregar-issue.tests.test_codebase_grounding` | 47 | 13.928 | 0.04 |
+| `entregar-issue.tests.test_handoff_certificate_contract` | 16 | 4.192 | 0.01 |
+| `entregar-issue.tests.test_canonical_rejection_terminal` | 15 | 3.745 | 0.01 |
+| `entregar-issue.tests.test_bind_grounding_execution` | 27 | 3.424 | 0.01 |
+| `tests.test_main_evidence_isolation` | 73 | 3.228 | 0.01 |
 
-Tempo de parede: UNKNOWN (tempo de parede não instrumentado).
+Tempo de parede: 339.575 s; sobrecarga 4.267 s; relação parede/soma 1.0127; estado serial.
 
 ## Orçamentos por fase
 
-| Fase | Dono | Limite | Unidade | Consumo | Estado | Fonte |
-| --- | --- | ---: | --- | ---: | --- | --- |
-| context-load | entregar-issue | 262144 | bytes | 166457 | within | carga inicial das control planes medidas pelo relatório; teto declarado de 256 KiB |
-| suite-cases | validate | 5000 | cases | 4133 | within | histórico declarado: 3689 casos no run 46415950120 |
-| suite-seconds | validate | 600 | seconds | 478.718 | within | histórico declarado: 417,57 s de pytest no run 46415950120 |
-| audit | auditar-issue | 1800 | seconds | UNKNOWN | UNKNOWN | sessão de auditoria independente não é cronometrada pelo relatório |
-| correction | entregar-issue | 1800 | seconds | UNKNOWN | UNKNOWN | sessão de correção não é cronometrada pelo relatório |
-| review | operator | 900 | seconds | UNKNOWN | UNKNOWN | publicação do parecer não é cronometrada pelo relatório |
+| Fase | Dono | Limite | Unidade | Consumo | Referência | Estado | Fonte |
+| --- | --- | ---: | --- | ---: | ---: | --- | --- |
+| context-load | entregar-issue | 262144 | bytes | 166457 | — | within | carga inicial das control planes medidas pelo relatório; teto declarado de 256 KiB |
+| suite-cases | validate | 5000 | cases | 4174 | 3689 | within | teto declarado; referência histórica de 3689 casos no run 46415950120 é comparada com o consumo do material medido |
+| suite-seconds | validate | 600 | seconds | 335.308 | 417.57 | within | teto declarado; referência histórica de 417,57 s de pytest no run 46415950120 é comparada com o consumo do material medido |
+| flow-cycles | entregar-issue | 12 | cycles | UNKNOWN | — | UNKNOWN | ciclos por tarefa não são instrumentados pelo relatório; ausência é UNKNOWN, não zero |
+| retry-attempts | entregar-issue | 6 | attempts | UNKNOWN | — | UNKNOWN | tentativas de retry não são instrumentadas; os cenários de fluxo são fixture declarada |
+| observations | entregar-issue | 40 | observations | UNKNOWN | — | UNKNOWN | observações de sessão não são contadas pelo relatório |
+| github-calls | validate | 200 | calls | UNKNOWN | — | UNKNOWN | chamadas à API do GitHub não são instrumentadas pelo pytest |
+| materializations | entregar-issue | 600 | seconds | UNKNOWN | — | UNKNOWN | tempo de materialização de ambiente não é separado do tempo de parede |
+| pr-substitution | operator | 60000 | bytes | UNKNOWN | — | UNKNOWN | substituição do corpo da PR não é cronometrada nem medida pelo relatório |
+| audit | auditar-issue | 1800 | seconds | UNKNOWN | — | UNKNOWN | sessão de auditoria independente não é cronometrada pelo relatório |
+| correction | entregar-issue | 1800 | seconds | UNKNOWN | — | UNKNOWN | sessão de correção não é cronometrada pelo relatório |
+| review | operator | 900 | seconds | UNKNOWN | — | UNKNOWN | publicação do parecer não é cronometrada pelo relatório |
 
 ## Candidatos de custo
 
 | Candidato | Casos | Segundos | Estado |
 | --- | ---: | ---: | --- |
-| eval-harness | 114 | 136.752 | measured |
-| hygiene | 224 | 82.763 | measured |
-| semantic-mutation-saturation | 0 | UNKNOWN | UNKNOWN |
-| handoff-postcondition | 522 | 131.871 | measured |
-| codebase-grounding | 47 | 30.271 | measured |
-| publisher | 2 | 0.028 | measured |
+| eval-harness | 114 | 130.476 | measured |
+| hygiene | 224 | 36.185 | measured |
+| semantic-mutation-saturation | 32 | 38.658 | measured |
+| handoff-postcondition | 522 | 68.433 | measured |
+| codebase-grounding | 47 | 13.928 | measured |
+| publisher | 2 | 0.023 | measured |
 
 ## Reconciliação das issues
 
@@ -195,13 +201,12 @@ Fixture declarada: não é observação de sessão real nem prova de economia.
 
 | Workflow | Job | Passo | Tipo | JUnit | Propósito | Gate | Isolamento |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `.github/workflows/handoff-evidence.yml` | `collect` | with.test-command | direct | sim | coleta de evidência de handoff com pytest exato no HEAD via workflow reutilizável | False | UNKNOWN |
-| `.github/workflows/main-native-evidence.yml` | `collect` | Stage wheels only from protected base locks and pull pinned runtime | indirect | não | coletor protegido de evidência nativa da main, com pytest isolado em container | False | ubuntu-24.04 |
-| `.github/workflows/main-native-evidence.yml` | `collect` | Run exact material tests in isolated no-network runtime | indirect | não | coletor protegido de evidência nativa da main, com pytest isolado em container | False | ubuntu-24.04 |
-| `.github/workflows/main-native-evidence.yml` | `collect` | Record technical test facts and candidate controls | indirect | não | coletor protegido de evidência nativa da main, com pytest isolado em container | False | ubuntu-24.04 |
-| `.github/workflows/main-native-evidence.yml` | `verify` | Verify authenticated exact-main evidence, without approving | indirect | não | coletor protegido de evidência nativa da main, com pytest isolado em container | False | ubuntu-24.04 |
-| `.github/workflows/reusable-handoff.yml` | `workflow-level` | texto do workflow | declared | sim | workflow reutilizável que executa o comando de teste declarado e publica JUnit de evidência | False | UNKNOWN |
-| `.github/workflows/validate.yml` | `workflow-level` | texto do workflow | declared | não | validação oficial em push e pull_request: catálogo, contratos, docs, higiene, reachability, budget, lint e suíte | True | UNKNOWN |
+| `.github/workflows/controller-baseline.yml` | `measure` | Run skill tests and measure controller baseline | indirect | sim | medição da baseline em workflow sob demanda: executa a suíte uma única vez, cronometrada, e publica JSON, Markdown, JUnit e recibos do SHA medido | False | ubuntu-latest |
+| `.github/workflows/handoff-evidence.yml` | `collect` | with.test-command | direct | sim | coleta de evidência de handoff com pytest exato no HEAD via workflow reutilizável; produz o check obrigatório collect | True | UNKNOWN |
+| `.github/workflows/main-native-evidence.yml` | `collect` | Run exact material tests in isolated no-network runtime | indirect | não | coletor protegido de evidência nativa da main, com pytest executado por script próprio em job sem rede (sem container declarado) | False | ubuntu-24.04 |
+| `.github/workflows/main-native-evidence.yml` | `verify` | Verify authenticated exact-main evidence, without approving | indirect | não | coletor protegido de evidência nativa da main, com pytest executado por script próprio em job sem rede (sem container declarado) | False | ubuntu-24.04 |
+| `.github/workflows/reusable-handoff.yml` | `workflow-level` | texto do workflow | declared | sim | workflow reutilizável que executa o comando de teste declarado no HEAD e publica JUnit de evidência | True | UNKNOWN |
+| `.github/workflows/validate.yml` | `validate` | Run skill tests | direct | não | validação oficial em push e pull_request: catálogo, contratos, docs, higiene, reachability, budget, lint e suíte | True | ubuntu-latest |
 
 Suíte MCP: `declared` (workflow cita MCP; suíte específica não é executada pelo pytest).
 
@@ -219,16 +224,21 @@ Suíte MCP: `declared` (workflow cita MCP; suíte específica não é executada 
 
 Status: `observed`.
 
-Workflows: 14; disparo manual: ['.github/workflows/dependency-audit.yml', '.github/workflows/github-audit-mcp-lock.yml', '.github/workflows/github-audit-mcp.yml']; checks obrigatórios: 2; runs observados: 4; reexecuções: UNKNOWN: cobertura limitada aos 4 runs observados; nenhum declara attempt > 1, o que não prova ausência de reexecução no histórico.
+Workflows: 15; disparo manual: ['.github/workflows/controller-baseline.yml', '.github/workflows/dependency-audit.yml', '.github/workflows/github-audit-mcp-lock.yml', '.github/workflows/github-audit-mcp.yml']; checks obrigatórios: 2; runs observados: 7; reexecuções: UNKNOWN: cobertura limitada aos runs observados; nenhum declara attempt > 1, o que não prova ausência de reexecução no histórico; segundos de jobs: 3076.0.
 
 ## UNKNOWN
 
+- `budget-source-divergent:suite-cases:485`
+- `budget-source-divergent:suite-seconds:-82.262`
 - `budget-unknown:audit`
 - `budget-unknown:correction`
+- `budget-unknown:flow-cycles`
+- `budget-unknown:github-calls`
+- `budget-unknown:materializations`
+- `budget-unknown:observations`
+- `budget-unknown:pr-substitution`
+- `budget-unknown:retry-attempts`
 - `budget-unknown:review`
-- `declared-tests-above-cases: 76 declarados a mais sem recibo de subtestes`
 - `flow-identity: fixture de modelo sem SHA do material`
 - `flow-observation: cenários são fixture, não sessão real`
 - `merge-preview: merge preview não declarado; HEAD e merge SHA não são equivalentes por presunção`
-- `subtest-identity: subtestes sem contagem própria no recibo de fatos`
-- `wall_comparison: tempo de parede não instrumentado`
