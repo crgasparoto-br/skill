@@ -301,6 +301,13 @@ class BenchmarkEvaluationTest(unittest.TestCase):
         self.assertAlmostEqual(report["metrics"][0]["delta_absolute"], -120.0)
         self.assertIn("Delta abs.", bench.render_markdown(report))
 
+    def test_secondary_gain_does_not_claim_primary_gain(self) -> None:
+        plan = base_plan([399.0, 401.0, 400.0, 398.0, 402.0, 400.0])
+        attach(plan["metrics"][1], GAIN)
+        report = bench.evaluate(plan)
+        self.assertEqual(report["verdict"], "approved")
+        self.assertFalse(report["gain_claimed"])
+
     def test_plan_digest_is_reported(self) -> None:
         plan = base_plan(GAIN)
         report = bench.evaluate(plan, "plan.json")
@@ -482,6 +489,22 @@ class BenchmarkCliTest(unittest.TestCase):
 
     def test_tampered_evidence_digest_is_rejected(self) -> None:
         self.assertEqual(self.run_cli(base_plan(GAIN), tamper="junit_evidence").returncode, 2)
+
+    def test_non_text_evidence_is_rejected_without_crash(self) -> None:
+        plan = base_plan(GAIN)
+        plan["quality"]["semantic_evidence"] = 1
+        report = bench.evaluate(plan)
+        self.assertEqual(report["verdict"], "rejected")
+        self.assertTrue(any("semantic_evidence" in error for error in report["quality_errors"]))
+
+    def test_evidence_outside_plan_directory_is_rejected(self) -> None:
+        plan = base_plan(GAIN)
+        plan["quality"]["control_map"] = "../outside.txt#sha256:" + "a" * 64
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        report = bench.evaluate(plan, "plan.json", Path(directory.name))
+        self.assertEqual(report["verdict"], "rejected")
+        self.assertTrue(any("relativo" in error for error in report["quality_errors"]))
 
     def test_non_object_plan_is_rejected_not_crashed(self) -> None:
         result = self.run_cli([])

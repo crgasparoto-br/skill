@@ -17,7 +17,7 @@ import argparse
 import hashlib
 import json
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from benchmark_aa_b_plan import SOURCES, validate_plan
@@ -167,10 +167,14 @@ def evidence_errors(items: dict[str, str], root: Path | None) -> list[str]:
     if root is None:
         return errors
     for label, value in items.items():
-        path, _, digest = value.partition("#sha256:")
+        path, _, digest = (value if isinstance(value, str) else "").partition("#sha256:")
         target = root / path
-        if not target.is_file():
+        if path.startswith("/") or ".." in PurePosixPath(path).parts:
+            errors.append(f"{label}: evidencia precisa ser caminho relativo sem '..' ({path})")
+        elif not target.is_file():
             errors.append(f"{label}: arquivo de evidencia ausente ({path})")
+        elif target.stat().st_size > MAX_INPUT:
+            errors.append(f"{label}: evidencia excede o limite de leitura ({path})")
         elif "sha256:" + hashlib.sha256(target.read_bytes()).hexdigest() != "sha256:" + digest:
             errors.append(f"{label}: digest da evidencia nao confere ({path})")
     return errors
@@ -274,7 +278,9 @@ def evaluate(plan: Any, source: str | None = None, root: Path | None = None) -> 
     report["summary_by_source"] = summarize_sources(report["metrics"])
     report["meta"] = evaluate_meta(plan["meta"], report["metrics"])
     report["verdict"] = verdict_of(report["metrics"], quality_errors)
-    report["gain_claimed"] = report["verdict"] != "rejected" and any(item.get("accepted_gain") for item in report["metrics"])
+    report["gain_claimed"] = report["verdict"] != "rejected" and any(
+        item["primary"] and item.get("accepted_gain") for item in report["metrics"]
+    )
     return report
 
 
