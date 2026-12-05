@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "status": "observed",
-  "captured_at": "2026-12-05T10:03:55Z",
-  "source": "gh api repos/crgasparoto-br/skill (branches, rulesets, actions/runs) e leitura local dos workflows — somente leitura, sem execução de workflow",
+  "captured_at": "2026-12-05T10:44:45Z",
+  "source": "gh api repos/crgasparoto-br/skill (branches, rulesets, actions/runs e jobs) e leitura local dos workflows — somente leitura, sem execução de workflow",
   "identity": {
     "develop": {
       "sha": "55109d288d75f10f953846369fdf18212f19a570",
@@ -34,17 +34,17 @@
     "files": [
       {
         "path": ".github/workflows/controller-baseline.yml",
-        "sha256": "sha256:00b0f95b7720f470ae2d7117cba5bb1f92b823231072135adb7c2599d10d5803",
+        "sha256": "sha256:718d6e389aafa5c1bd7980e6ca0c646ae5e35d391bff010e2406f17a2cf4dcef",
         "triggers": [
-          "pull_request",
-          "push"
+          "workflow_dispatch"
         ],
         "permissions": {
           "contents": "read"
         },
         "jobs": 1,
-        "pytest_steps": 1,
-        "dispatch": false,
+        "pytest_steps": 0,
+        "measure_steps": 1,
+        "dispatch": true,
         "gate": false
       },
       {
@@ -60,6 +60,7 @@
         },
         "jobs": 1,
         "pytest_steps": 0,
+        "measure_steps": 0,
         "dispatch": true,
         "gate": false
       },
@@ -77,6 +78,7 @@
         },
         "jobs": 1,
         "pytest_steps": 0,
+        "measure_steps": 0,
         "dispatch": false,
         "gate": false
       },
@@ -92,6 +94,7 @@
         },
         "jobs": 1,
         "pytest_steps": 0,
+        "measure_steps": 0,
         "dispatch": true,
         "gate": false
       },
@@ -108,6 +111,7 @@
         },
         "jobs": 1,
         "pytest_steps": 0,
+        "measure_steps": 0,
         "dispatch": true,
         "gate": false
       },
@@ -124,6 +128,7 @@
         },
         "jobs": 1,
         "pytest_steps": 0,
+        "measure_steps": 0,
         "dispatch": false,
         "gate": false
       },
@@ -141,6 +146,7 @@
         },
         "jobs": 1,
         "pytest_steps": 0,
+        "measure_steps": 0,
         "dispatch": false,
         "gate": false
       },
@@ -157,6 +163,7 @@
         },
         "jobs": 2,
         "pytest_steps": 1,
+        "measure_steps": 0,
         "dispatch": false,
         "gate": false
       },
@@ -176,6 +183,7 @@
         },
         "jobs": 1,
         "pytest_steps": 0,
+        "measure_steps": 0,
         "dispatch": false,
         "gate": false
       },
@@ -192,6 +200,7 @@
         },
         "jobs": 1,
         "pytest_steps": 0,
+        "measure_steps": 0,
         "dispatch": false,
         "gate": false
       },
@@ -208,6 +217,7 @@
         },
         "jobs": 3,
         "pytest_steps": 2,
+        "measure_steps": 0,
         "dispatch": false,
         "gate": false
       },
@@ -224,6 +234,7 @@
         },
         "jobs": 1,
         "pytest_steps": 0,
+        "measure_steps": 0,
         "dispatch": false,
         "gate": false
       },
@@ -246,6 +257,7 @@
         },
         "jobs": 1,
         "pytest_steps": 0,
+        "measure_steps": 0,
         "dispatch": false,
         "gate": false
       },
@@ -269,6 +281,7 @@
         },
         "jobs": 1,
         "pytest_steps": 0,
+        "measure_steps": 0,
         "dispatch": false,
         "gate": false
       },
@@ -284,16 +297,19 @@
         },
         "jobs": 1,
         "pytest_steps": 1,
+        "measure_steps": 0,
         "dispatch": false,
         "gate": true
       }
     ],
     "dispatch": [
+      ".github/workflows/controller-baseline.yml",
       ".github/workflows/dependency-audit.yml",
       ".github/workflows/github-audit-mcp-lock.yml",
       ".github/workflows/github-audit-mcp.yml"
     ],
-    "dispatch_reason": "workflows com workflow_dispatch podem ser disparados manualmente, mas nenhum deles é caminho de baseline: a medição só roda no validate.yml",
+    "dispatch_reason": "workflow_dispatch é o caminho da medição da baseline (controller-baseline.yml); o validate.yml não mede e o controller-baseline.yml não roda em push/pull_request",
+    "measurement": ".github/workflows/controller-baseline.yml",
     "gate": ".github/workflows/validate.yml"
   },
   "checks": {
@@ -322,44 +338,164 @@
   "runs": {
     "observed": [
       {
+        "id": 47507556586,
+        "attempt": 1,
+        "workflow": "Measure controller baseline",
+        "head_sha": "def91a51ada31ce38fe43b70a988bd55f6d39730",
+        "event": "push",
+        "conclusion": "success",
+        "started_at": "2026-12-05T10:05:22Z",
+        "updated_at": "2026-12-05T10:13:16Z",
+        "jobs": [
+          {
+            "id": 145635192288,
+            "name": "Measure controller baseline",
+            "conclusion": "success",
+            "started_at": "2026-12-05T10:05:25Z",
+            "completed_at": "2026-12-05T10:13:15Z"
+          }
+        ]
+      },
+      {
+        "id": 47507567390,
+        "attempt": 1,
+        "workflow": "Validate skills",
+        "head_sha": "def91a51ada31ce38fe43b70a988bd55f6d39730",
+        "event": "pull_request",
+        "conclusion": "success",
+        "started_at": "2026-12-05T10:05:29Z",
+        "updated_at": "2026-12-05T10:12:51Z",
+        "jobs": [
+          {
+            "id": 145635224985,
+            "name": "Structure and tests",
+            "conclusion": "success",
+            "started_at": "2026-12-05T10:05:31Z",
+            "completed_at": "2026-12-05T10:12:50Z"
+          }
+        ]
+      },
+      {
+        "id": 47507567389,
+        "attempt": 1,
+        "workflow": "Measure controller baseline",
+        "head_sha": "def91a51ada31ce38fe43b70a988bd55f6d39730",
+        "event": "pull_request",
+        "conclusion": "success",
+        "started_at": "2026-12-05T10:05:29Z",
+        "updated_at": "2026-12-05T10:12:41Z",
+        "jobs": [
+          {
+            "id": 145635224800,
+            "name": "Measure controller baseline",
+            "conclusion": "success",
+            "started_at": "2026-12-05T10:05:31Z",
+            "completed_at": "2026-12-05T10:12:41Z"
+          }
+        ]
+      },
+      {
         "id": 46415950120,
         "attempt": 1,
+        "workflow": "Validate skills",
         "head_sha": "34cd305bec95ff6de2065aa127550796dce22906",
         "event": "push",
-        "conclusion": "success"
+        "conclusion": "success",
+        "started_at": "2026-11-30T12:09:50Z",
+        "updated_at": "2026-11-30T12:18:01Z",
+        "jobs": [
+          {
+            "id": 141838564335,
+            "name": "Structure and tests",
+            "conclusion": "success",
+            "started_at": "2026-11-30T12:09:52Z",
+            "completed_at": "2026-11-30T12:18:01Z"
+          }
+        ]
       },
       {
         "id": 46339077927,
         "attempt": 1,
+        "workflow": "Validate skills",
         "head_sha": "40bb54dd257b8f3732b4e252e57d46875491790e",
         "event": "push",
-        "conclusion": "success"
+        "conclusion": "success",
+        "started_at": "2026-11-30T02:09:06Z",
+        "updated_at": "2026-11-30T02:16:40Z",
+        "jobs": [
+          {
+            "id": 141586176391,
+            "name": "Structure and tests",
+            "conclusion": "success",
+            "started_at": "2026-11-30T02:09:08Z",
+            "completed_at": "2026-11-30T02:16:39Z"
+          }
+        ]
       },
       {
         "id": 46252397976,
         "attempt": 1,
+        "workflow": "Validate skills",
         "head_sha": "b37dd1b0951b3c698c4cdd6d397d06c0539b8604",
         "event": "push",
-        "conclusion": "success"
+        "conclusion": "success",
+        "started_at": "2026-11-29T10:27:20Z",
+        "updated_at": "2026-11-29T10:34:37Z",
+        "jobs": [
+          {
+            "id": 141313368094,
+            "name": "Structure and tests",
+            "conclusion": "success",
+            "started_at": "2026-11-29T10:27:22Z",
+            "completed_at": "2026-11-29T10:34:36Z"
+          }
+        ]
       },
       {
         "id": 46411288673,
         "attempt": 1,
+        "workflow": "Collect and certify exact-SHA handoff",
         "head_sha": "0d5cde421834c14e19a49ce7663b9933e0dc926f",
         "event": "pull_request",
-        "conclusion": "success"
+        "conclusion": "success",
+        "started_at": "2026-11-30T11:39:14Z",
+        "updated_at": "2026-11-30T11:45:21Z",
+        "jobs": [
+          {
+            "id": 141822573412,
+            "name": "collect / Collect exact-SHA technical evidence",
+            "conclusion": "success",
+            "started_at": "2026-11-30T11:39:16Z",
+            "completed_at": "2026-11-30T11:45:07Z"
+          },
+          {
+            "id": 141825589077,
+            "name": "collect / Require native GitHub audit evidence (exact SHA)",
+            "conclusion": "success",
+            "started_at": "2026-11-30T11:45:09Z",
+            "completed_at": "2026-11-30T11:45:21Z"
+          },
+          {
+            "id": 141825591239,
+            "name": "collect / Require certified semantic handoff (exact SHA)",
+            "conclusion": "skipped",
+            "started_at": "2026-11-30T11:45:08Z",
+            "completed_at": "2026-11-30T11:45:07Z"
+          }
+        ]
       }
     ],
-    "reruns": "UNKNOWN: cobertura limitada aos 4 runs observados; nenhum declara attempt > 1, o que não prova ausência de reexecução no histórico",
-    "source": "gh api repos/crgasparoto-br/skill/actions/runs/{id}"
+    "reruns": "UNKNOWN: cobertura limitada aos runs observados; nenhum declara attempt > 1, o que não prova ausência de reexecução no histórico",
+    "source": "gh api repos/crgasparoto-br/skill/actions/runs/{id} e /jobs"
+  },
+  "availability": {
+    "runs": "observed",
+    "jobs": "observed",
+    "artifacts": "observed no run 47507567389 (artifact 15926779212)",
+    "mcp_calls": "UNKNOWN: chamadas MCP não são instrumentadas"
   },
   "provenance": {
     "captured_by": "gh api (somente leitura) + leitura local dos workflows",
-    "method": "consulta pontual; nada é reconstruído quando o registro não cobre o dado",
-    "read_only": true
-  },
-  "availability": {
-    "runs": "histórico completo não é recuperado por este coletor; só os 4 runs consultados",
-    "artifacts": "UNKNOWN: artefatos históricos não são recuperados por este coletor; não são reconstruídos"
+    "captured_at_source": "relógio do ambiente de execução"
   }
 }
