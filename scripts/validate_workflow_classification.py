@@ -66,6 +66,7 @@ VALIDATION_SCRIPTS = (
     "higienizar-repositorio/scripts/validate_hygiene.py",
     "scripts/validate_workflow_classification.py",
     "scripts/lock_dependencies.py",
+    "scripts/run_tests_ci.py",
     "entregar-issue/scripts/validate_skill_genericity.py",
     # Não aprova o repositório, mas é o alvo declarado do workflow de medição; sem esta
     # declaração o comando ficaria fora da gramática e a paridade passaria por omissão.
