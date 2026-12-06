@@ -50,3 +50,10 @@ second live snapshot. The transport must be the existing protected authenticated
 GET capability, never anything chosen by the PR. Its tests exercise exact read
 sequence, malformed Git data, stale refs, and absent preview. This still does
 not install the route or write any check.
+
+The unrouted anchor prototype derives one virtual source
+`git-proof/reconciliation-v1.json` from canonical reads. Its exact bytes and
+digest must come from an official source artifact, not from an operator report.
+Verification checks them against a fresh derivation before validating any line
+range and digest. The existing delivery inventory is still untouched; wiring
+a dedicated proof into the trusted collector and session contract is separate.

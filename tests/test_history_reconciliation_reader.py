@@ -1,6 +1,13 @@
 import unittest
 from copy import deepcopy
+from hashlib import sha256
 
+from scripts.history_reconciliation_anchor import (
+    HISTORY_SOURCE_PATH,
+    HistoryAnchor,
+    derive_history_source,
+    verify_history_anchor,
+)
 from scripts.history_reconciliation_proof import ReconciliationError
 from scripts.history_reconciliation_reader import read_history_proof
 
@@ -77,3 +84,43 @@ class TestHistoryRead(unittest.TestCase):
         with self.assertRaisesRegex(ReconciliationError, "invalid protected route"):
             read_history_proof(self.get, repository="../skill", number=17)
         self.assertEqual(self.calls, [])
+
+    def source(self):
+        return derive_history_source(self.get, repository=REPO, number=17)
+
+    def anchor(self, source):
+        target = source.raw.decode().splitlines()
+        line = next(i for i, row in enumerate(target, 1) if '"kind"' in row)
+        return HistoryAnchor(source.path, line, line, sha256(target[line-1].encode()).hexdigest())
+
+    def test_history_anchor_accepts_exact_source_and_fresh_facts(self):
+        source = self.source()
+        anchor = self.anchor(source)
+        self.assertEqual(source.path, HISTORY_SOURCE_PATH)
+        verify_history_anchor(self.get, repository=REPO, number=17, original_source=source.raw,
+                              original_sha256=source.sha256, anchor=anchor)
+
+    def test_self_consistent_forged_source_is_rejected(self):
+        src = self.source()
+        modified = src.raw.replace(b'protected-history-reconciliation-v1', b'protected-history-reconciliation-v2')
+        self.assertNotEqual(src.raw, modified)
+        with self.assertRaisesRegex(ReconciliationError, "fresh authenticated"):
+            verify_history_anchor(self.get, repository=REPO, number=17, original_source=modified,
+                                  original_sha256=sha256(modified).hexdigest(), anchor=self.anchor(src))
+
+    def test_rejected_source_path_cannot_expand_frozen_inventory(self):
+        src = self.source()
+        self.calls.clear()
+        with self.assertRaisesRegex(ReconciliationError, "history-only source anchor"):
+            verify_history_anchor(self.get, repository=REPO, number=17, original_source=src.raw,
+                                  original_sha256=src.sha256, anchor=HistoryAnchor("head/source.py",1,1,D+"0"*24))
+        self.assertEqual(self.calls, [])
+
+    def test_anchor_rejects_tampered_interval_and_digest(self):
+        src = self.source()
+        anchor = self.anchor(src)
+        for broken in [HistoryAnchor(src.path,1,999,anchor.sha256),
+                       HistoryAnchor(src.path,anchor.start_line,anchor.end_line,"1"*64)]:
+            with self.subTest(broken=broken), self.assertRaises(ReconciliationError):
+                verify_history_anchor(self.get, repository=REPO, number=17, original_source=src.raw,
+                                      original_sha256=src.sha256, anchor=broken)
