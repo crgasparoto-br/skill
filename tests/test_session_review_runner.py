@@ -1077,6 +1077,127 @@ def test_review_accepts_only_presentation_differences_across_rest_forms(review_b
     assert backend.checks[-1]["conclusion"] == "success"
 
 
+def test_rest_diagnostic_does_not_disclose_raw_comment_or_metadata(
+    review_backend, monkeypatch, tmp_path, capsys,
+):
+    backend = review_backend
+    enable_origin_readback(backend, monkeypatch, tmp_path)
+    listed = backend.comments[0]
+    listed["pin"] = "SYNTHETIC_LIST_PIN"
+    listed["user"]["avatar_url"] = "https://example.invalid/SYNTHETIC_LIST_AVATAR"
+    listed["performed_via_github_app"] = {"name": "SYNTHETIC_LIST_APP", "id": 5101}
+    listed["fixture_extension"] = {"opaque": "SYNTHETIC_RAW_EXTENSION"}
+
+    def individual_form(comment):
+        comment["pin"] = "SYNTHETIC_GET_PIN"
+        comment["user"]["avatar_url"] = "https://example.invalid/SYNTHETIC_GET_AVATAR"
+        comment["performed_via_github_app"] = {"name": "SYNTHETIC_GET_APP", "id": 5102}
+        return comment
+
+    backend.get_comment_form = individual_form
+    assert backend.run() == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 2
+    assert lines[0].startswith("SESSION_REVIEW_REST_OBSERVATION ")
+    assert lines[1] == "Verified evidence-bound session review. Session separation is operator-attested, NOT third-party identity."
+    assert json.loads(lines[0].split(" ", 1)[1]) == {
+        "run_id": 4321, "run_attempt": 2, "check_id": backend.checks[-1]["id"], "review_comment_id": 20,
+        "semantic_snapshot_equal": True,
+        "presentation_differences": {"pin": True, "avatar_url": True, "performed_via_github_app": True},
+    }
+    transcript = "\n".join(lines)
+    assert "SYNTHETIC_" not in transcript
+    assert listed["body"] not in transcript
+    assert "fixture_extension" not in transcript
+
+
+def test_rest_diagnostic_schema_distinguishes_absent_null_and_identical_pin(capsys):
+    proof = {"run_id": 30, "run_attempt": 2, "check_id": 40}
+    listed = {"user": {"avatar_url": "https://example.invalid/avatar"}, "performed_via_github_app": {"id": 90}}
+    for left, right, pin_changed in (
+        (listed, copy.deepcopy(listed), False),
+        (listed, {**copy.deepcopy(listed), "pin": None}, True),
+        ({**listed, "pin": None}, {**copy.deepcopy(listed), "pin": None}, False),
+    ):
+        runner.log_successful_review("summary", proof, 50, left, right)
+        diagnostic, summary = capsys.readouterr().out.splitlines()
+        assert summary == "summary"
+        assert diagnostic.startswith("SESSION_REVIEW_REST_OBSERVATION ")
+        observation = json.loads(diagnostic.split(" ", 1)[1])
+        assert observation == {
+            "run_id": 30, "run_attempt": 2, "check_id": 40, "review_comment_id": 50,
+            "semantic_snapshot_equal": True,
+            "presentation_differences": {"pin": pin_changed, "avatar_url": False, "performed_via_github_app": False},
+        }
+        assert observation["semantic_snapshot_equal"] is True
+        assert all(type(value) is bool for value in observation["presentation_differences"].values())
+
+
+def test_rest_diagnostic_cannot_start_transport_after_origin_is_durable(
+    review_backend, monkeypatch, tmp_path, capsys,
+):
+    backend = review_backend
+    trace, output = enable_origin_readback(backend, monkeypatch, tmp_path)
+    api = runner.api
+    unexpected = []
+    log = runner.log_successful_review
+
+    def guarded_api(path, *, method="GET", data=None):
+        if output.exists():
+            unexpected.append((method, path))
+            raise OSError("unexpected transport after authenticated publication")
+        return api(path, method=method, data=data)
+
+    def observed_log(*args):
+        assert list(trace.glob("*.json"))
+        assert output.read_text() == "review_origin_present=true\n"
+        return log(*args)
+
+    monkeypatch.setattr(runner, "api", guarded_api)
+    monkeypatch.setattr(runner, "log_successful_review", observed_log)
+    assert backend.run() == 0
+    assert unexpected == []
+    assert capsys.readouterr().out.count("SESSION_REVIEW_REST_OBSERVATION ") == 1
+
+
+def test_rest_diagnostic_preserves_complete_authenticated_api_sequence(
+    review_backend, monkeypatch, tmp_path, capsys,
+):
+    backend = review_backend
+    enable_origin_readback(backend, monkeypatch, tmp_path)
+    api = runner.api
+    observed = []
+
+    def recorded_api(path, *, method="GET", data=None):
+        observed.append((method, path.removeprefix("/repos/owner/repo/")))
+        return api(path, method=method, data=data)
+
+    monkeypatch.setattr(runner, "api", recorded_api)
+    assert backend.run() == 0
+    assert capsys.readouterr().out.count("SESSION_REVIEW_REST_OBSERVATION ") == 1
+    commit = "commits/" + backend.pr["head"]["sha"]
+    assert observed == [
+        ("GET", "pulls/10"),
+        ("GET", f"{commit}/check-runs?check_name=Verify%20session%20review%20%28exact%20SHA%29&filter=all&per_page=100&page=1"),
+        ("POST", "check-runs"),
+        ("GET", f"{commit}/pulls?per_page=100&page=1"),
+        ("GET", "issues/9"),
+        ("GET", "issues/10/comments?per_page=100&page=1"),
+        ("GET", "issues/comments/20"),
+        ("GET", "issues/10/comments?per_page=100&page=1"),
+        ("GET", "pulls/10"),
+        ("GET", "issues/9"),
+        ("GET", "issues/comments/20"),
+        ("GET", "issues/10/comments?per_page=100&page=1"),
+        ("GET", "pulls/10"),
+        ("GET", "issues/9"),
+        ("GET", f"{commit}/pulls?per_page=100&page=1"),
+        ("GET", "check-runs/1"),
+        ("PATCH", "check-runs/1"),
+        ("GET", "check-runs/1"),
+    ]
+
+
 @pytest.mark.parametrize(("failure", "persistent"), [
     (OSError, False), (ValueError, False), (OSError, True), (ValueError, True),
 ])
