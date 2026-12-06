@@ -5,7 +5,9 @@ import copy
 import importlib
 import io
 import json
+import os
 import stat
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -1083,12 +1085,12 @@ def test_log_failure_cannot_revoke_authenticated_review(review_backend, monkeypa
     trace, output = enable_origin_readback(backend, monkeypatch, tmp_path)
     attempts = []
 
-    def print_advisory(message, **kwargs):
+    def print_advisory(message):
         attempts.append(message)
         if persistent or message.startswith("SESSION_REVIEW_REST_OBSERVATION "):
             raise failure("synthetic log unavailable")
 
-    monkeypatch.setattr(runner, "print", print_advisory, raising=False)
+    monkeypatch.setattr(runner, "write_advisory_line", print_advisory)
     assert backend.run() == 0
     assert len(attempts) == 2
     assert attempts[0].startswith("SESSION_REVIEW_REST_OBSERVATION ")
@@ -1104,6 +1106,58 @@ def test_log_failure_cannot_revoke_authenticated_review(review_backend, monkeypa
     }
     assert "presentation_differences" not in receipt
     assert output.read_text() == "review_origin_present=true\n"
+
+
+@pytest.mark.parametrize("destination", ("working-pipe", "full-device", "closed-pipe"))
+def test_successful_review_cli_preserves_origin_at_process_exit(tmp_path, destination):
+    if destination == "full-device" and not Path("/dev/full").exists():
+        pytest.skip("/dev/full is unavailable")
+    script = r"""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from tests.test_session_review_runner import ReviewBackend, enable_origin_readback, runner
+
+destination = Path(sys.argv[1])
+with pytest.MonkeyPatch.context() as patch:
+    backend = ReviewBackend(patch, destination)
+    trace, output = enable_origin_readback(backend, patch, destination)
+    patch.setattr(sys, "argv", ["verify_session_review", "--repo", "owner/repo", "--pr", "10", "--issue", "9"])
+    result = runner.main()
+    check = backend.checks[-1]
+    receipt = json.loads(check["output"]["text"])
+    assert [data.get("conclusion") for _, data in backend.writes] == [None, "success"]
+    assert check["conclusion"] == "success"
+    assert check["external_id"] == receipt["fingerprint"]
+    assert json.loads((trace / f"{check['id']}.json").read_bytes()) == {
+        "schema_version": 2, "run_id": 4321, "run_attempt": 2, "check_id": check["id"],
+        "check_suite_id": 19, "receipt_sha256": runner.digest(runner.canonical(receipt)),
+    }
+    assert output.read_text() == "review_origin_present=true\n"
+    assert result == 0
+raise SystemExit(result)
+"""
+    command = [sys.executable, "-EB", "-c", script, str(tmp_path)]
+    options = {"cwd": runner.ROOT, "stderr": subprocess.PIPE, "text": True, "timeout": 15}
+    if destination == "working-pipe":
+        result = subprocess.run(command, stdout=subprocess.PIPE, check=False, **options)
+        assert result.stdout.count("SESSION_REVIEW_REST_OBSERVATION ") == 1
+        assert result.stdout.count("Verified evidence-bound session review") == 1
+    elif destination == "full-device":
+        with Path("/dev/full").open("wb", buffering=0) as stream:
+            result = subprocess.run(command, stdout=stream, check=False, **options)
+    else:
+        reader, writer = os.pipe()
+        os.close(reader)
+        try:
+            result = subprocess.run(command, stdout=writer, check=False, **options)
+        finally:
+            os.close(writer)
+    assert result.returncode == 0, result.stderr
+    assert "Exception ignored on flushing sys.stdout" not in result.stderr
+    assert (tmp_path / "outputs").read_text() == "review_origin_present=true\n"
 
 
 @pytest.mark.parametrize(("field", "value"), [

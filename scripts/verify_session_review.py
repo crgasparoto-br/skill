@@ -483,6 +483,20 @@ def publish_review_success(repo: str, sha: str, summary: str, receipt: dict,
     return proof
 
 
+def write_advisory_line(message: str) -> None:
+    # CPython can defer both text and binary stdout buffers until shutdown,
+    # where an advisory write error would turn a successful exit into 120.
+    # For a real buffered console, write the complete UTF-8 line directly to
+    # its unbuffered file stream: do not change or close process stdout.
+    stdout = sys.stdout
+    if isinstance(stdout, io.TextIOWrapper) and isinstance(stdout.buffer, io.BufferedWriter):
+        raw = stdout.buffer.raw
+        if isinstance(raw, io.FileIO):
+            raw.write((message + "\n").encode("utf-8"))
+            return
+    print(message, flush=True)
+
+
 def log_successful_review(summary: str, proof: dict | None, comment_id: int,
                           listed: dict, individual: dict) -> None:
     # Both emissions are advisory, outside the authoritative publication path.
@@ -496,9 +510,9 @@ def log_successful_review(summary: str, proof: dict | None, comment_id: int,
                 "semantic_snapshot_equal": True,
                 "presentation_differences": review_rest_presentation_differences(listed, individual),
             }
-            print("SESSION_REVIEW_REST_OBSERVATION " + canonical(observation).decode("utf-8"))
+            write_advisory_line("SESSION_REVIEW_REST_OBSERVATION " + canonical(observation).decode("utf-8"))
     with suppress(Exception):
-        print(summary)
+        write_advisory_line(summary)
 
 
 def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None = None,
