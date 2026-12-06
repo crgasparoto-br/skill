@@ -57,3 +57,19 @@ digest must come from an official source artifact, not from an operator report.
 Verification checks them against a fresh derivation before validating any line
 range and digest. The existing delivery inventory is still untouched; wiring
 a dedicated proof into the trusted collector and session contract is separate.
+
+## Rehearsing the trigger on the installed branch
+
+Do not assume that a pull-request event executes the new develop implementation.
+For example, the trusted-source checkout in the #298 pull-request-target run
+47704377911 was the older default main commit `8e89f647…`. The develop push run
+47691181469 actually checked out its protected develop commit `48a83d1…`; its
+separate failure over #293 was a stale base, not success for any new route.
+
+The draft trigger helper checks the installed push's runtime/ref/checkout, the
+authenticated Actions run ID and attempt, and the live develop tip. A rerun is
+not automatically approved: it must be the exact installed push, with the new
+attempt linked explicitly and all fresh live review evidence still valid.
+The helper does not connect that path to a check or dispatch any run. This is
+a narrower alternative to trusting an arbitrary PR event, to rehearse with
+protected tooling and no status publication before adding any route.
