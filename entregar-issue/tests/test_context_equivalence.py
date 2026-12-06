@@ -138,6 +138,33 @@ class ContextEquivalenceMatrixTests(unittest.TestCase):
         self.assertEqual(declared, list(range(1, max(declared) + 1)))
 
 
+CANONICAL_STATE_ARTIFACTS = (
+    "controller-context.json",
+    "source-manifest.json",
+    "specification-snapshot.json",
+    "requirement-closure.json",
+    "execution-plan.json",
+    "documentation-impact.json",
+    "requirement-attack-matrix.json",
+    "evidence-provenance.json",
+    "risk-saturation.json",
+    "inherited-controls.json",
+    "audit-escape-pattern-catalog.json",
+    "learning-closure.json",
+    "handoff-ready.json",
+)
+
+
+def state_artifact_gaps(text):
+    gaps = [name for name in CANONICAL_STATE_ARTIFACTS if f"`{name}`" not in text]
+    for retired in ("risk-profile.json", "applicability-ledger.json"):
+        if retired not in text:
+            gaps.append("retired-undeclared:" + retired)
+    if "consolidado" not in text:
+        gaps.append("consolidation-missing")
+    return gaps
+
+
 class ContextEquivalenceControlTests(unittest.TestCase):
     def test_matrix_has_no_dangling_destination_trigger_or_control(self):
         gaps = matrix_gaps(table_rows(), SKILL.read_text(encoding="utf-8"), ROOT)
@@ -153,6 +180,15 @@ class ContextEquivalenceControlTests(unittest.TestCase):
         rows[0][1] = "`SKILL.md` Objetivo e Fechamento integral e `references/regra-inexistente.md`"
         gaps = matrix_gaps(rows, SKILL.read_text(encoding="utf-8"), ROOT)
         self.assertIn((rows[0][0], "destination-missing:references/regra-inexistente.md"), gaps)
+
+    def test_state_artifact_inventory_is_complete(self):
+        text = (ROOT / "references/composition-contract.md").read_text(encoding="utf-8")
+        self.assertEqual(state_artifact_gaps(text), [])
+
+    def test_removed_state_artifact_is_detected(self):
+        text = (ROOT / "references/composition-contract.md").read_text(encoding="utf-8")
+        mutated = text.replace("`controller-context.json`", "`contexto-removido.json`", 1)
+        self.assertIn("controller-context.json", state_artifact_gaps(mutated))
 
     def test_omitted_gate_or_control_is_detected(self):
         rows = [list(row) for row in table_rows()]

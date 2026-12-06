@@ -55,7 +55,7 @@ Cada linha da matriz declara a fonte anterior, o destino novo, o gatilho que faz
 | Etapa 6 gate final e freeze | `SKILL.md` etapa 6 e `references/requirement-closure-gate.md` | implementacao e higiene prontas | `validate_risk_saturation.py` |
 | Etapa 7 remediacao | `SKILL.md` etapa 7 e `references/remediation-loop.md` | finding, CI vermelha, escape | `validate_inherited_controls.py` |
 | Etapa 8 remoto e handoff | `SKILL.md` etapa 8 e `references/remote-ci-handoff.md` | material congelado | `validate_delivery_completion.py` |
-| Estado e contratos | `SKILL.md` Estado e contratos e `references/composition-contract.md` | sempre | `controller_cli.py validate-contracts` |
+| Estado e contratos | `SKILL.md` Estado e contratos e `references/composition-contract.md` Artefatos de estado | sempre | `controller_cli.py validate-contracts` e `test_context_equivalence.py::test_state_artifact_inventory_is_complete` |
 | Fast paths | `SKILL.md` Fast paths e `references/stage-context.md` | retomada | `stage_runtime.py derive-context` |
 | Saida | `SKILL.md` Saida e `references/controller-result-template.md` | resultado terminal | `validate_external_audit_report.py` |
 | Contrato canonico | `SKILL.md` Contrato canonico e `contracts/version.json` | handoff certificado | `build_handoff_certificate.py` |
