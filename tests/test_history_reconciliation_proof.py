@@ -1,11 +1,16 @@
 """Use Git objects generated in disposable repositories, not invented ancestry."""
-from dataclasses import replace
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
+from pathlib import Path
 
-from scripts.history_reconciliation_proof import Commit, ReconciliationError, Snapshot, prove_reconciliation
+from scripts.history_reconciliation_proof import (
+    Commit,
+    ReconciliationError,
+    Snapshot,
+    prove_reconciliation,
+)
 
 
 class Graph:
@@ -55,8 +60,10 @@ class TestHistoryReconciliation(unittest.TestCase):
     def prove(self, initial=None, refreshed=None, **overrides):
         a = self.snapshot if initial is None else initial
         b = a if refreshed is None else refreshed
-        fields = dict(expected_repository="example/skill", expected_pull_request=17,
-                      develop=self.develop, main=self.main, head=self.head, preview=self.preview)
+        fields = {
+            "expected_repository": "example/skill", "expected_pull_request": 17,
+            "develop": self.develop, "main": self.main, "head": self.head, "preview": self.preview,
+        }
         return prove_reconciliation(a, b, **{**fields, **overrides})
 
     def test_same_tree_real_graph_proof_and_stable_digest(self):

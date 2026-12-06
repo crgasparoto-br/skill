@@ -5,10 +5,10 @@ module never reads credentials, publishes a check, or authorizes a merge.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-from hashlib import sha256
 import json
 import re
+from dataclasses import asdict, dataclass
+from hashlib import sha256
 
 
 class ReconciliationError(ValueError):

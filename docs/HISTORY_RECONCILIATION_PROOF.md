@@ -43,3 +43,10 @@ retroactively or substitute for review of pre-existing provenance.
   evidence. Do not weaken, suspend or replace the active rulesets as part of
   this draft. Do not infer G0 completion, approval of another PR, or authority
   to release.
+
+An unrouted read adapter is provided for rehearsal. It reads only the fixed refs,
+the explicitly selected PR and the four validated commit identifiers, with a
+second live snapshot. The transport must be the existing protected authenticated
+GET capability, never anything chosen by the PR. Its tests exercise exact read
+sequence, malformed Git data, stale refs, and absent preview. This still does
+not install the route or write any check.
