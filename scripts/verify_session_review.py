@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from contextlib import suppress
 from pathlib import Path
 from urllib.parse import quote
 
@@ -430,8 +431,21 @@ def publish(repo: str, sha: str, conclusion: str, summary: str, receipt: dict, r
     return result
 
 
+def review_rest_presentation_differences(listed: dict, individual: dict) -> dict[str, bool]:
+    """Summarize only three presentation fields, never their underlying values."""
+    def differs(left: dict, right: dict, key: str) -> bool:
+        return (key in left) != (key in right) or left.get(key) != right.get(key)
+
+    return {
+        "pin": differs(listed, individual, "pin"),
+        "avatar_url": differs(listed["user"], individual["user"], "avatar_url"),
+        "performed_via_github_app": differs(listed, individual, "performed_via_github_app"),
+    }
+
+
 def publish_review_success(repo: str, sha: str, summary: str, receipt: dict,
-                           check_id: int | None) -> None:
+                           check_id: int | None, *,
+                           rest_differences: dict[str, bool] | None = None) -> None:
     run_id = os.environ.get("GITHUB_RUN_ID", "")
     artifact_dir = os.environ.get("SESSION_REVIEW_ORIGIN_DIR")
     if not artifact_dir:
@@ -467,6 +481,16 @@ def publish_review_success(repo: str, sha: str, summary: str, receipt: dict,
         record.write(canonical(proof))
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         output.write("review_origin_present=true\n")
+    if rest_differences is not None:
+        # Diagnostic only: do not change the authenticated receipt, its artifact
+        # or the verifier's decision if the job log is unavailable.
+        observation = {
+            "run_id": origin["run_id"], "run_attempt": origin["run_attempt"],
+            "check_id": returned_id, "review_comment_id": receipt["review_comment_id"],
+            "semantic_snapshot_equal": True, "presentation_differences": rest_differences,
+        }
+        with suppress(OSError):
+            print("SESSION_REVIEW_REST_OBSERVATION " + canonical(observation).decode("utf-8"))
 
 
 def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None = None,
@@ -560,7 +584,10 @@ def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None 
             receipt["fingerprint"] = digest(canonical({k: v for k, v in receipt.items() if k != "fingerprint"}))
         require_unique_open_head(repo, number, head)
         summary = "Verified evidence-bound session review. Session separation is operator-attested, NOT third-party identity."
-        publish_review_success(repo, head, summary, receipt, check_id)
+        publish_review_success(
+            repo, head, summary, receipt, check_id,
+            rest_differences=review_rest_presentation_differences(final_selected, final_review),
+        )
         print(summary)
         return 0
     except RequiredChecksNotReadyError as exc:

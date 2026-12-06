@@ -1020,7 +1020,7 @@ def test_review_journal_rejects_inconsistent_pages(review_backend, monkeypatch, 
         runner.review_journal("owner/repo", "a" * 40)
 
 
-def test_review_accepts_only_presentation_differences_across_rest_forms(review_backend):
+def test_review_accepts_only_presentation_differences_across_rest_forms(review_backend, monkeypatch):
     backend = review_backend
     comment = backend.comments[0]
     comment["user"]["avatar_url"] = "https://avatars.example/u/123?v=4"
@@ -1040,7 +1040,19 @@ def test_review_accepts_only_presentation_differences_across_rest_forms(review_b
         comment["performed_via_github_app"] = None
 
     backend.on_recheck = change_presentation_only
+    original_publish = runner.publish_review_success
+    observations = []
+
+    def observe_publish(*args, **kwargs):
+        observations.append(kwargs["rest_differences"])
+        return original_publish(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "publish_review_success", observe_publish)
     assert backend.run() == 0
+    assert observations == [{"pin": True, "avatar_url": True, "performed_via_github_app": True}]
+    assert runner.review_rest_presentation_differences(comment, copy.deepcopy(comment)) == {
+        "pin": False, "avatar_url": False, "performed_via_github_app": False,
+    }
     assert backend.review_list_reads == 3  # Initial selection and two rereads.
     assert backend.review_get_reads == 2  # Each selected review is fetched twice.
     assert backend.rechecks == 1
@@ -1253,7 +1265,7 @@ def test_native_audit_transport_is_read_only_from_authenticated_base(
 
 
 @pytest.mark.parametrize("changed_readback", [None, "fingerprint", "receipt-number", "check-number", "app-number"])
-def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, changed_readback):
+def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, capsys, changed_readback):
     head = "a" * 40
     backend = EventBackend(head, {})
     trace = tmp_path / "trace"
@@ -1285,13 +1297,27 @@ def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, c
 
     monkeypatch.setattr(runner, "api", api)
     receipt = {"schema_version": 1, "identity": {"head_sha": head}, "review_comment_id": 8}
+    listed = {"body": "synthetic-private-body", "user": {"avatar_url": "synthetic-avatar-before"}}
+    individual = {"body": listed["body"], "user": {"avatar_url": "synthetic-avatar-after"}, "pin": None}
+    flags = runner.review_rest_presentation_differences(listed, individual)
     if changed_readback:
         with pytest.raises(ValueError, match="terminal review check could not be authenticated"):
-            runner.publish_review_success("owner/repo", head, "done", receipt, None)
+            runner.publish_review_success("owner/repo", head, "done", receipt, None, rest_differences=flags)
         assert not trace.exists()
         assert not output.exists()
+        assert "SESSION_REVIEW_REST_OBSERVATION" not in capsys.readouterr().out
         return
-    runner.publish_review_success("owner/repo", head, "done", receipt, None)
+    runner.publish_review_success("owner/repo", head, "done", receipt, None, rest_differences=flags)
+    logged = capsys.readouterr().out.strip().splitlines()
+    assert len(logged) == 1
+    assert logged[0].startswith("SESSION_REVIEW_REST_OBSERVATION ")
+    assert json.loads(logged[0].split(" ", 1)[1]) == {
+        "run_id": 4321, "run_attempt": 2, "check_id": 42, "review_comment_id": 8,
+        "semantic_snapshot_equal": True,
+        "presentation_differences": {"pin": True, "avatar_url": True, "performed_via_github_app": False},
+    }
+    assert not any(secret in logged[0] for secret in ("synthetic-private-body", "synthetic-avatar-before",
+                                                      "synthetic-avatar-after"))
     expected = {"schema_version": 2, "run_id": 4321, "run_attempt": 2, "check_id": 42,
                 "check_suite_id": 19, "receipt_sha256": runner.digest(runner.canonical(json.loads(observed_text)))}
     assert json.loads((trace / "42.json").read_bytes()) == expected
