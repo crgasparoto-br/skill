@@ -144,7 +144,10 @@ def main() -> int:
         for capability in required:
             if capability not in declared:
                 raise PreflightError(f"capability not declared: {capability}")
-            results.append(evaluate(capability, declared[capability], observations.get(capability)))
+            result = evaluate(capability, declared[capability], observations.get(capability))
+            if result["state"] == "SKIP":
+                result.update({"state": "UNKNOWN", "impact": "skip-not-allowed", "fallback": result["fallback"] or "return-unknown"})
+            results.append(result)
     except Exception as exc:
         print(f"BLOCK: {exc}")
         return 2

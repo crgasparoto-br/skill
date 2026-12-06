@@ -95,11 +95,14 @@ class PreflightCapabilitiesTests(unittest.TestCase):
         self.assertEqual({item["state"] for item in output["results"]}, {"UNKNOWN"})
         self.assertEqual({item["impact"] for item in output["results"]}, {"skip-without-proof"})
 
-    def test_skip_with_proof_is_ready(self):
+    def test_skip_of_required_capability_is_unknown_even_with_proof(self):
         evidence = {"capabilities": {"repository-read": {"state": "PASS", "evidence": "observed"}, "visual-validation": {"state": "SKIP", "justification": "capacidade opcional nao exigida pela etapa", "evidence": "plano sem impacto visual"}}}
-        completed, output = self.run_preflight("5", evidence)
-        self.assertEqual(completed.returncode, 0, completed.stdout)
-        self.assertEqual(output["status"], "READY")
+        plan = {"schema_version": 1, "capabilities": ["visual-validation"], "stages": []}
+        completed, output = self.run_preflight("5", evidence, plan=plan)
+        self.assertEqual(completed.returncode, 1, completed.stdout)
+        self.assertEqual(output["status"], "UNKNOWN")
+        row = next(item for item in output["results"] if item["capability"] == "visual-validation")
+        self.assertEqual((row["state"], row["impact"]), ("UNKNOWN", "skip-not-allowed"))
 
     def test_skip_of_mandatory_capability_is_unknown(self):
         evidence = {"capabilities": {"repository-read": {"state": "SKIP", "justification": "capacidade nao exigida pela etapa", "evidence": "sem checkout"}, "issue-read": {"state": "PASS", "evidence": "observed"}, "immutable-identity": {"state": "PASS", "evidence": "observed"}}}

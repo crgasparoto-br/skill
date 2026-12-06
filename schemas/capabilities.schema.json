@@ -46,7 +46,7 @@
           },
           "skippable": {
             "type": "boolean",
-            "description": "Capacidade pode ser SKIP com justificativa e evidencia; ausencia nao bloqueia a etapa."
+            "description": "Capacidade condicional pode ser SKIP apenas quando nao exigida pela etapa ou pelo plano; capacidade exigida com SKIP vira UNKNOWN."
           }
         }
       }
