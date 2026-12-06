@@ -1020,43 +1020,90 @@ def test_review_journal_rejects_inconsistent_pages(review_backend, monkeypatch, 
         runner.review_journal("owner/repo", "a" * 40)
 
 
-def test_review_accepts_only_presentation_differences_across_rest_forms(review_backend, monkeypatch):
+def enable_origin_readback(backend, monkeypatch, tmp_path):
+    trace = tmp_path / "trace"
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("SESSION_REVIEW_ORIGIN_DIR", str(trace))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_RUN_ID", "4321")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+
+    def api(path, *, method="GET", data=None):
+        row = backend.api(path, method=method, data=data)
+        if method == "GET" and "/check-runs/" in path:
+            row["check_suite"] = {"id": 19}
+        return row
+
+    monkeypatch.setattr(runner, "api", api)
+    return trace, output
+
+
+def test_review_accepts_only_presentation_differences_across_rest_forms(review_backend, monkeypatch, tmp_path, capsys):
     backend = review_backend
+    enable_origin_readback(backend, monkeypatch, tmp_path)
     comment = backend.comments[0]
-    comment["user"]["avatar_url"] = "https://avatars.example/u/123?v=4"
-    comment["performed_via_github_app"] = {"id": 123, "name": "listed-app"}
+    comment["user"]["avatar_url"] = "https://avatars.example/synthetic-before"
 
     def single_form(value):
-        value["pin"] = None  # Absent in the listing, null in the individual GET.
-        value["user"]["avatar_url"] = "https://avatars.example/u/123?cache=one&v=4"
-        value["performed_via_github_app"] = {"id": 456, "name": "individual-app"}
+        # Initial selection differs only on pin. Final selection differs on
+        # avatar and app only; accidentally using the initial pair must fail.
+        if backend.rechecks == 0:
+            value["pin"] = None
+        else:
+            value["user"]["avatar_url"] = "https://avatars.example/synthetic-after"
+            value["performed_via_github_app"] = {"name": "synthetic-app"}
         return value
 
     backend.get_comment_form = single_form
-
-    def change_presentation_only():
-        comment["pin"] = {"ignored": True}
-        comment["user"]["avatar_url"] = "https://avatars.example/u/123?cache=two&v=4"
-        comment["performed_via_github_app"] = None
-
-    backend.on_recheck = change_presentation_only
-    original_publish = runner.publish_review_success
-    observations = []
-
-    def observe_publish(*args, **kwargs):
-        observations.append(kwargs["rest_differences"])
-        return original_publish(*args, **kwargs)
-
-    monkeypatch.setattr(runner, "publish_review_success", observe_publish)
+    backend.on_recheck = lambda: comment.update(pin=None)
     assert backend.run() == 0
-    assert observations == [{"pin": True, "avatar_url": True, "performed_via_github_app": True}]
+    logs = capsys.readouterr().out.splitlines()
+    diagnostic = [line for line in logs if line.startswith("SESSION_REVIEW_REST_OBSERVATION ")]
+    assert len(diagnostic) == 1
+    assert json.loads(diagnostic[0].split(" ", 1)[1]) == {
+        "run_id": 4321, "run_attempt": 2, "check_id": backend.checks[-1]["id"],
+        "review_comment_id": comment["id"], "semantic_snapshot_equal": True,
+        "presentation_differences": {"pin": False, "avatar_url": True, "performed_via_github_app": True},
+    }
+    assert not any(value in diagnostic[0] for value in ("synthetic-before", "synthetic-after", "synthetic-app"))
     assert runner.review_rest_presentation_differences(comment, copy.deepcopy(comment)) == {
         "pin": False, "avatar_url": False, "performed_via_github_app": False,
     }
-    assert backend.review_list_reads == 3  # Initial selection and two rereads.
-    assert backend.review_get_reads == 2  # Each selected review is fetched twice.
+    assert backend.review_list_reads == 3
+    assert backend.review_get_reads == 2
     assert backend.rechecks == 1
     assert backend.checks[-1]["conclusion"] == "success"
+
+
+@pytest.mark.parametrize(("failure", "persistent"), [
+    (OSError, False), (ValueError, False), (OSError, True), (ValueError, True),
+])
+def test_log_failure_cannot_revoke_authenticated_review(review_backend, monkeypatch, tmp_path, failure, persistent):
+    backend = review_backend
+    trace, output = enable_origin_readback(backend, monkeypatch, tmp_path)
+    attempts = []
+
+    def print_advisory(message, **kwargs):
+        attempts.append(message)
+        if persistent or message.startswith("SESSION_REVIEW_REST_OBSERVATION "):
+            raise failure("synthetic log unavailable")
+
+    monkeypatch.setattr(runner, "print", print_advisory, raising=False)
+    assert backend.run() == 0
+    assert len(attempts) == 2
+    assert attempts[0].startswith("SESSION_REVIEW_REST_OBSERVATION ")
+    assert attempts[1].startswith("Verified evidence-bound session review")
+    assert [body.get("conclusion") for _, body in backend.writes] == [None, "success"]
+    check = backend.checks[-1]
+    receipt = json.loads(check["output"]["text"])
+    assert check["conclusion"] == "success"
+    assert check["external_id"] == receipt["fingerprint"]
+    assert json.loads((trace / f"{check['id']}.json").read_bytes()) == {
+        "schema_version": 2, "run_id": 4321, "run_attempt": 2, "check_id": check["id"],
+        "check_suite_id": 19, "receipt_sha256": runner.digest(runner.canonical(receipt)),
+    }
+    assert "presentation_differences" not in receipt
+    assert output.read_text() == "review_origin_present=true\n"
 
 
 @pytest.mark.parametrize(("field", "value"), [
@@ -1297,29 +1344,17 @@ def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, c
 
     monkeypatch.setattr(runner, "api", api)
     receipt = {"schema_version": 1, "identity": {"head_sha": head}, "review_comment_id": 8}
-    listed = {"body": "synthetic-private-body", "user": {"avatar_url": "synthetic-avatar-before"}}
-    individual = {"body": listed["body"], "user": {"avatar_url": "synthetic-avatar-after"}, "pin": None}
-    flags = runner.review_rest_presentation_differences(listed, individual)
     if changed_readback:
         with pytest.raises(ValueError, match="terminal review check could not be authenticated"):
-            runner.publish_review_success("owner/repo", head, "done", receipt, None, rest_differences=flags)
+            runner.publish_review_success("owner/repo", head, "done", receipt, None)
         assert not trace.exists()
         assert not output.exists()
         assert "SESSION_REVIEW_REST_OBSERVATION" not in capsys.readouterr().out
         return
-    runner.publish_review_success("owner/repo", head, "done", receipt, None, rest_differences=flags)
-    logged = capsys.readouterr().out.strip().splitlines()
-    assert len(logged) == 1
-    assert logged[0].startswith("SESSION_REVIEW_REST_OBSERVATION ")
-    assert json.loads(logged[0].split(" ", 1)[1]) == {
-        "run_id": 4321, "run_attempt": 2, "check_id": 42, "review_comment_id": 8,
-        "semantic_snapshot_equal": True,
-        "presentation_differences": {"pin": True, "avatar_url": True, "performed_via_github_app": False},
-    }
-    assert not any(secret in logged[0] for secret in ("synthetic-private-body", "synthetic-avatar-before",
-                                                      "synthetic-avatar-after"))
+    publication = runner.publish_review_success("owner/repo", head, "done", receipt, None)
     expected = {"schema_version": 2, "run_id": 4321, "run_attempt": 2, "check_id": 42,
                 "check_suite_id": 19, "receipt_sha256": runner.digest(runner.canonical(json.loads(observed_text)))}
+    assert publication == expected
     assert json.loads((trace / "42.json").read_bytes()) == expected
     assert output.read_text(encoding="utf-8") == "review_origin_present=true\n"
     assert backend.check["external_id"] == receipt["fingerprint"]
