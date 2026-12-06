@@ -297,7 +297,9 @@ def capability_block(stage: str, config: dict[str, Any] | None, plan: dict[str, 
     if preflight is None:
         status, source = "UNKNOWN", "declared"
     else:
-        status, source = str(preflight.get("status") or "UNKNOWN"), "preflight"
+        states = {row["state"] for row in results}
+        status = "BLOCK" if "FAIL" in states else ("UNKNOWN" if "UNKNOWN" in states else str(preflight.get("status") or "UNKNOWN"))
+        source = "preflight"
     return {"status": status, "source": source, "required": sorted(required), "results": results}
 
 
@@ -330,6 +332,13 @@ def build_context(stage: str, context: dict[str, Any], plan: dict[str, Any], ext
     if stage != "preflight" and isinstance(order, list) and order and spec["phase"] not in order:
         reasons.append(f"stage-phase-not-planned:{spec['phase']}")
     reasons.extend(work_item_reasons(plan))
+    checkpoint = context.get("checkpoint") or {}
+    head = identity_of(context, plan).get("material_head_sha")
+    freeze = checkpoint.get("freeze_sha")
+    if freeze and head and str(freeze) != str(head):
+        reasons.append("checkpoint-freeze-diverges")
+    if checkpoint.get("material_dirty_since_freeze") and stage in ("gate-final", "remediation", "remote"):
+        reasons.append("material-dirty-since-freeze")
     missing = [name for name in spec["sources"] if extra.get(name) is None]
     capabilities = capability_block(stage, capabilities_config, plan, preflight)
     if reasons:
@@ -348,7 +357,6 @@ def build_context(stage: str, context: dict[str, Any], plan: dict[str, Any], ext
         status = "READY"
         reason = "plan-identity-and-contract-consistent"
         next_action = spec["action"]
-    checkpoint = context.get("checkpoint") or {}
     gates = list(spec["gates"])
     for gate in plan.get("required_gates") or []:
         if isinstance(gate, str) and gate not in gates:
@@ -488,7 +496,11 @@ def build_result(stage_context: dict[str, Any], plan: dict[str, Any], extra: dic
     capabilities = stage_context.get("capabilities") or {"status": "UNKNOWN", "results": []}
     terminal_ready = bool(handoff.get("terminal_handoff") == "READY" or handoff.get("terminal_native_audit_ready") == "READY")
     state, next_gate, reason = decide_state(closure, requirements, capabilities, terminal_ready)
-    libera = bool(state == "aprovado-internamente-pendente-auditoria-independente" and terminal_ready and stage_context.get("status") == "READY" and capabilities["status"] == "READY")
+    checkpoint = stage_context.get("checkpoint") or {}
+    checkpoint_stale = bool(checkpoint.get("material_dirty_since_freeze")) or bool(
+        checkpoint.get("freeze_sha") and identity.get("material_head_sha") and str(checkpoint["freeze_sha"]) != str(identity["material_head_sha"])
+    )
+    libera = bool(state == "aprovado-internamente-pendente-auditoria-independente" and terminal_ready and stage_context.get("status") == "READY" and capabilities["status"] == "READY" and not checkpoint_stale)
     stages = plan.get("stages") or []
     files = sorted({str(path) for stage in stages if isinstance(stage, dict) for path in stage.get("paths") or []}) if isinstance(stages, list) else []
     diagnostics = base_diagnostics(identity, stage_context, closure, requirements, terminal_ready, reason, next_gate, libera, plan)
@@ -507,6 +519,7 @@ def build_result(stage_context: dict[str, Any], plan: dict[str, Any], extra: dic
         "reason": reason,
         "stage": stage_context.get("stage"),
         "stage_status": stage_context.get("status"),
+        "stage_reason": stage_context.get("reason"),
         "identity": identity,
         "requirements": requirements,
         "capabilities": capabilities,
@@ -524,6 +537,7 @@ def build_result(stage_context: dict[str, Any], plan: dict[str, Any], extra: dic
         "remote_state": {"audit_transport": stage_context["policy"].get("audit_transport"), "ci_mode": stage_context["policy"].get("ci_mode"), "ci_status": dimensions["ci"]},
         "next_gate": next_gate,
         "libera_auditoria": libera,
+        "checkpoint_stale": checkpoint_stale,
     }
 
 

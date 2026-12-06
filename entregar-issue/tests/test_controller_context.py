@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "scripts/controller_cli.py"
+PLAN = ROOT / "scripts/plan_execution.py"
 
 class ControllerContextTests(unittest.TestCase):
     def test_telemetry_does_not_invalidate_semantic_revision(self):
@@ -101,7 +102,7 @@ class ControllerContextTests(unittest.TestCase):
             subprocess.run([
                 sys.executable, str(CLI), "init-context",
                 "--repository", "owner/repo", "--repository-path", str(temp),
-                "--issue", "4", "--base-ref", "main", "--branch", "issue-4",
+                "--issue", "4", "--base-ref", "main", "--branch", "issue-4", "--head-sha", "d" * 40,
                 "--last-terminal-stage", "hygiene", "--out", str(out),
             ], check=True)
             initial = json.loads(out.read_text())
@@ -124,9 +125,15 @@ class ControllerContextTests(unittest.TestCase):
             subprocess.run([
                 sys.executable, str(CLI), "init-context",
                 "--repository", "owner/repo", "--repository-path", str(temp),
-                "--issue", "5", "--base-ref", "main", "--branch", "issue-5",
+                "--issue", "5", "--base-ref", "main", "--branch", "issue-5", "--head-sha", "d" * 40,
                 "--out", str(out),
             ], check=True)
+            mismatched = subprocess.run([
+                sys.executable, str(CLI), "refresh-context", "--context", str(out),
+                "--last-terminal-stage", "gate-final", "--freeze-sha", "e" * 40,
+            ], capture_output=True, text=True, check=False)
+            self.assertNotEqual(mismatched.returncode, 0)
+            self.assertIn("head_sha", mismatched.stderr)
             completed = subprocess.run([sys.executable, str(CLI), "advance-cycle", "--context", str(out)], capture_output=True, text=True, check=False)
             self.assertNotEqual(completed.returncode, 0)
             self.assertIn("last_terminal_stage", completed.stderr)
@@ -136,10 +143,31 @@ class ControllerContextTests(unittest.TestCase):
             temp = Path(raw_temp)
             out = temp / "controller-context.json"
             base = [sys.executable, str(CLI), "init-context", "--repository", "owner/repo", "--repository-path", str(temp), "--issue", "6", "--base-ref", "main", "--branch", "issue-6", "--out", str(out)]
-            subprocess.run([*base, "--controller-cycle-limit", "12"], check=True)
-            self.assertEqual(json.loads(out.read_text())["controller_cycle_limit"], 12)
-            completed = subprocess.run([*base, "--controller-cycle-limit", "13"], capture_output=True, text=True, check=False)
+            subprocess.run([*base, "--controller-cycle-limit", "10"], check=True)
+            self.assertEqual(json.loads(out.read_text())["controller_cycle_limit"], 10)
+            completed = subprocess.run([*base, "--controller-cycle-limit", "11"], capture_output=True, text=True, check=False)
             self.assertNotEqual(completed.returncode, 0)
+
+    def test_plan_execution_blocks_context_over_cycle_limit(self):
+        with tempfile.TemporaryDirectory() as raw_temp:
+            temp = Path(raw_temp)
+            out = temp / "controller-context.json"
+            subprocess.run([
+                sys.executable, str(CLI), "init-context",
+                "--repository", "owner/repo", "--repository-path", str(temp),
+                "--issue", "7", "--base-ref", "main", "--branch", "issue-7", "--out", str(out),
+            ], check=True)
+            payload = json.loads(out.read_text())
+            payload["controller_cycle_limit"] = 12
+            out.write_text(json.dumps(payload))
+            changed = temp / "changed.json"
+            changed.write_text("[]")
+            completed = subprocess.run([
+                sys.executable, str(PLAN), "--controller-context", str(out),
+                "--changed-files", str(changed), "--out", str(temp / "plan.json"),
+            ], capture_output=True, text=True, check=False)
+            self.assertEqual(completed.returncode, 2)
+            self.assertIn("BLOCK", completed.stdout)
 
 if __name__ == "__main__":
     unittest.main()

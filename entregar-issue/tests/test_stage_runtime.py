@@ -112,6 +112,13 @@ class StageRuntimeTests(unittest.TestCase):
         self.assertEqual(output["capabilities"]["source"], "declared")
         self.assertEqual({row["state"] for row in output["capabilities"]["results"]}, {"UNKNOWN"})
 
+    def test_plan_capability_without_preflight_observation_is_unknown(self):
+        completed, output = self.run_cli("derive-context", controller_context(), execution_plan(capabilities=["visual-validation"]), {"closure": {"requirements": []}, "saturation": {}}, stage="gate-final", preflight=preflight_ready("gate-final"))
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(output["status"], "UNKNOWN")
+        row = next(item for item in output["capabilities"]["results"] if item["capability"] == "visual-validation")
+        self.assertEqual((row["state"], row["source"]), ("UNKNOWN", "declared"))
+
     def test_context_lists_applicable_requirements(self):
         closure = {"requirements": [{"id": "R1", "status": "passed"}, {"id": "R2", "status": "pending", "stage": "gate-final"}, {"id": "R3", "status": "pending", "stage": "implementation"}]}
         _, output = self.run_cli("derive-context", controller_context(), execution_plan(), {"closure": closure, "saturation": {}}, stage="gate-final", preflight=preflight_ready("gate-final"))
@@ -270,6 +277,19 @@ class StageRuntimeTests(unittest.TestCase):
         self.assertTrue({"identity", "requirement-closure", "plan", "handoff"} <= components)
         self.assertTrue(any(item.startswith("capability:") for item in components))
 
+    def test_multi_component_failure_reports_first_frontier_and_hypothesis(self):
+        closure = {"requirements": [{"id": "R1", "status": "pending"}]}
+        _, output = self.run_cli("emit-result", controller_context(), execution_plan(), {"closure": closure, "saturation": {}, "handoff": {}}, stage="remote", preflight=preflight_ready("remote"))
+        hypotheses = [row for row in output["diagnostics"] if row["cause_status"] == "hypothesis"]
+        self.assertTrue(hypotheses)
+        first = hypotheses[0]
+        for field in ("frontier", "hypothesis", "control", "minimal_correction"):
+            self.assertTrue(first[field], field)
+        self.assertNotEqual(first["cause_status"], "proven")
+        proven = [row for row in output["diagnostics"] if row["cause_status"] == "proven"]
+        self.assertTrue(all(row["hypothesis"] is None for row in proven))
+        self.assertIn("requirement-closure", {row["component"] for row in output["diagnostics"]})
+
     def test_result_reports_work_items_and_impediment(self):
         _, output = self.run_cli("emit-result", controller_context(), execution_plan(work_items=["W1"]), {"saturation": {}, "handoff": {}}, stage="gate-final", preflight=preflight_ready("gate-final"))
         self.assertEqual(output["work_items"], ["W1"])
@@ -289,6 +309,29 @@ class StageRuntimeTests(unittest.TestCase):
         completed, output = self.run_cli("derive-context", context, execution_plan(), {"closure": {"requirements": []}, "saturation": {}}, preflight=preflight_ready("hygiene"))
         self.assertEqual(completed.returncode, 0, completed.stdout)
         self.assertEqual(output["stage"], "hygiene")
+
+    def test_checkpoint_freeze_divergence_blocks(self):
+        context = controller_context(checkpoint={"last_terminal_stage": "gate-final", "freeze_sha": "d" * 40, "material_dirty_since_freeze": False})
+        completed, output = self.run_cli("derive-context", context, execution_plan(), {"closure": {"requirements": []}, "saturation": {}}, stage="gate-final", preflight=preflight_ready("gate-final"))
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(output["status"], "BLOCK")
+        self.assertIn("checkpoint-freeze-diverges", output["reason"])
+
+    def test_material_dirty_since_freeze_withholds_audit_release(self):
+        context = controller_context(checkpoint={"last_terminal_stage": "remote", "freeze_sha": "a" * 40, "material_dirty_since_freeze": True})
+        closure = {"requirements": [{"id": "R1", "status": "passed"}]}
+        _, output = self.run_cli("emit-result", context, execution_plan(), {"closure": closure, "saturation": {}, "handoff": {"terminal_handoff": "READY"}}, stage="remote", preflight=preflight_ready("remote"))
+        self.assertEqual(output["stage_status"], "BLOCK")
+        self.assertIn("material-dirty-since-freeze", output["stage_reason"])
+        self.assertTrue(output["checkpoint_stale"])
+        self.assertFalse(output["libera_auditoria"])
+
+    def test_remediation_stage_derives_minimal_context(self):
+        completed, output = self.run_cli("derive-context", controller_context(), execution_plan(), {"closure": {"requirements": []}, "saturation": {"families": []}}, stage="remediation", preflight=preflight_ready("remediation"))
+        self.assertEqual(completed.returncode, 0, output["reason"])
+        self.assertEqual(output["status"], "READY")
+        self.assertEqual(output["stage"], "remediation")
+        self.assertIn("audit-escape-closure", output["gates"])
 
     def test_unknown_stage_is_rejected(self):
         completed, output = self.run_cli("derive-context", controller_context(), execution_plan(), {}, stage="does-not-exist")

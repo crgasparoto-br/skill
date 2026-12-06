@@ -68,6 +68,8 @@ O contexto nao armazena resultado de gate, findings, veredito, `rejection_id` ne
 5. listar `required_sources` e `gates` da etapa a partir da matriz abaixo e do modo classificado;
 6. emitir `status`, `reason` e `next_action`, sem executar a acao por conta propria.
 
+A derivacao e executavel: `scripts/derive_stage_context.py --stage <numero> --identity <json> --sources <json>` le a matriz abaixo, exige identidade imutavel e fontes obrigatorias (tratando `ou` como alternativa) e emite `READY`, `BLOCK` ou `UNKNOWN` com `write_owner=auditar-issue-read-only`. Identidade congelada divergente, versao de contrato divergente ou fonte ausente reprovam sem escrever outro artefato.
+
 Nenhuma etapa pode ser iniciada sem contexto `READY` para a identidade corrente. Uma mudanca de identidade material (novo commit, nova base, novo certificado ou nova classificacao de transporte) invalida o contexto anterior e exige nova derivacao, mesmo que a etapa seja a mesma.
 
 ## Matriz por etapa

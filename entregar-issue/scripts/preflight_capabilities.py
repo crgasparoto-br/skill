@@ -94,6 +94,8 @@ def evaluate(capability: str, declaration: dict[str, Any], observation: dict[str
             raise PreflightError(f"invalid state for {capability}: {state}")
         evidence = str(observation.get("evidence") or "")
         impact = str(observation.get("impact") or "")
+        if state == "PASS" and not evidence.strip():
+            state, impact = "UNKNOWN", "pass-without-proof"
         if state == "SKIP":
             justification = str(observation.get("justification") or "").strip()
             if not justification or not evidence.strip():

@@ -34,6 +34,46 @@ def numbers(raw):
     return [int(raw)] if raw.isdigit() else []
 
 
+def heading_exists(skill_text, section):
+    wanted = section.strip().strip("`").lower()
+    headings = [line[3:].strip().lower() for line in skill_text.splitlines() if line.startswith("## ")]
+    if any(heading.startswith(wanted) for heading in headings):
+        return True
+    parts = [part.strip() for part in wanted.split(" e ") if part.strip()]
+    return len(parts) > 1 and all(any(heading.startswith(part) for heading in headings) for part in parts)
+
+
+def matrix_gaps(rows, skill_text, root):
+    """Return rows whose destination, trigger or control cannot be located."""
+    gaps = []
+    for row in rows:
+        source, destination, trigger, control = row
+        if not all(cell.strip() for cell in row):
+            gaps.append((source, "empty-cell"))
+            continue
+        tokens = re.findall(r"`([^`]+)`", destination)
+        if not tokens:
+            gaps.append((source, "destination-without-token"))
+            continue
+        if "SKILL.md" in tokens:
+            section = destination.split("SKILL.md", 1)[1].replace("`", "").strip()
+            section = re.split(r"\s+e\s+", section)[0] if " e `" in destination.split("SKILL.md", 1)[1] else section
+            section = section.removeprefix("secao ").strip('"')
+            if section and not section.startswith(("invariante", "etapa")) and not heading_exists(skill_text, section):
+                gaps.append((source, "skill-section-missing:" + section))
+        for token in tokens:
+            if token.startswith("SKILL.md") or " " in token:
+                continue
+            base = root / token if token.startswith(("references/", "contracts/")) else root / "references" / token
+            if token.endswith((".md", ".json")) and not base.exists():
+                gaps.append((source, "destination-missing:" + token))
+        if not re.search(r"`[^`]+`", control):
+            gaps.append((source, "control-without-token"))
+        if not trigger.strip():
+            gaps.append((source, "trigger-missing"))
+    return gaps
+
+
 def invariant_lines():
     lines = SKILL.read_text(encoding="utf-8").splitlines()
     try:
@@ -97,6 +137,27 @@ class ContextEquivalenceMatrixTests(unittest.TestCase):
         self.assertTrue(declared)
         self.assertEqual(declared, list(range(1, max(declared) + 1)))
 
+
+class ContextEquivalenceControlTests(unittest.TestCase):
+    def test_matrix_has_no_dangling_destination_trigger_or_control(self):
+        gaps = matrix_gaps(table_rows(), SKILL.read_text(encoding="utf-8"), ROOT)
+        self.assertEqual(gaps, [])
+
+    def test_removed_rule_destination_is_detected(self):
+        rows = [list(row) for row in table_rows()]
+        rows[0][1] = "`SKILL.md` Objetivo removido pela mutacao"
+        self.assertTrue(matrix_gaps(rows, SKILL.read_text(encoding="utf-8"), ROOT))
+
+    def test_missing_destination_file_is_detected(self):
+        rows = [list(row) for row in table_rows()]
+        rows[0][1] = "`SKILL.md` Objetivo e Fechamento integral e `references/regra-inexistente.md`"
+        gaps = matrix_gaps(rows, SKILL.read_text(encoding="utf-8"), ROOT)
+        self.assertIn((rows[0][0], "destination-missing:references/regra-inexistente.md"), gaps)
+
+    def test_omitted_gate_or_control_is_detected(self):
+        rows = [list(row) for row in table_rows()]
+        rows[0][3] = "sem controle executavel"
+        self.assertTrue(matrix_gaps(rows, SKILL.read_text(encoding="utf-8"), ROOT))
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,7 @@ Carregar ao revisar a compactacao do control plane, ao validar que nenhuma obrig
 - [Regra de equivalencia](#regra-de-equivalencia)
 - [Matriz 1 para 1](#matriz-1-para-1)
 - [Como usar a matriz](#como-usar-a-matriz)
+- [Inventario de testes](#inventario-de-testes)
 - [Falha de instrucao](#falha-de-instrucao)
 - [Sem novo ledger](#sem-novo-ledger)
 
@@ -23,7 +24,7 @@ Cada linha da matriz declara a fonte anterior, o destino novo, o gatilho que faz
 | Fonte anterior | Destino novo | Gatilho | Controle discriminante |
 | --- | --- | --- | --- |
 | Objetivo e fechamento integral de pendencias | `SKILL.md` Objetivo e Fechamento integral | sempre | `references/finding-completion-gate.md` antes da primeira edicao e do resultado |
-| Modelo arquitetural e lista de delegacoes | `SKILL.md` Modelo arquitetural | sempre | teste de modelo arquitetural do repositorio |
+| Modelo arquitetural e lista de delegacoes | `SKILL.md` Modelo arquitetural | sempre | `entregar-issue/tests/test_internal_delegation_ownership.py` |
 | Carregamento progressivo | `SKILL.md` Carregamento progressivo | sempre | `validate_reachability.py` para cada referencia nomeada |
 | Autoridade, plano calculado uma vez, `write_owner` | `SKILL.md` invariantes 1-2 e `references/controller-invariants.md` 1-2 | sempre | `plan_execution.py` e teste de `write_owner` unico |
 | Evidencia positiva, controle negativo, `obligation_control_map` | `SKILL.md` invariante 3 e `controller-invariants.md` 3 | sempre | `validate_requirement_attack_matrix.py` |
@@ -64,6 +65,21 @@ Cada linha da matriz declara a fonte anterior, o destino novo, o gatilho que faz
 Para cada linha, confirmar tres coisas: o destino existe e e alcancavel a partir do `SKILL.md`; o gatilho da linha realmente seleciona o destino na etapa; e o controle discriminante falha quando a obrigacao e removida.
 
 O controle discriminante deve ser positivo e negativo: um caso que passa quando a obrigacao esta presente e outro que falha quando ela e removida ou invertida. Comparacao textual entre versoes nao substitui o controle, porque texto presente nao prova comportamento.
+
+## Inventario de testes
+
+Cada area normativa tem controle existente antes desta entrega; as regressões novas cobrem somente lacunas comprovadas nas linhas marcadas. Nenhuma area e declarada coberta por documentacao: o controle precisa falhar quando a regra some.
+
+| Area | Controle existente | Lacuna comprovada e regressao nova |
+| --- | --- | --- |
+| Context budget | `tests/test_context_budget.py` | Excecoes removidas; `test_recorded_compaction_measurements_match_subject_sha` amarra a medicao ao SHA sujeito |
+| Referencia e alcance | `validate_reachability.py`, `validate_reference_indexes.py` | Nenhuma; `context-measurements.json` passa a ser citado no `SKILL.md` |
+| Genericidade | `validate_repository.py`, `tests/test_controller_context.py` | Nenhuma; nenhuma fase ou Skill nova foi criada |
+| Plano | `entregar-issue/tests/test_deterministic_planning.py`, `tests/test_stage_runtime.py` | `work_item_details` e `test_plan_execution_blocks_context_over_cycle_limit` |
+| Gate registry | `validate_catalog.py`, `contracts/gate-registry.json` | Nenhuma; gates preservados sem entrada duplicada |
+| Checkpoints | `entregar-issue/tests/test_controller_context.py` | `test_checkpoint_freeze_divergence_blocks` e `test_material_dirty_since_freeze_withholds_audit_release` |
+| Evals | `run_evals.py`, `validate_evals.py` | Nenhuma; matriz de avaliacao preservada |
+| Contratos normativos | `validate_docs.py`, `sync_contracts.py --check` | Schemas v1 compativeis; `test_capabilities_schema_keeps_v1_records_without_stages_valid` |
 
 ## Falha de instrucao
 

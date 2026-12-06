@@ -59,8 +59,8 @@ def validate_controller_context(payload: dict[str, Any]) -> None:
         _fail('controller_revision must be >= 1')
     if not 1 <= payload['controller_cycle'] <= 10:
         _fail('controller_cycle must be between 1 and 10')
-    if not 1 <= payload['controller_cycle_limit'] <= 12:
-        _fail('controller_cycle_limit must be between 1 and 12')
+    if not 1 <= payload['controller_cycle_limit'] <= 10:
+        _fail('controller_cycle_limit must be between 1 and 10')
     _require_string(payload, 'repository', 3)
     _require_string(payload, 'repository_path')
     _require_string(payload, 'base_ref')

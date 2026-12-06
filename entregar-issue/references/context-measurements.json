@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "issue": 246,
-  "subject_sha": "b5b0c9de4c36d05ce8ea60fb9162110cecc83890",
+  "subject_sha": "63a48d02a27716383cbdf541aaaea3f17d9ee0ae",
   "defaults": {
     "bytes": 32768,
     "line": 600
@@ -20,5 +20,8 @@
       "max_line": 581
     }
   ],
-  "source": "Medicao do control plane no head do PR #293; before_bytes vem da develop ce27bd5 e after_bytes do SHA sujeito, rederivavel com wc -c e max(len(line))."
+  "source": "Medicao comparavel da develop ce27bd5 (before_bytes) e do SHA sujeito 63a48d0 (after_bytes); cada valor e rederivavel com git show <sha>:<skill>/SKILL.md, wc -c e max(len(line)). Custo real nao observavel permanece UNKNOWN.",
+  "base_sha": "ce27bd59a8f6f2252ad48ae12998860132a82b08",
+  "freshness_policy": "measured-subject-sha",
+  "real_cost": "UNKNOWN"
 }

@@ -75,8 +75,8 @@ def init_context(args: argparse.Namespace) -> int:
     timestamp = now()
     work_item_kind = args.work_item_kind
     work_item_number = args.work_item_number or args.issue
-    cycle_ceiling = budget_limit("flow-cycles", 10)
-    cycle_limit = args.controller_cycle_limit or min(10, cycle_ceiling)
+    cycle_ceiling = min(budget_limit("flow-cycles", 10), 10)
+    cycle_limit = args.controller_cycle_limit or cycle_ceiling
     if cycle_limit > cycle_ceiling:
         raise ValueError(f"controller cycle limit exceeds the flow-cycles budget ({cycle_ceiling})")
     artifact_reuse = classify_delivery_target(
@@ -176,6 +176,16 @@ def apply_metric(payload: dict[str, Any], name: str, amount: int) -> None:
     payload["metrics"][name] = current + amount
 
 
+def validate_checkpoint(checkpoint: dict[str, Any], identity: dict[str, Any]) -> None:
+    if checkpoint.get("last_terminal_stage") not in TERMINAL_STAGES:
+        return
+    if not checkpoint.get("freeze_sha"):
+        raise ValueError("freeze_sha required for terminal stage checkpoint")
+    head_sha = identity.get("head_sha")
+    if head_sha and str(checkpoint["freeze_sha"]) != str(head_sha):
+        raise ValueError("freeze_sha must match identity.head_sha for terminal stage checkpoint")
+
+
 def refresh_context(args: argparse.Namespace) -> int:
     path = Path(args.context).resolve()
     payload = load(path)
@@ -240,8 +250,7 @@ def refresh_context(args: argparse.Namespace) -> int:
         checkpoint["freeze_sha"] = args.freeze_sha
     if args.material_dirty_since_freeze is not None:
         checkpoint["material_dirty_since_freeze"] = args.material_dirty_since_freeze
-    if checkpoint.get("last_terminal_stage") in TERMINAL_STAGES and not checkpoint.get("freeze_sha"):
-        raise ValueError("freeze_sha required for terminal stage checkpoint")
+    validate_checkpoint(checkpoint, payload.get("identity") or {})
     for spec in args.metric:
         name, amount = parse_metric_spec(spec)
         apply_metric(payload, name, amount)

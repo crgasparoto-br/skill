@@ -34,6 +34,24 @@ class PreflightCapabilitiesTests(unittest.TestCase):
             output = json.loads((temp / "out.json").read_text()) if (temp / "out.json").exists() else None
             return completed, output
 
+    def test_capabilities_schema_keeps_v1_records_without_stages_valid(self):
+        import jsonschema
+        schema = json.loads((SKILL_ROOT / "schemas/capabilities.schema.json").read_text())
+        legacy = {"schema_version": 1, "system": "skill-capabilities", "capabilities": {"repository-read": {"description": "leitura do repositorio", "missing_state": "BLOCK", "fallback": "return-unknown"}}}
+        jsonschema.Draft202012Validator(schema).validate(legacy)
+        jsonschema.Draft202012Validator(schema).validate(json.loads(CAPABILITIES.read_text()))
+        unsupported = dict(legacy, schema_version=2)
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.Draft202012Validator(schema).validate(unsupported)
+
+    def test_pass_without_evidence_is_unknown(self):
+        evidence = {"capabilities": {"repository-read": {"state": "PASS"}, "issue-read": {"state": "PASS", "evidence": "issue lida"}, "immutable-identity": {"state": "PASS", "evidence": "sha reconferido"}}}
+        completed, output = self.run_preflight("0", evidence)
+        self.assertEqual(completed.returncode, 1, completed.stdout)
+        self.assertEqual(output["status"], "UNKNOWN")
+        row = next(item for item in output["results"] if item["capability"] == "repository-read")
+        self.assertEqual((row["state"], row["impact"]), ("UNKNOWN", "pass-without-proof"))
+
     def test_all_pass_is_ready(self):
         evidence = {"capabilities": {"repository-read": {"state": "PASS", "evidence": "git status"}, "issue-read": {"state": "PASS", "evidence": "issue lida"}, "immutable-identity": {"state": "PASS", "evidence": "sha reconferido"}}}
         completed, output = self.run_preflight("0", evidence)
@@ -44,7 +62,7 @@ class PreflightCapabilitiesTests(unittest.TestCase):
         self.assertEqual(set(states.values()), {"PASS"})
 
     def test_missing_block_capability_fails(self):
-        evidence = {"capabilities": {"repository-read": {"state": "PASS"}}}
+        evidence = {"capabilities": {"repository-read": {"state": "PASS", "evidence": "observed"}}}
         completed, output = self.run_preflight("0", evidence)
         self.assertEqual(completed.returncode, 1)
         self.assertEqual(output["status"], "BLOCK")
@@ -53,7 +71,7 @@ class PreflightCapabilitiesTests(unittest.TestCase):
         self.assertEqual(states["immutable-identity"], "FAIL")
 
     def test_unknown_capability_degrades_to_unknown(self):
-        evidence = {"capabilities": {"repository-write": {"state": "PASS"}, "immutable-identity": {"state": "PASS"}}}
+        evidence = {"capabilities": {"repository-write": {"state": "PASS", "evidence": "observed"}, "immutable-identity": {"state": "PASS", "evidence": "observed"}}}
         completed, output = self.run_preflight("remote", evidence)
         self.assertEqual(completed.returncode, 1)
         self.assertEqual(output["status"], "UNKNOWN")
@@ -62,7 +80,7 @@ class PreflightCapabilitiesTests(unittest.TestCase):
         self.assertEqual(ci["fallback"], "return-unknown")
 
     def test_fail_blocks_and_keeps_declared_fallback(self):
-        evidence = {"capabilities": {"repository-read": {"state": "PASS"}, "repository-write": {"state": "FAIL", "impact": "sem push"}, "evidence-execution": {"state": "PASS"}, "test-execution": {"state": "PASS"}}}
+        evidence = {"capabilities": {"repository-read": {"state": "PASS", "evidence": "observed"}, "repository-write": {"state": "FAIL", "impact": "sem push"}, "evidence-execution": {"state": "PASS", "evidence": "observed"}, "test-execution": {"state": "PASS", "evidence": "observed"}}}
         completed, output = self.run_preflight("3", evidence)
         self.assertEqual(completed.returncode, 1)
         self.assertEqual(output["status"], "BLOCK")
@@ -78,13 +96,13 @@ class PreflightCapabilitiesTests(unittest.TestCase):
         self.assertEqual({item["impact"] for item in output["results"]}, {"skip-without-proof"})
 
     def test_skip_with_proof_is_ready(self):
-        evidence = {"capabilities": {"repository-read": {"state": "PASS"}, "visual-validation": {"state": "SKIP", "justification": "capacidade opcional nao exigida pela etapa", "evidence": "plano sem impacto visual"}}}
+        evidence = {"capabilities": {"repository-read": {"state": "PASS", "evidence": "observed"}, "visual-validation": {"state": "SKIP", "justification": "capacidade opcional nao exigida pela etapa", "evidence": "plano sem impacto visual"}}}
         completed, output = self.run_preflight("5", evidence)
         self.assertEqual(completed.returncode, 0, completed.stdout)
         self.assertEqual(output["status"], "READY")
 
     def test_skip_of_mandatory_capability_is_unknown(self):
-        evidence = {"capabilities": {"repository-read": {"state": "SKIP", "justification": "capacidade nao exigida pela etapa", "evidence": "sem checkout"}, "issue-read": {"state": "PASS"}, "immutable-identity": {"state": "PASS"}}}
+        evidence = {"capabilities": {"repository-read": {"state": "SKIP", "justification": "capacidade nao exigida pela etapa", "evidence": "sem checkout"}, "issue-read": {"state": "PASS", "evidence": "observed"}, "immutable-identity": {"state": "PASS", "evidence": "observed"}}}
         completed, output = self.run_preflight("0", evidence)
         self.assertEqual(completed.returncode, 1)
         self.assertEqual(output["status"], "UNKNOWN")
@@ -93,18 +111,18 @@ class PreflightCapabilitiesTests(unittest.TestCase):
         self.assertEqual(read["impact"], "skip-not-allowed")
 
     def test_connector_only_adapter_requires_remote_reads(self):
-        evidence = {"capabilities": {"repository-read": {"state": "PASS"}, "issue-read": {"state": "PASS"}}}
+        evidence = {"capabilities": {"repository-read": {"state": "PASS", "evidence": "observed"}, "issue-read": {"state": "PASS", "evidence": "observed"}}}
         completed, output = self.run_preflight("1", evidence, adapter="connector-only")
         self.assertEqual(completed.returncode, 0, completed.stdout)
         self.assertEqual(output["required"], ["issue-read", "repository-read"])
-        denied = {"capabilities": {"repository-read": {"state": "PASS"}, "issue-read": {"state": "FAIL", "impact": "permission denied"}}}
+        denied = {"capabilities": {"repository-read": {"state": "PASS", "evidence": "observed"}, "issue-read": {"state": "FAIL", "impact": "permission denied"}}}
         completed, output = self.run_preflight("1", denied, adapter="connector-only")
         self.assertEqual(completed.returncode, 1)
         self.assertEqual(output["status"], "BLOCK")
 
     def test_plan_declares_additional_capabilities(self):
         plan = {"schema_version": 1, "capabilities": ["visual-validation"], "stages": [{"stage": "hygiene", "capabilities": ["browser-check"]}]}
-        evidence = {"capabilities": {"evidence-execution": {"state": "PASS"}, "test-execution": {"state": "PASS"}, "visual-validation": {"state": "PASS"}}}
+        evidence = {"capabilities": {"evidence-execution": {"state": "PASS", "evidence": "observed"}, "test-execution": {"state": "PASS", "evidence": "observed"}, "visual-validation": {"state": "PASS", "evidence": "observed"}}}
         completed, output = self.run_preflight("4", evidence, plan=plan)
         self.assertEqual(completed.returncode, 2, completed.stdout)
         self.assertIn("browser-check", completed.stdout)
@@ -114,13 +132,13 @@ class PreflightCapabilitiesTests(unittest.TestCase):
         self.assertIn("visual-validation", output["required"])
 
     def test_remote_identity_adds_ci_read(self):
-        evidence = {"capabilities": {"repository-read": {"state": "PASS"}, "issue-read": {"state": "PASS"}, "ci-read": {"state": "PASS"}}}
+        evidence = {"capabilities": {"repository-read": {"state": "PASS", "evidence": "observed"}, "issue-read": {"state": "PASS", "evidence": "observed"}, "ci-read": {"state": "PASS", "evidence": "observed"}}}
         completed, output = self.run_preflight("1", evidence, identity={"pull_request": 301})
         self.assertEqual(completed.returncode, 0, completed.stdout)
         self.assertIn("ci-read", output["required"])
 
     def test_adapter_adds_capabilities(self):
-        evidence = {"capabilities": {"repository-read": {"state": "PASS"}, "immutable-identity": {"state": "PASS"}, "evidence-execution": {"state": "PASS"}}}
+        evidence = {"capabilities": {"repository-read": {"state": "PASS", "evidence": "observed"}, "immutable-identity": {"state": "PASS", "evidence": "observed"}, "evidence-execution": {"state": "PASS", "evidence": "observed"}}}
         completed, output = self.run_preflight("2", evidence, adapter="artifact-bundle")
         self.assertEqual(completed.returncode, 0, completed.stdout)
         self.assertIn("evidence-execution", output["required"])
