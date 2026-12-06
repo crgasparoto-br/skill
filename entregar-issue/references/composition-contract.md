@@ -6,7 +6,7 @@
 
 ## Artefatos de estado
 
-Em `certified-handoff`, o controlador mantem em `.audit/entregar-issue/` os artefatos abaixo. `risk-profile.json` e `applicability-ledger.json` foram consolidados em `requirement-closure.json` (campos `risk_profile` e `applicability_reason` por obrigacao); nao existem como arquivos separados, e essa consolidacao e a unica mudanca de localizacao registrada nesta matriz. `evidence-provenance.json` e `learning-closure.json` so existem quando ha evidencia quantitativa ou rejeicao independente.
+Em `certified-handoff`, o controlador mantem em `.audit/entregar-issue/` os artefatos abaixo. `risk-profile.json` e `applicability-ledger.json` foram aposentados como arquivos separados: o perfil de risco vive em `risk-saturation.json` e `requirement-attack-matrix.json` (familias aplicaveis e `applicability` por requisito), e essa e a unica mudanca de localizacao registrada nesta matriz. `evidence-provenance.json` e `learning-closure.json` so existem quando ha evidencia quantitativa ou rejeicao independente.
 
 | Artefato | Conteudo e autoridade | Quando |
 | --- | --- | --- |

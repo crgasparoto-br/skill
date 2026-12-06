@@ -436,7 +436,10 @@ def diagnostic(identity: dict[str, Any], component: str, origin: str, result: st
     }
 
 
-def decide_state(closure: dict[str, Any] | None, requirements: dict[str, Any], capabilities: dict[str, Any], terminal_ready: bool) -> tuple[str, str, str]:
+def decide_state(closure: dict[str, Any] | None, requirements: dict[str, Any], capabilities: dict[str, Any], terminal_ready: bool,
+                 stage_status: str | None = None, stage_reason: str | None = None, stage_next: str | None = None) -> tuple[str, str, str]:
+    if stage_status is not None and stage_status != "READY":
+        return "bloqueado-por-impedimento-real", stage_next or "resolve-stage", stage_reason or "stage-not-ready"
     if closure is None:
         return "bloqueado-por-impedimento-real", "requirement-closure", "requirement-closure-absent"
     if requirements["total"] == 0:
@@ -499,7 +502,7 @@ def build_result(stage_context: dict[str, Any], plan: dict[str, Any], extra: dic
     handoff = extra.get("handoff") or {}
     capabilities = stage_context.get("capabilities") or {"status": "UNKNOWN", "results": []}
     terminal_ready = bool(handoff.get("terminal_handoff") == "READY" or handoff.get("terminal_native_audit_ready") == "READY")
-    state, next_gate, reason = decide_state(closure, requirements, capabilities, terminal_ready)
+    state, next_gate, reason = decide_state(closure, requirements, capabilities, terminal_ready, stage_context.get("status"), stage_context.get("reason"), stage_context.get("next_action"))
     checkpoint = stage_context.get("checkpoint") or {}
     checkpoint_stale = bool(checkpoint.get("material_dirty_since_freeze")) or bool(
         checkpoint.get("freeze_sha") and identity.get("material_head_sha") and str(checkpoint["freeze_sha"]) != str(identity["material_head_sha"])

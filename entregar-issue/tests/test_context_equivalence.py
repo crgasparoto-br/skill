@@ -160,8 +160,8 @@ def state_artifact_gaps(text):
     for retired in ("risk-profile.json", "applicability-ledger.json"):
         if retired not in text:
             gaps.append("retired-undeclared:" + retired)
-    if "consolidado" not in text:
-        gaps.append("consolidation-missing")
+    if "aposentad" not in text:
+        gaps.append("retirement-missing")
     return gaps
 
 
