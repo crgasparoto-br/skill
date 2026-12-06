@@ -11,35 +11,54 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
-import test_history_reconciliation_reader as fixture
-
+from scripts.history_reconciliation_anchor import (
+    HISTORY_SOURCE_PATH,
+    FrozenHistorySource,
+)
 from scripts.history_reconciliation_delivery import (
     JOB,
     ProtectedBundlePin,
     verify_history_delivery,
 )
+from scripts.history_reconciliation_lane import HistoryLaneEvidence
 from scripts.history_reconciliation_proof import ReconciliationError
+from scripts.history_reconciliation_trigger import SESSION_PATH
+
+D, H, P = (x * 40 for x in "abc")
+REPO = "example/skill"
+API = "https://api.example.invalid"
+WEB = "https://code.example.invalid"
 
 
 class DeliveryTest(unittest.TestCase):
     def setUp(self):
-        f = fixture.TestHistoryRead()
-        f.setUp()
-        self.fresh, _, self.matrix = f.reviewer_inputs()
-        self.pin = ProtectedBundlePin(fixture.REPO, 5, 17, fixture.D, fixture.H, fixture.P,
-                                      42, 1, 9, 15368, 195, "7" * 64)
+        body = {"kind": "protected-history-reconciliation-v1", "repository": REPO,
+                "pull_request": 17, "develop": {"sha": D}, "head": {"sha": H}, "preview": {"sha": P}}
+        raw = json.dumps(body, sort_keys=True, indent=2).encode() + b"\n"
+        self.fresh = HistoryLaneEvidence(FrozenHistorySource(HISTORY_SOURCE_PATH, raw, sha256(raw).hexdigest()),
+                                         D, D, 42, 1)
+        first = raw.splitlines()[1]
+        self.matrix = [{
+            "candidate_key": "history-bound",
+            "analysis": "The bounded fixture tests technical evidence linkage.",
+            "sources": [{"path": HISTORY_SOURCE_PATH, "start_line": 2, "end_line": 2,
+                         "sha256": sha256(first).hexdigest()}],
+            "controls": [{"kind": kind, "test_case_id": case, "rationale": "Distinct fixture evidence."}
+                         for kind, case in (("positive", "p"), ("negative", "n"), ("regression", "r"))],
+        }]
+        self.pin = ProtectedBundlePin(REPO, 5, 17, D, H, P, 42, 1, 9, 15368, 195, "7" * 64, API, WEB)
         x = self.pin
         repo = {"id": 5, "full_name": x.repository}
-        self.run = {"id": 42, "run_attempt": 1, "event": "push", "path": fixture.SESSION_PATH,
+        self.run = {"id": 42, "run_attempt": 1, "event": "push", "path": SESSION_PATH,
                     "head_sha": x.base, "head_branch": "develop", "repository": repo,
                     "head_repository": repo, "status": "completed", "conclusion": "success"}
         self.job = {"id": 9, "run_id": 42, "run_attempt": 1, "name": JOB, "head_sha": x.base,
                     "status": "completed", "conclusion": "success", "started_at": "2026-12-06T23:00:00Z",
                     "completed_at": "2026-12-06T23:01:00Z",
-                    "check_run_url": f"https://api.github.com/repos/{x.repository}/check-runs/9"}
+                    "check_run_url": f"{API}/repos/{x.repository}/check-runs/9"}
         self.check = {"id": 9, "app": {"id": x.app}, "name": JOB, "head_sha": x.base,
                       "status": "completed", "conclusion": "success",
-                      "details_url": f"https://github.com/{x.repository}/actions/runs/42/job/9"}
+                      "details_url": f"{WEB}/{x.repository}/actions/runs/42/job/9"}
         self.launch = {"base":x.base,"head":x.head,"preview":x.preview,"repository":x.repository,
                        "pull_request":17,"run":42,"attempt":1,"job":9,"launch_sha256":x.launch_sha256}
         scripts = Path(__file__).resolve().parents[1] / "entregar-issue" / "scripts"

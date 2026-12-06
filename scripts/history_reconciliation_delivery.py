@@ -9,6 +9,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
 
 from scripts.history_reconciliation_anchor import HISTORY_SOURCE_PATH
@@ -43,6 +44,8 @@ class ProtectedBundlePin:
     app: int
     artifact: int
     launch_sha256: str
+    api_origin: str
+    web_origin: str
 
 
 def _sha(value: bytes) -> str:
@@ -63,6 +66,13 @@ def _time(value: str) -> datetime:
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S%z")
 
 
+def _https_origin(value):
+    parsed = urlsplit(value)
+    return (parsed.scheme == "https" and parsed.hostname is not None
+            and parsed.netloc == parsed.hostname and not (parsed.path or parsed.query or parsed.fragment)
+            and value == parsed.geturl())
+
+
 def _origin(pin, run, job, check, artifact, raw):
     repo = {"id": pin.repository_id, "full_name": pin.repository}
     for role in ("repository", "head_repository"):
@@ -71,7 +81,8 @@ def _origin(pin, run, job, check, artifact, raw):
              type(pin.attempt) is int and pin.attempt > 0
              and all(type(x) is int and x > 0 for x in (pin.repository_id, pin.pull_request, pin.run,
                                                        pin.job, pin.app, pin.artifact))
-             and re.fullmatch("[a-f0-9]{64}", pin.launch_sha256) is not None,
+             and re.fullmatch("[a-f0-9]{64}", pin.launch_sha256) is not None
+             and all(_https_origin(v) for v in (pin.api_origin, pin.web_origin)),
              "invalid trusted identity")
     _require((run["id"], run["run_attempt"], run["event"], run["path"], run["head_branch"],
               run["head_sha"], run["status"], run["conclusion"]) ==
@@ -80,12 +91,12 @@ def _origin(pin, run, job, check, artifact, raw):
     _require((job["id"], job["run_id"], job["run_attempt"], job["name"], job["head_sha"],
               job["status"], job["conclusion"], job["check_run_url"]) ==
              (pin.job, pin.run, pin.attempt, JOB, pin.base, "completed", "success",
-              f"https://api.github.com/repos/{pin.repository}/check-runs/{pin.job}"),
+              f"{pin.api_origin}/repos/{pin.repository}/check-runs/{pin.job}"),
              "wrong protected producer job")
     _require((check["id"], check["app"]["id"], check["head_sha"], check["name"], check["status"],
               check["conclusion"], check["details_url"]) ==
              (pin.job, pin.app, pin.base, JOB, "completed", "success",
-              f"https://github.com/{pin.repository}/actions/runs/{pin.run}/job/{pin.job}"),
+              f"{pin.web_origin}/{pin.repository}/actions/runs/{pin.run}/job/{pin.job}"),
              "wrong check provenance")
     name = f"history-advisory-pr-{pin.pull_request}-{pin.head}-attempt-{pin.attempt}"
     _require(artifact["id"] == pin.artifact and artifact["name"] == name and artifact["expired"] is False
