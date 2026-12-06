@@ -18,8 +18,6 @@ from scripts.validate_context_budget import measure, validate_context_budget
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_RELATIVE = "config/context-budget.json"
 ALLOWED_FILES = (
-    "entregar-issue/SKILL.md",
-    "auditar-issue/SKILL.md",
     "auditar-issue/references/report-template.md",
     "corrigir-ci/SKILL.md",
     "entregar-issue/references/terminal-handoff.md",
@@ -96,13 +94,38 @@ def test_shipped_allowances_are_live_measurements() -> None:
                 assert allowance[key] == observed[key], f"{relative}:{key} divergiu da medição"
 
 
+def git_measure(sha: str, relative: str) -> dict:
+    import subprocess
+    text = subprocess.run(["git", "show", f"{sha}:{relative}"], cwd=ROOT, check=True, text=True, stdout=subprocess.PIPE).stdout
+    lines = text.splitlines()
+    return {"max_bytes": len(text.encode("utf-8")), "max_line": max(map(len, lines))}
+
+
+def test_recorded_compaction_measurements_match_subject_sha() -> None:
+    record = json.loads((ROOT / "entregar-issue/references/context-measurements.json").read_text(encoding="utf-8"))
+    assert record["issue"] == 246
+    assert record["defaults"] == {"bytes": 32768, "line": 600}
+    assert record["freshness_policy"] == "measured-subject-sha"
+    assert record["real_cost"] == "UNKNOWN"
+    measured = {item["skill"]: item for item in record["measurements"]}
+    assert sorted(measured) == ["auditar-issue", "entregar-issue"]
+    for skill, item in measured.items():
+        before = git_measure(record["base_sha"], f"{skill}/SKILL.md")
+        after = git_measure(record["subject_sha"], f"{skill}/SKILL.md")
+        assert item["before_bytes"] == before["max_bytes"], skill
+        assert item["after_bytes"] == after["max_bytes"], skill
+        assert item["max_line"] == after["max_line"], skill
+        assert item["before_bytes"] > item["after_bytes"], skill
+        assert item["after_bytes"] <= record["defaults"]["bytes"], skill
+        assert item["max_line"] <= record["defaults"]["line"], skill
+
 def test_shipped_allowance_blocks_growth(tmp_path: Path) -> None:
     root = shipped_subset_root(tmp_path)
     assert validate_context_budget(root) == []
-    target = root / "entregar-issue" / "SKILL.md"
+    target = root / "auditar-issue" / "references" / "report-template.md"
     target.write_bytes(target.read_bytes() + b"x")
     errors = validate_context_budget(root)
-    assert any("entregar-issue/SKILL.md" in error and "medição atual" in error for error in errors), errors
+    assert any("auditar-issue/references/report-template.md" in error and "medição atual" in error for error in errors), errors
 
 
 def test_control_plane_exactly_at_the_default_passes(tmp_path: Path) -> None:

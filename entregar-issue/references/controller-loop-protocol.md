@@ -2,6 +2,8 @@
 
 ## Unidade de ciclo
 
+Cada ciclo comeca pela etapa indicada em `references/stage-context.md` (`checkpoint.last_terminal_stage` mais o evento corrente), nunca pela primeira etapa, e a retomada so ocorre com contexto `READY` para a identidade corrente.
+
 Um ciclo completo contem contrato vigente, implementacao ou correcao, validacoes internas, freeze, auditoria e decisao persistida. Nova implementacao seguida de nova auditoria consome ciclo. Analise de causa sem mudanca e sem novo freeze nao consome ciclo.
 
 ## Estados

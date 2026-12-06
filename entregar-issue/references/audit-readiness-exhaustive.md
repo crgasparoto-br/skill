@@ -33,6 +33,24 @@ independente de si propria.
    completude da Skill auditar-issue, disponibilizado apenas no pacote do
    auditor independente. Nao afirmar independencia do implementador.
 
+## Revisao de prontidao e implementabilidade
+
+Classificar cada item como requisito, premissa comprovada (fonte e localizador),
+decisao delegavel de implementacao ou decisao material aberta. Antes de pedir
+intervencao, procurar a resposta na issue, especificacao, codigo, testes e
+contratos; bloquear somente lacuna material real. Invocar `revisar-issue` para
+essas lacunas, sem criar fase, Skill ou documento de planejamento paralelo.
+
+A revisao de implementabilidade e proporcional ao risco: as tarefas e a
+especificacao devem sustentar a implementacao sem inventar regra. Work items
+estruturados declaram requisito/aceite, responsavel e recorte, componentes ou
+padroes reutilizados, interfaces consumidas/produzidas quando aplicaveis,
+dependencias, comandos/controles, resultado esperado e condicao verificavel de
+conclusao. `scripts/stage_runtime.py` rejeita lacuna de work item, dependencia
+nao resolvida, interface contraditoria e contexto stale (plano, fingerprint,
+politica ou identidade divergentes). Evitar atomizacao sem valor e manter a
+auditoria final separada.
+
 ## Resultado esperado
 
 Entrega pronta significa que todo requisito e superficie aplicavel conhecido

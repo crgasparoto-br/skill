@@ -135,9 +135,12 @@ def read_requirements(path: Path | None) -> tuple[list[str], str]:
     return sorted(set(references)), ' '.join(texts)
 
 
-def read_work_items(path: Path | None) -> tuple[list[str], list[str]]:
+WORK_ITEM_DETAIL_FIELDS = ('id', 'severity', 'requirement', 'acceptance', 'owner', 'scope', 'components', 'commands', 'expected', 'exit_condition', 'depends_on', 'interfaces')
+
+
+def read_work_items(path: Path | None) -> tuple[list[str], list[str], list[dict[str, Any]]]:
     if path is None:
-        return [], []
+        return [], [], []
     value = load_value(path)
     if isinstance(value, dict):
         for key in ('work_items', 'findings', 'items'):
@@ -148,16 +151,20 @@ def read_work_items(path: Path | None) -> tuple[list[str], list[str]]:
         raise ValueError('work-items must be an array or an object containing work_items/findings')
     result: list[str] = []
     paths: set[str] = set()
+    details: list[dict[str, Any]] = []
     for item in value:
         if isinstance(item, str) and item.strip():
             result.append(item.strip())
         elif isinstance(item, dict):
             reference = item.get('fingerprint') or item.get('id') or item.get('name') or 'work-item'
             result.append(f'{reference}:{digest(item)}')
+            detail = {key: item[key] for key in WORK_ITEM_DETAIL_FIELDS if key in item}
+            detail.setdefault('id', str(reference))
+            details.append(detail)
             raw_paths = item.get('paths', [])
             if isinstance(raw_paths, list):
                 paths.update(str(value).strip() for value in raw_paths if str(value).strip())
-    return sorted(set(result)), sorted(paths)
+    return sorted(set(result)), sorted(paths), details
 
 
 def infer_signals(explicit: set[str], paths: list[str], requirement_text: str) -> set[str]:
@@ -394,6 +401,41 @@ def required_gates_from_registry(registry: dict[str, Any], *, profile: str, clas
     return sorted(result)
 
 
+def implementation_scope_of(args, previous, changed, work_item_paths, work_item_fingerprint):
+    if args.scope_paths:
+        return read_changed_files(Path(args.scope_paths).resolve())
+    if not previous:
+        return sorted(set(changed) | set(work_item_paths))
+    prior_scope: list[str] = []
+    for item in previous.get('internal_plan', []):
+        if isinstance(item, dict) and item.get('stage') == 'implementation':
+            raw_paths = item.get('paths', [])
+            if isinstance(raw_paths, list):
+                prior_scope = [str(value).strip() for value in raw_paths if str(value).strip()]
+            break
+    scope = sorted(set(prior_scope) | set(work_item_paths))
+    if previous.get('work_item_fingerprint') != work_item_fingerprint:
+        scope = sorted(set(scope) | set(changed))
+    return scope
+
+
+def delivery_profile(classification, signals, planning_lower_paths):
+    ui = any(path.endswith(UI_SUFFIXES) for path in planning_lower_paths) or 'interface' in signals
+    continuation = 'continuation' in signals
+    parser_risk = bool(signals & {'parser', 'decoder'})
+    critical = bool(signals & CRITICAL) or parser_risk or continuation
+    if (classification['docs_only'] or classification['assets_only']) and not critical:
+        return 'light', ui, continuation
+    return ('critical' if critical else 'standard'), ui, continuation
+
+
+def is_broad_documentation(signals, lower_paths):
+    if signals & {'documentation-broad', 'docs-global', 'adr', 'runbook', 'api-docs'}:
+        return True
+    doc_count = sum(1 for path in lower_paths if path.endswith(DOC_SUFFIXES) or '/docs/' in f'/{path}')
+    return doc_count >= 4
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--controller-context', required=True)
@@ -410,27 +452,17 @@ def main() -> int:
     args = parser.parse_args()
 
     context = load_object(Path(args.controller_context).resolve())
-    validate_controller_context(context)
+    try:
+        validate_controller_context(context)
+    except (ValueError, KeyError) as error:
+        print(f"BLOCK: controller-context: {error}")
+        return 2
     changed = read_changed_files(Path(args.changed_files).resolve())
     requirements, requirement_text = read_requirements(Path(args.requirements).resolve() if args.requirements else None)
-    work_items, work_item_paths = read_work_items(Path(args.work_items).resolve() if args.work_items else None)
+    work_items, work_item_paths, work_item_details = read_work_items(Path(args.work_items).resolve() if args.work_items else None)
     work_item_fingerprint = digest(work_items)
     previous = load_object(Path(args.previous_plan).resolve()) if args.previous_plan else None
-    if args.scope_paths:
-        implementation_scope = read_changed_files(Path(args.scope_paths).resolve())
-    elif previous:
-        prior_scope: list[str] = []
-        for item in previous.get('internal_plan', []):
-            if isinstance(item, dict) and item.get('stage') == 'implementation':
-                raw_paths = item.get('paths', [])
-                if isinstance(raw_paths, list):
-                    prior_scope = [str(value).strip() for value in raw_paths if str(value).strip()]
-                break
-        implementation_scope = sorted(set(prior_scope) | set(work_item_paths))
-        if previous.get('work_item_fingerprint') != work_item_fingerprint:
-            implementation_scope = sorted(set(implementation_scope) | set(changed))
-    else:
-        implementation_scope = sorted(set(changed) | set(work_item_paths))
+    implementation_scope = implementation_scope_of(args, previous, changed, work_item_paths, work_item_fingerprint)
     explicit_signals = {item.strip().lower() for item in args.signal if item.strip()}
     planning_paths = sorted(set(changed) | set(implementation_scope) | set(work_item_paths))
     signals = infer_signals(explicit_signals, planning_paths, requirement_text)
@@ -444,22 +476,9 @@ def main() -> int:
     lower_paths = [item.lower() for item in changed]
     planning_lower_paths = [item.lower() for item in planning_paths]
 
-    ui = any(path.endswith(UI_SUFFIXES) for path in planning_lower_paths) or 'interface' in signals
-    continuation = 'continuation' in signals
-    parser_risk = bool(signals & {'parser', 'decoder'})
-    critical = bool(signals & CRITICAL) or parser_risk or continuation
-    if (classification['docs_only'] or classification['assets_only']) and not critical:
-        profile = 'light'
-    elif critical:
-        profile = 'critical'
-    else:
-        profile = 'standard'
-
+    profile, ui, continuation = delivery_profile(classification, signals, planning_lower_paths)
     applicable: list[str] = []
-    broad_documentation = bool(signals & {'documentation-broad', 'docs-global', 'adr', 'runbook', 'api-docs'})
-    broad_documentation = broad_documentation or sum(
-        1 for path in lower_paths if path.endswith(DOC_SUFFIXES) or '/docs/' in f'/{path}'
-    ) >= 4
+    broad_documentation = is_broad_documentation(signals, lower_paths)
     raw_domain_requests = read_domain_requests(Path(args.domain_requests).resolve() if args.domain_requests else None)
 
     def add_heuristic_request(
@@ -653,6 +672,7 @@ def main() -> int:
         'context_fingerprints': context_fingerprints,
         'change_classification': classification,
         'work_items': work_items,
+        'work_item_details': work_item_details,
         'work_item_fingerprint': work_item_fingerprint,
         'internal_plan': internal_plan,
         'skill_plan': skill_plan,

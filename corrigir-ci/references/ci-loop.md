@@ -2,6 +2,8 @@
 
 ## Proposito
 
+Ao fechar a propriedade de CI, o envelope v2 retorna `return_control_to=entregar-issue` e `next_phase=finalize-after-ci`; a retomada do controlador superior usa o contexto derivado da etapa e o protocolo de `entregar-issue/references/remote-ci-handoff.md`. Falha de infraestrutura (transiente, rate limit, escrita incerta) segue a classificacao de `entregar-issue/references/preflight-recovery.md`, nunca o loop de remediacao de codigo.
+
 Garantir que `corrigir-ci` permaneça dono do ciclo remoto ate um estado terminal comprovado em qualquer repositorio GitHub, sem gerar carga desnecessaria ou commits artificiais.
 
 ## Identidade

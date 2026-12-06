@@ -3,7 +3,7 @@
   "contract_version": "2026-08-20.3",
   "files": {
     "ci-ownership.json": "a536241bd6ac79e0fdea218af5096b61a7b5d20de01219e46ddc221b81c09b65",
-    "controller-context.schema.json": "3ddb928348759f813878a55090587e840c2b5a953a21663ca6f757c195a8da72",
+    "controller-context.schema.json": "31e4e0efb33979943332e8aad55145760541ed0a3c14d46f351f701bff35083a",
     "gate-registry.json": "80d94ecd8bff00059470b0071212a5f274c9b40b073c99e25053b80b1a120cd0",
     "github-actions-policy.md": "4a19ca41910869836e8a18fbf65a7a7886d3648aec3f98223ba8977d46a610ac",
     "stage-dependencies.json": "69026570a5f1b67c7fe9b429ced850d679d8175da499f70479380a6dce58a8fc",
