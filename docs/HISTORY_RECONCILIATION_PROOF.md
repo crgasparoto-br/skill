@@ -91,3 +91,10 @@ exact-target, App-bound inventory of passed controls. This is not yet an
 official collector. The next integration must produce this separate technical
 artifact from an installed workflow, then authenticate it and retain all
 session/authorization/revocation rules in the protected evaluator.
+
+For rehearsal, `python -m scripts.history_reconciliation_packet <PR>` is a
+read-only entry point for the installed runner. It reads the GitHub event and
+checkout identity, allows only literal GitHub GETs needed for one packet, and
+emits advisory source bytes, not a verdict. Its output alone is never an
+official artifact. No workflow invokes it in this draft. It fails closed
+outside a protected-push context; never run it from a candidate checkout.
