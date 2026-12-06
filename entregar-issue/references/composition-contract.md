@@ -6,14 +6,14 @@
 
 ## Artefatos de estado
 
-Em `certified-handoff`, o controlador mantem em `.audit/entregar-issue/` os artefatos abaixo. `risk-profile.json` e `applicability-ledger.json` foram aposentados como arquivos separados: o perfil de risco vive em `risk-saturation.json` e `requirement-attack-matrix.json` (familias aplicaveis e `applicability` por requisito), e essa e a unica mudanca de localizacao registrada nesta matriz. `evidence-provenance.json` e `learning-closure.json` so existem quando ha evidencia quantitativa ou rejeicao independente.
+Em `certified-handoff`, o controlador mantem em `.audit/entregar-issue/` os artefatos abaixo. `risk-profile.json` e `applicability-ledger.json` foram aposentados como arquivos separados: o perfil de risco vive em `risk-saturation.json` (familias `applicable`) e `requirement-attack-matrix.json` (`risk_families` por requisito); a aplicabilidade por obrigacao continua em `requirement-closure.json` (`applicability_reason` nas secoes terminais). Essa e a unica mudanca de localizacao registrada nesta matriz. `evidence-provenance.json` e `learning-closure.json` so existem quando ha evidencia quantitativa ou rejeicao independente.
 
 | Artefato | Conteudo e autoridade | Quando |
 | --- | --- | --- |
 | `controller-context.json` | identidade, fontes, plano, politica e checkpoint | abertura e retomada |
 | `source-manifest.json` | fontes lidas, digests e fingerprints | abertura e refresh |
 | `specification-snapshot.json` | requisitos, premissas e decisoes | etapa 1 |
-| `requirement-closure.json` | fechamento por obrigacao, incluindo `risk_profile` e `applicability_reason` | etapas 2 a 8 |
+| `requirement-closure.json` | fechamento por obrigacao e justificativas de aplicabilidade | etapas 2 a 8 |
 | `execution-plan.json` | work items, gates e dependencias | etapa 2 |
 | `documentation-impact.json` | impacto documental e cobertura | etapa 5 |
 | `requirement-attack-matrix.json` | ataque adversarial por requisito | etapa 3 |
