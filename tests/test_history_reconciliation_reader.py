@@ -1,5 +1,6 @@
 import unittest
 from copy import deepcopy
+from dataclasses import replace
 from hashlib import sha256
 
 from scripts.history_reconciliation_anchor import (
@@ -11,6 +12,10 @@ from scripts.history_reconciliation_anchor import (
 from scripts.history_reconciliation_lane import collect_pushed_history_evidence
 from scripts.history_reconciliation_proof import ReconciliationError
 from scripts.history_reconciliation_reader import read_history_proof
+from scripts.history_reconciliation_requirements import (
+    HistoryControls,
+    verify_history_requirements,
+)
 from scripts.history_reconciliation_trigger import SESSION_PATH, ProtectedExecution
 
 D, M, H, P, T = (letter * 40 for letter in "abcde")
@@ -153,3 +158,39 @@ class TestHistoryRead(unittest.TestCase):
     def test_stale_push_with_valid_git_graph_has_no_authority(self):
         with self.assertRaisesRegex(ReconciliationError, "drifted from installed workflow"):
             self.collect(checkout="f"*40)
+
+    def reviewer_inputs(self):
+        evidence = self.collect()
+        anchor = self.anchor(evidence.source)
+        controls = HistoryControls(REPO,17,D,H,P,15368,"8"*64,frozenset({"p","n","r"}))
+        row = {
+            "candidate_key":"history-bound",
+            "analysis":"Verified Git parents prove ancestry without changing the protected tree.",
+            "sources":[{"path":anchor.path,"start_line":anchor.start_line,
+                        "end_line":anchor.end_line,"sha256":anchor.sha256}],
+            "controls":[{"kind":kind,"test_case_id":test,"rationale":"Direct fixture for the exact control."}
+                        for kind,test in [("positive","p"),("negative","n"),("regression","r")]],
+        }
+        return evidence, controls, [row]
+
+    def check_requirements(self, evidence, controls, rows):
+        return verify_history_requirements(rows, requirements=[{"candidate_key":"history-bound"}],
+                                           git_evidence=evidence, technical=controls, required_app_id=15368)
+
+    def test_existing_matrix_verifier_accepts_only_an_exact_history_source(self):
+        evidence, controls, rows = self.reviewer_inputs()
+        self.check_requirements(evidence,controls,rows)
+        rows[0]["sources"][0]["path"] = "head/unrelated.py"
+        with self.assertRaisesRegex(ValueError,"source not in frozen"):
+            self.check_requirements(evidence,controls,rows)
+
+    def test_wrong_app_or_head_cannot_satisfy_review_matrix(self):
+        evidence, controls, rows = self.reviewer_inputs()
+        for diff in [{"app_id":3},{"head_sha":"9"*40},{"preview_sha":"f"*40}]:
+            with self.subTest(diff=diff), self.assertRaisesRegex(ReconciliationError,"exact history target"):
+                self.check_requirements(evidence, replace(controls, **diff), rows)
+
+    def test_missing_technical_control_cannot_pass(self):
+        evidence, controls, rows = self.reviewer_inputs()
+        with self.assertRaisesRegex(ValueError,"absent, failed or skipped"):
+            self.check_requirements(evidence,replace(controls,passed_ids=frozenset({"p","r"})),rows)

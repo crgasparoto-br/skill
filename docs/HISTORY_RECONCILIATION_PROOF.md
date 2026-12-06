@@ -81,3 +81,13 @@ and do not substitute a locally generated packet as an official artifact.
 The unrouted lane helper assembles one advisory source from an authenticated
 protected push and verified live Git graph, and checks that the two agree on
 the installed base. It has no ability to publish checks or lift a rule.
+
+Both existing gates deliberately reject an empty material diff: the ordinary
+session collector requires changed files, and the ordinary issue handoff
+preparation also rejects an empty material diff. Keep both guards in place.
+The draft requirements adapter reuses the existing session matrix verifier,
+but supplies only the dedicated authenticated virtual Git source and an
+exact-target, App-bound inventory of passed controls. This is not yet an
+official collector. The next integration must produce this separate technical
+artifact from an installed workflow, then authenticate it and retain all
+session/authorization/revocation rules in the protected evaluator.
