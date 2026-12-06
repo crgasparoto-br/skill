@@ -20,7 +20,7 @@ Cada etapa declara as capacidades que precisa antes de executar qualquer acao. O
 
 - `PASS`: capacidade disponivel, com evidencia objetiva (comando, exit code, resposta remota ou artefato lido).
 - `FAIL`: capacidade necessaria ausente; a etapa bloqueia com impedimento real, salvo fallback declarado.
-- `SKIP`: capacidade comprovadamente nao exigida pela etapa corrente; exige `justification` e `evidence` objetiva. `SKIP` sem prova vira `UNKNOWN`, nunca readiness.
+- `SKIP`: capacidade opcional (`skippable=true` no config) comprovadamente nao exigida pela etapa corrente; exige `justification` e `evidence` objetiva. `SKIP` sem prova vira `UNKNOWN` (`skip-without-proof`) e `SKIP` de capacidade obrigatoria vira `UNKNOWN` (`skip-not-allowed`), nunca readiness.
 - `UNKNOWN`: nao foi possivel observar a capacidade (timeout, resposta ambigua, permissao nao determinavel); tratar como indisponivel ate nova evidencia.
 
 Executar `scripts/preflight_capabilities.py --stage <etapa> --capabilities <config/capabilities.json> --plan <execution-plan.json> --identity <identidade.json> --adapter <local-git|connector-only|artifact-bundle> --evidence <observacoes.json> --out <capability-preflight.json>`. As capacidades exigidas partem do mapa `stages` do config e sao ampliadas pelo plano, pela identidade remota (PR ou CI presente exige `ci-read`) e pelo adaptador efetivo; o conjunto nunca e reduzido por ausencia de declaracao. O relatorio registra etapa, capacidade, estado, evidencia, impacto e fallback aplicado; nao substitui o `runtime_resource_preflight.py`, que continua obrigatorio para confirmar os scripts do repositorio antes de qualquer execucao.
@@ -80,7 +80,7 @@ Toda escrita material e tratada como possivelmente aplicada quando a resposta fo
 - blobs/shards: reler o manifest publicado e comparar digests;
 - resultado terminal: reler `published_handoff_head_sha` e `current_head_sha` antes de qualquer nova publicacao.
 
-Reconciliacao encontrada significa sucesso, nao repeticao. Reconciliacao ausente depois do deadline significa escrita nao aplicada e permite uma nova tentativa elegivel. Estado ambiguo apos reconciliacao e `BLOCK`.
+Executar `scripts/reconcile_write.py --operation <commit|comment|pull-request|blob|terminal> --expected <estado.json> --observed <leitura.json>` sobre o estado esperado e a nova leitura remota. Reconciliacao encontrada (`applied`) significa sucesso, nao repeticao. Reconciliacao ausente depois do deadline (`not-applied`) permite uma nova tentativa elegivel. Estado ambiguo apos reconciliacao (`ambiguous`) e `BLOCK`, sem retry.
 
 ## Diagnostico por componente
 

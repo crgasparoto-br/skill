@@ -44,6 +44,7 @@ Cada linha da matriz declara a fonte anterior, o destino novo, o gatilho que faz
 | Autorizacao explicita | `SKILL.md` invariante 17 e `controller-invariants.md` 17 | merge, fechamento, dados | `acceptance-criteria-publication.md` |
 | Impacto visual | `SKILL.md` invariante 18 e `controller-invariants.md` 18 | tela, rota, dashboard | `visual-gate.md` |
 | Preflight, retry e reconciliacao | `SKILL.md` invariante 19 e `references/preflight-recovery.md` | toda operacao externa | `preflight_capabilities.py` e `classify_failure.py` |
+| Fechamento obrigatorio por obrigacao | `SKILL.md` secao "Fechamento obrigatorio" e `references/delivery-obligation-completion-gate.md` | antes do resultado terminal | `validate_delivery_completion.py` |
 | Etapa 0 preflight | `SKILL.md` etapa 0 e `references/delivery-target-binding.md` | abertura | `runtime_resource_preflight.py` |
 | Etapa 1 readiness | `SKILL.md` etapa 1, `references/specification-snapshot.md` e `references/activation-triggers.md` | contrato sem closure | `validate_specification_coverage.py` |
 | Etapa 2 plano | `SKILL.md` etapa 2 e `references/stage-context.md` | mudanca material | `plan_execution.py` e `stage_runtime.py` |

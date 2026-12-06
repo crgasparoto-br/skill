@@ -35,7 +35,8 @@
     "visual-validation": {
       "description": "Observar ou executar validação visual e responsiva.",
       "missing_state": "UNKNOWN",
-      "fallback": "return-unknown"
+      "fallback": "return-unknown",
+      "skippable": true
     },
     "issue-read": {
       "description": "Ler issues e comentários materialmente relevantes.",
@@ -44,14 +45,46 @@
     }
   },
   "stages": {
-    "preflight": ["repository-read", "issue-read", "immutable-identity"],
-    "readiness": ["repository-read", "issue-read"],
-    "plan": ["repository-read", "immutable-identity"],
-    "implementation": ["repository-read", "repository-write", "evidence-execution", "test-execution"],
-    "hygiene": ["evidence-execution", "test-execution"],
-    "specialties": ["repository-read", "visual-validation"],
-    "gate-final": ["evidence-execution", "test-execution", "immutable-identity"],
-    "remediation": ["repository-write", "evidence-execution"],
-    "remote": ["repository-write", "ci-read", "immutable-identity"]
+    "preflight": [
+      "repository-read",
+      "issue-read",
+      "immutable-identity"
+    ],
+    "readiness": [
+      "repository-read",
+      "issue-read"
+    ],
+    "plan": [
+      "repository-read",
+      "immutable-identity"
+    ],
+    "implementation": [
+      "repository-read",
+      "repository-write",
+      "evidence-execution",
+      "test-execution"
+    ],
+    "hygiene": [
+      "evidence-execution",
+      "test-execution"
+    ],
+    "specialties": [
+      "repository-read",
+      "visual-validation"
+    ],
+    "gate-final": [
+      "evidence-execution",
+      "test-execution",
+      "immutable-identity"
+    ],
+    "remediation": [
+      "repository-write",
+      "evidence-execution"
+    ],
+    "remote": [
+      "repository-write",
+      "ci-read",
+      "immutable-identity"
+    ]
   }
 }

@@ -49,6 +49,12 @@ def invariant_lines():
 
 
 class ContextEquivalenceMatrixTests(unittest.TestCase):
+    def test_context_equivalence_matrix(self):
+        rows = table_rows()
+        self.assertGreaterEqual(len(rows), 20)
+        sources = [row[0] for row in rows]
+        self.assertEqual(len(sources), len(set(sources)))
+
     def test_matrix_has_rows(self):
         self.assertGreaterEqual(len(table_rows()), 20)
 

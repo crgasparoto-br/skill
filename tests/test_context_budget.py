@@ -94,6 +94,21 @@ def test_shipped_allowances_are_live_measurements() -> None:
                 assert allowance[key] == observed[key], f"{relative}:{key} divergiu da medição"
 
 
+def test_recorded_compaction_measurements_match_head() -> None:
+    record = json.loads((ROOT / "entregar-issue/references/context-measurements.json").read_text(encoding="utf-8"))
+    assert record["issue"] == 246
+    assert record["defaults"] == {"bytes": 32768, "line": 600}
+    measured = {item["skill"]: item for item in record["measurements"]}
+    assert sorted(measured) == ["auditar-issue", "entregar-issue"]
+    for skill, item in measured.items():
+        observed = measure(ROOT / skill / "SKILL.md")
+        assert item["after_bytes"] == observed["max_bytes"], skill
+        assert item["max_line"] == observed["max_line_chars"], skill
+        assert item["after_bytes"] < item["before_bytes"], skill
+        assert item["after_bytes"] <= record["defaults"]["bytes"], skill
+        assert item["max_line"] <= record["defaults"]["line"], skill
+
+
 def test_shipped_allowance_blocks_growth(tmp_path: Path) -> None:
     root = shipped_subset_root(tmp_path)
     assert validate_context_budget(root) == []

@@ -19,6 +19,7 @@ MAX_ATTEMPTS = 3
 BASE_DELAY = 2
 MAX_DELAY = 30
 MIN_DELAY = 1
+BUDGETS = Path(__file__).resolve().parents[1] / "references/controller-baseline-budgets.json"
 
 PERMANENT_KINDS = {"config", "dependency", "schema", "command-not-found"}
 PERMISSION_KINDS = {"permission", "auth"}
@@ -38,6 +39,17 @@ def load_object(path: Path) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise FailureError(f"{path} must contain a JSON object")
     return value
+
+
+def budget_limit(phase: str, default: int) -> int:
+    try:
+        budgets = load_object(BUDGETS).get("budgets") or []
+    except OSError:
+        return default
+    for item in budgets if isinstance(budgets, list) else []:
+        if isinstance(item, dict) and item.get("phase") == phase and isinstance(item.get("limit"), int):
+            return int(item["limit"])
+    return default
 
 
 def deterministic_jitter(seed: str, attempt: int, cap: int) -> int:
@@ -72,7 +84,8 @@ def select_class(kind: str, status: int | None, write_started: bool, retry_after
 
 
 def classify(failure: dict[str, Any], attempt: int, deadline: int, elapsed: int,
-             owner: str = "entregar-issue", owner_attempt: int | None = None) -> dict[str, Any]:
+             owner: str = "entregar-issue", owner_attempt: int | None = None,
+             max_attempts: int = MAX_ATTEMPTS) -> dict[str, Any]:
     kind = str(failure.get("kind") or "").strip().lower()
     status = failure.get("http_status")
     status = int(status) if isinstance(status, int) or (isinstance(status, str) and status.isdigit()) else None
@@ -84,8 +97,8 @@ def classify(failure: dict[str, Any], attempt: int, deadline: int, elapsed: int,
     owner_attempt = attempt if owner_attempt is None else owner_attempt
     klass, retryable, action = select_class(kind, status, write_started, retry_after)
 
-    attempts_left = max(MAX_ATTEMPTS - attempt, 0)
-    owner_attempts_left = max(MAX_ATTEMPTS - owner_attempt, 0)
+    attempts_left = max(max_attempts - attempt, 0)
+    owner_attempts_left = max(max_attempts - owner_attempt, 0)
     deadline_left = max(deadline - elapsed, 0)
     if retryable and (attempts_left <= 0 or owner_attempts_left <= 0 or deadline_left <= 0):
         retryable = False
@@ -112,6 +125,9 @@ def classify(failure: dict[str, Any], attempt: int, deadline: int, elapsed: int,
         "reason": reason,
         "owner": owner,
         "attempt": attempt,
+        "max_attempts": max_attempts,
+        "budget_limit": budget_limit("retry-attempts", max_attempts),
+        "reconcile_with": "scripts/reconcile_write.py" if action == "reconcile" else None,
         "attempts_left": attempts_left,
         "owner_attempts_left": owner_attempts_left,
         "deadline_left": deadline_left,
@@ -127,6 +143,7 @@ def main() -> int:
     parser.add_argument("--owner-attempt", type=int)
     parser.add_argument("--deadline", type=int, default=120)
     parser.add_argument("--elapsed", type=int, default=0)
+    parser.add_argument("--max-attempts", type=int, default=MAX_ATTEMPTS)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
@@ -137,8 +154,11 @@ def main() -> int:
             raise FailureError("owner attempt must be >= 1")
         if args.deadline < 0 or args.elapsed < 0:
             raise FailureError("deadline and elapsed must be >= 0")
+        ceiling = budget_limit("retry-attempts", MAX_ATTEMPTS)
+        if args.max_attempts < 1 or args.max_attempts > ceiling:
+            raise FailureError(f"max-attempts must be between 1 and the retry-attempts budget ({ceiling})")
         failure = load_object(Path(args.failure))
-        payload = classify(failure, args.attempt, args.deadline, args.elapsed, args.owner, args.owner_attempt)
+        payload = classify(failure, args.attempt, args.deadline, args.elapsed, args.owner, args.owner_attempt, args.max_attempts)
     except Exception as exc:
         print(f"BLOCK: {exc}")
         return 2

@@ -65,12 +65,12 @@ O contexto nao armazena resultado de gate, findings, decisoes de auditoria ou es
 Executar `scripts/stage_runtime.py derive-context --controller-context <controller-context.json> --plan <execution-plan.json> --capability-preflight <capability-preflight.json> --out <stage-context.json>` com as fontes opcionais da etapa (`--closure`, `--saturation`, `--handoff`). O script:
 
 1. resolve a etapa pelo argumento, pelo `next_stage` do envelope ou pelo `checkpoint.last_terminal_stage`, nunca pela primeira etapa;
-2. recusa `schema_version` de entrada fora do conjunto suportado (hoje `1`);
+2. recusa `schema_version` de entrada fora do conjunto suportado (`controller-context` 1; `execution-plan` 1 e 2) e exige que a fase da etapa conste em `execution_order` quando o plano v2 a declara;
 3. compara identidade (`repository`, `issue_number`, `pull_request_number`, `branch`, `base_ref`, `material_head_sha`) entre contexto e plano e exige identidade material presente;
 4. recalcula o fingerprint do plano e compara com o `plan_fingerprint` declarado, com os fingerprints de plano, fechamento e fontes registrados no contexto, e com a politica e o `write_owner`;
 5. confere `contract_version` contra `contracts/version.json`;
 6. lista fontes obrigatorias, requisitos aplicaveis e gates da etapa, somando os `required_gates` do plano em `gates` e registrando em `missing_plan_gates` o que a matriz ainda nao cobre;
-7. valida work items estruturados (`requirement`, `acceptance`, `owner`, `scope`) e rejeita com `BLOCK` lacuna (`work-item-gap`), dependencia nao resolvida (`dependency-unresolved`) e interface contraditoria (`interface-contradiction`);
+7. valida `work_item_details` estruturados (`requirement`, `acceptance`, `owner`, `scope`; `components`, `commands`, `expected` e `exit_condition` nao podem ser vazios quando declarados) e rejeita com `BLOCK` lacuna (`work-item-gap`), dependencia nao resolvida (`dependency-unresolved`) e interface contraditoria (`interface-contradiction`);
 8. incorpora o preflight de capacidades e emite `status`, `reason` e `next_action`.
 
 `scripts/controller_cli.py init-context` e `refresh-context` registram `checkpoint` (`last_terminal_stage`, `freeze_sha`, `material_dirty_since_freeze`) no `controller-context.json`, de modo que a retomada use estado autenticavel e nao reconstrucao por memoria.

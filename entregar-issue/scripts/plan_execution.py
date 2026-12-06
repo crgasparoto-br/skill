@@ -135,9 +135,12 @@ def read_requirements(path: Path | None) -> tuple[list[str], str]:
     return sorted(set(references)), ' '.join(texts)
 
 
-def read_work_items(path: Path | None) -> tuple[list[str], list[str]]:
+WORK_ITEM_DETAIL_FIELDS = ('id', 'severity', 'requirement', 'acceptance', 'owner', 'scope', 'components', 'commands', 'expected', 'exit_condition', 'depends_on', 'interfaces')
+
+
+def read_work_items(path: Path | None) -> tuple[list[str], list[str], list[dict[str, Any]]]:
     if path is None:
-        return [], []
+        return [], [], []
     value = load_value(path)
     if isinstance(value, dict):
         for key in ('work_items', 'findings', 'items'):
@@ -148,16 +151,20 @@ def read_work_items(path: Path | None) -> tuple[list[str], list[str]]:
         raise ValueError('work-items must be an array or an object containing work_items/findings')
     result: list[str] = []
     paths: set[str] = set()
+    details: list[dict[str, Any]] = []
     for item in value:
         if isinstance(item, str) and item.strip():
             result.append(item.strip())
         elif isinstance(item, dict):
             reference = item.get('fingerprint') or item.get('id') or item.get('name') or 'work-item'
             result.append(f'{reference}:{digest(item)}')
+            detail = {key: item[key] for key in WORK_ITEM_DETAIL_FIELDS if key in item}
+            detail.setdefault('id', str(reference))
+            details.append(detail)
             raw_paths = item.get('paths', [])
             if isinstance(raw_paths, list):
                 paths.update(str(value).strip() for value in raw_paths if str(value).strip())
-    return sorted(set(result)), sorted(paths)
+    return sorted(set(result)), sorted(paths), details
 
 
 def infer_signals(explicit: set[str], paths: list[str], requirement_text: str) -> set[str]:
@@ -413,7 +420,7 @@ def main() -> int:
     validate_controller_context(context)
     changed = read_changed_files(Path(args.changed_files).resolve())
     requirements, requirement_text = read_requirements(Path(args.requirements).resolve() if args.requirements else None)
-    work_items, work_item_paths = read_work_items(Path(args.work_items).resolve() if args.work_items else None)
+    work_items, work_item_paths, work_item_details = read_work_items(Path(args.work_items).resolve() if args.work_items else None)
     work_item_fingerprint = digest(work_items)
     previous = load_object(Path(args.previous_plan).resolve()) if args.previous_plan else None
     if args.scope_paths:
@@ -653,6 +660,7 @@ def main() -> int:
         'context_fingerprints': context_fingerprints,
         'change_classification': classification,
         'work_items': work_items,
+        'work_item_details': work_item_details,
         'work_item_fingerprint': work_item_fingerprint,
         'internal_plan': internal_plan,
         'skill_plan': skill_plan,

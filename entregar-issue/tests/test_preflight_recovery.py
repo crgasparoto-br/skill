@@ -78,10 +78,29 @@ class PreflightCapabilitiesTests(unittest.TestCase):
         self.assertEqual({item["impact"] for item in output["results"]}, {"skip-without-proof"})
 
     def test_skip_with_proof_is_ready(self):
-        evidence = {"capabilities": {name: {"state": "SKIP", "justification": "capacidade nao exigida pela etapa", "evidence": "plano sem browser"} for name in ("repository-read", "issue-read", "immutable-identity")}}
-        completed, output = self.run_preflight("0", evidence)
+        evidence = {"capabilities": {"repository-read": {"state": "PASS"}, "visual-validation": {"state": "SKIP", "justification": "capacidade opcional nao exigida pela etapa", "evidence": "plano sem impacto visual"}}}
+        completed, output = self.run_preflight("5", evidence)
         self.assertEqual(completed.returncode, 0, completed.stdout)
         self.assertEqual(output["status"], "READY")
+
+    def test_skip_of_mandatory_capability_is_unknown(self):
+        evidence = {"capabilities": {"repository-read": {"state": "SKIP", "justification": "capacidade nao exigida pela etapa", "evidence": "sem checkout"}, "issue-read": {"state": "PASS"}, "immutable-identity": {"state": "PASS"}}}
+        completed, output = self.run_preflight("0", evidence)
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(output["status"], "UNKNOWN")
+        read = next(item for item in output["results"] if item["capability"] == "repository-read")
+        self.assertEqual(read["state"], "UNKNOWN")
+        self.assertEqual(read["impact"], "skip-not-allowed")
+
+    def test_connector_only_adapter_requires_remote_reads(self):
+        evidence = {"capabilities": {"repository-read": {"state": "PASS"}, "issue-read": {"state": "PASS"}}}
+        completed, output = self.run_preflight("1", evidence, adapter="connector-only")
+        self.assertEqual(completed.returncode, 0, completed.stdout)
+        self.assertEqual(output["required"], ["issue-read", "repository-read"])
+        denied = {"capabilities": {"repository-read": {"state": "PASS"}, "issue-read": {"state": "FAIL", "impact": "permission denied"}}}
+        completed, output = self.run_preflight("1", denied, adapter="connector-only")
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(output["status"], "BLOCK")
 
     def test_plan_declares_additional_capabilities(self):
         plan = {"schema_version": 1, "capabilities": ["visual-validation"], "stages": [{"stage": "hygiene", "capabilities": ["browser-check"]}]}
@@ -113,13 +132,15 @@ class PreflightCapabilitiesTests(unittest.TestCase):
 
 
 class ClassifyFailureTests(unittest.TestCase):
-    def run_classify(self, failure, attempt=1, deadline=120, elapsed=0, owner="entregar-issue", owner_attempt=None):
+    def run_classify(self, failure, attempt=1, deadline=120, elapsed=0, owner="entregar-issue", owner_attempt=None, max_attempts=None):
         with tempfile.TemporaryDirectory() as raw_temp:
             temp = Path(raw_temp)
             (temp / "failure.json").write_text(json.dumps(failure))
             args = [sys.executable, str(CLASSIFY), "--failure", str(temp / "failure.json"), "--attempt", str(attempt), "--owner", owner, "--deadline", str(deadline), "--elapsed", str(elapsed), "--out", str(temp / "out.json")]
             if owner_attempt is not None:
                 args += ["--owner-attempt", str(owner_attempt)]
+            if max_attempts is not None:
+                args += ["--max-attempts", str(max_attempts)]
             completed = subprocess.run(args, capture_output=True, text=True, check=False)
             output = json.loads((temp / "out.json").read_text()) if (temp / "out.json").exists() else None
             return completed, output
@@ -197,6 +218,57 @@ class ClassifyFailureTests(unittest.TestCase):
     def test_unknown_failure_blocks(self):
         _, output = self.run_classify({"message": "algo estranho"})
         self.assertEqual(output["class"], "unknown")
+        self.assertEqual(output["action"], "block")
+
+    def test_retry_budget_comes_from_baseline(self):
+        _, output = self.run_classify({"kind": "connection-reset"}, attempt=1)
+        self.assertEqual(output["budget_limit"], 6)
+        self.assertEqual(output["max_attempts"], 3)
+
+    def test_max_attempts_above_budget_blocks(self):
+        completed, output = self.run_classify({"kind": "connection-reset"}, attempt=1, max_attempts=7)
+        self.assertEqual(completed.returncode, 2)
+        self.assertIsNone(output)
+        self.assertIn("retry-attempts budget (6)", completed.stdout)
+
+    def test_uncertain_write_points_to_reconciliation(self):
+        _, output = self.run_classify({"kind": "timeout", "write_started": True})
+        self.assertEqual(output["class"], "uncertain-write")
+        self.assertEqual(output["action"], "reconcile")
+        self.assertEqual(output["reconcile_with"], "scripts/reconcile_write.py")
+
+
+class ReconcileWriteTests(unittest.TestCase):
+    def run_reconcile(self, operation, expected, observed):
+        with tempfile.TemporaryDirectory() as raw_temp:
+            temp = Path(raw_temp)
+            (temp / "expected.json").write_text(json.dumps(expected))
+            (temp / "observed.json").write_text(json.dumps(observed))
+            completed = subprocess.run([
+                sys.executable, str(ROOT / "scripts/reconcile_write.py"),
+                "--operation", operation, "--expected", str(temp / "expected.json"),
+                "--observed", str(temp / "observed.json"), "--out", str(temp / "out.json"),
+            ], capture_output=True, text=True, check=False)
+            output = json.loads((temp / "out.json").read_text()) if (temp / "out.json").exists() else None
+            return completed, output
+
+    def test_matching_head_is_applied(self):
+        completed, output = self.run_reconcile("commit", {"head_sha": "a" * 40}, {"head_sha": "a" * 40})
+        self.assertEqual(completed.returncode, 0)
+        self.assertEqual(output["status"], "applied")
+        self.assertFalse(output["retry_allowed"])
+
+    def test_divergent_head_is_not_applied(self):
+        completed, output = self.run_reconcile("commit", {"head_sha": "a" * 40}, {"head_sha": "b" * 40})
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(output["status"], "not-applied")
+        self.assertTrue(output["retry_allowed"])
+
+    def test_unobserved_state_is_ambiguous(self):
+        completed, output = self.run_reconcile("comment", {"marker": "solverit-review"}, {})
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(output["status"], "ambiguous")
+        self.assertFalse(output["retry_allowed"])
         self.assertEqual(output["action"], "block")
 
 

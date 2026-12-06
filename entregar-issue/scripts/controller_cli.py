@@ -17,6 +17,19 @@ from delivery_target_binding import classify_delivery_target
 ROOT = Path(__file__).resolve().parents[1]
 MATERIAL_IDENTITY_FIELDS = {"head_sha", "base_sha", "merge_preview_sha"}
 IDENTITY_PATCH_FIELDS = MATERIAL_IDENTITY_FIELDS | {"captured_at", "observed_at"}
+TERMINAL_STAGES = {"gate-final", "remediation", "remote"}
+
+
+def budget_limit(phase: str, default: int) -> int:
+    path = ROOT / "references/controller-baseline-budgets.json"
+    try:
+        budgets = json.loads(path.read_text(encoding="utf-8")).get("budgets") or []
+    except (OSError, ValueError):
+        return default
+    for item in budgets if isinstance(budgets, list) else []:
+        if isinstance(item, dict) and item.get("phase") == phase and isinstance(item.get("limit"), int):
+            return int(item["limit"])
+    return default
 
 
 def now() -> str:
@@ -62,6 +75,10 @@ def init_context(args: argparse.Namespace) -> int:
     timestamp = now()
     work_item_kind = args.work_item_kind
     work_item_number = args.work_item_number or args.issue
+    cycle_ceiling = budget_limit("flow-cycles", 10)
+    cycle_limit = args.controller_cycle_limit or min(10, cycle_ceiling)
+    if cycle_limit > cycle_ceiling:
+        raise ValueError(f"controller cycle limit exceeds the flow-cycles budget ({cycle_ceiling})")
     artifact_reuse = classify_delivery_target(
         audit_dir=Path(args.repository_path).resolve() / ".audit" / "entregar-issue",
         repository=args.repository,
@@ -80,7 +97,7 @@ def init_context(args: argparse.Namespace) -> int:
         "controller_context_id": args.controller_context_id or f"delivery-{uuid.uuid4()}",
         "controller_revision": 1,
         "controller_cycle": args.controller_cycle,
-        "controller_cycle_limit": args.controller_cycle_limit,
+        "controller_cycle_limit": cycle_limit,
         "repository": args.repository,
         "repository_path": str(Path(args.repository_path).resolve()),
         "issue": args.issue,
@@ -223,6 +240,8 @@ def refresh_context(args: argparse.Namespace) -> int:
         checkpoint["freeze_sha"] = args.freeze_sha
     if args.material_dirty_since_freeze is not None:
         checkpoint["material_dirty_since_freeze"] = args.material_dirty_since_freeze
+    if checkpoint.get("last_terminal_stage") in TERMINAL_STAGES and not checkpoint.get("freeze_sha"):
+        raise ValueError("freeze_sha required for terminal stage checkpoint")
     for spec in args.metric:
         name, amount = parse_metric_spec(spec)
         apply_metric(payload, name, amount)
@@ -252,6 +271,8 @@ def advance_cycle(args: argparse.Namespace) -> int:
     validate_context(payload)
     current = int(payload["controller_cycle"])
     limit = int(payload["controller_cycle_limit"])
+    if not (payload.get("checkpoint") or {}).get("last_terminal_stage"):
+        raise ValueError("checkpoint.last_terminal_stage required before advancing cycle")
     if current >= limit:
         raise ValueError("controller cycle limit reached")
     payload["controller_cycle"] = current + 1
@@ -326,7 +347,7 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--merge-preview-sha")
     init.add_argument("--controller-context-id")
     init.add_argument("--controller-cycle", type=int, default=1, choices=range(1, 11))
-    init.add_argument("--controller-cycle-limit", type=int, default=10, choices=range(1, 11))
+    init.add_argument("--controller-cycle-limit", type=int)
     init.add_argument("--allow-workflow-changes", action="store_true")
     init.add_argument("--last-terminal-stage")
     init.add_argument("--freeze-sha")

@@ -163,6 +163,32 @@ class StageRuntimeTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, output["reason"])
         self.assertEqual(output["status"], "READY")
 
+    def test_v2_plan_with_work_item_details_is_supported(self):
+        plan = execution_plan(schema_version=2, stages={"contract": {"fingerprint": "a" * 64}}, execution_order=["contract", "implementation", "final-gate"], work_item_details=[self.work_item(components=["stage_runtime"], commands=["pytest"], expected="READY", exit_condition="exit 0")])
+        completed, output = self.run_cli("derive-context", controller_context(), plan, {"closure": {"requirements": []}, "saturation": {}}, stage="gate-final", preflight=preflight_ready("gate-final"))
+        self.assertEqual(completed.returncode, 0, output["reason"])
+        self.assertEqual(output["status"], "READY")
+
+    def test_stage_phase_outside_execution_order_blocks(self):
+        plan = execution_plan(schema_version=2, stages={"contract": {}}, execution_order=["contract"])
+        completed, output = self.run_cli("derive-context", controller_context(), plan, {"closure": {"requirements": []}, "saturation": {}}, stage="gate-final", preflight=preflight_ready("gate-final"))
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(output["status"], "BLOCK")
+        self.assertIn("stage-phase-not-planned:final-gate", output["reason"])
+
+    def test_work_item_details_gap_blocks(self):
+        plan = execution_plan(work_item_details=[{"id": "W1", "requirement": "R1"}])
+        completed, output = self.run_cli("derive-context", controller_context(), plan, {"closure": {"requirements": []}, "saturation": {}}, stage="gate-final", preflight=preflight_ready("gate-final"))
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("work-item-gap:W1:acceptance,owner,scope", output["reason"])
+
+    def test_plan_source_fingerprint_divergence_blocks(self):
+        plan = execution_plan(context_fingerprints={"sources": "0" * 64})
+        completed, output = self.run_cli("derive-context", controller_context(), plan, {"closure": {"requirements": []}, "saturation": {}}, stage="gate-final", preflight=preflight_ready("gate-final"))
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(output["status"], "BLOCK")
+        self.assertIn("sources-fingerprint-diverges", output["reason"])
+
     def test_divergent_plan_blocks(self):
         completed, output = self.run_cli("derive-context", controller_context(), execution_plan(controller_revision=2), {"closure": {"requirements": []}, "saturation": {}}, stage="gate-final", preflight=preflight_ready("gate-final"))
         self.assertEqual(completed.returncode, 1)

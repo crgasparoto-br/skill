@@ -98,6 +98,8 @@ def evaluate(capability: str, declaration: dict[str, Any], observation: dict[str
             justification = str(observation.get("justification") or "").strip()
             if not justification or not evidence.strip():
                 state, impact = "UNKNOWN", "skip-without-proof"
+            elif declaration.get("skippable") is not True:
+                state, impact = "UNKNOWN", "skip-not-allowed"
     applied_fallback = fallback if state in ("FAIL", "UNKNOWN") else None
     return {"capability": capability, "state": state, "evidence": evidence, "impact": impact, "fallback": applied_fallback}
 

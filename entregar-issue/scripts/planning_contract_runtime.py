@@ -62,8 +62,8 @@ def validate_controller_context(payload: dict[str, Any]) -> None:
             _fail(f'{key} must be an integer')
     if payload['controller_revision'] < 1:
         _fail('controller_revision must be >= 1')
-    if not 1 <= payload['controller_cycle'] <= 10:
-        _fail('controller_cycle must be between 1 and 10')
+    if not 1 <= payload['controller_cycle'] <= 12:
+        _fail('controller_cycle must be between 1 and 12')
     if not 1 <= payload['controller_cycle_limit'] <= 10:
         _fail('controller_cycle_limit must be between 1 and 10')
     _require_string(payload, 'repository', 3)
@@ -175,8 +175,8 @@ def validate_execution_plan(payload: dict[str, Any]) -> None:
     _require_string(payload, 'controller_context_id', 8)
     if not _is_int(payload['controller_revision']) or payload['controller_revision'] < 1:
         _fail('controller_revision must be an integer >= 1')
-    if not _is_int(payload['controller_cycle']) or not 1 <= payload['controller_cycle'] <= 10:
-        _fail('controller_cycle must be between 1 and 10')
+    if not _is_int(payload['controller_cycle']) or not 1 <= payload['controller_cycle'] <= 12:
+        _fail('controller_cycle must be between 1 and 12')
     if payload['profile'] not in {'light', 'standard', 'critical'}:
         _fail('profile is invalid')
     for field in (

@@ -14,7 +14,13 @@ import json
 from pathlib import Path
 from typing import Any
 
-SUPPORTED_SCHEMA_VERSIONS = frozenset({1})
+SUPPORTED_SCHEMA_VERSIONS: dict[str, frozenset[int]] = {
+    "controller-context": frozenset({1}),
+    "execution-plan": frozenset({1, 2}),
+    "closure": frozenset({1}),
+    "saturation": frozenset({1}),
+    "handoff": frozenset({1}),
+}
 DEFAULT_CAPABILITIES = Path(__file__).resolve().parents[2] / "config/capabilities.json"
 
 # Etapa -> (phase, fontes obrigatorias adicionais, gates, acao sugerida).
@@ -76,9 +82,18 @@ def schema_reasons(payload: dict[str, Any] | None, label: str) -> list[str]:
     if not isinstance(payload, dict) or "schema_version" not in payload:
         return []
     version = payload.get("schema_version")
-    if type(version) is not int or version not in SUPPORTED_SCHEMA_VERSIONS:
+    supported = SUPPORTED_SCHEMA_VERSIONS.get(label, frozenset({1}))
+    if type(version) is not int or version not in supported:
         return [f"unsupported-schema-version:{label}:{version}"]
     return []
+
+
+def digest_value(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def semantic_identity(identity: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in identity.items() if key not in ("captured_at", "observed_at")}
 
 
 def resolve_stage(raw: str | None, context: dict[str, Any], plan: dict[str, Any]) -> str:
@@ -161,74 +176,106 @@ def policy_of(plan: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
 
 def divergence_reasons(context: dict[str, Any], plan: dict[str, Any], version: str | None, extra: dict[str, Any] | None = None) -> list[str]:
     extra = extra or {}
-    reasons: list[str] = []
-    if plan.get("controller_context_id") != context.get("controller_context_id"):
-        reasons.append("controller_context_id-diverges")
-    if plan.get("controller_revision") != context.get("controller_revision"):
-        reasons.append("controller_revision-diverges")
-    if plan.get("controller_cycle") != context.get("controller_cycle"):
-        reasons.append("controller_cycle-diverges")
+    reasons = _controller_reasons(context, plan, version)
+    reasons.extend(_plan_fingerprint_reasons(context, plan, extra))
+    context_policy = context.get("policy")
+    plan_profile = plan.get("profile")
+    if isinstance(context_policy, dict) and isinstance(plan_profile, dict) and canonical_sha256(context_policy) != canonical_sha256(plan_profile):
+        reasons.append("policy-diverges")
+    if any(owner is not None and owner != "entregar-issue" for owner in (context.get("write_owner"), plan.get("write_owner"))):
+        reasons.append("write_owner-diverges")
+    return reasons
+
+
+def _controller_reasons(context: dict[str, Any], plan: dict[str, Any], version: str | None) -> list[str]:
+    reasons = [f"{field}-diverges" for field in ("controller_context_id", "controller_revision", "controller_cycle")
+               if plan.get(field) != context.get(field)]
     if version and context.get("contract_version") != version:
         reasons.append("contract_version-diverges")
-    if plan.get("contract_version") and context.get("contract_version") and plan.get("contract_version") != context.get("contract_version"):
+    plan_version = plan.get("contract_version")
+    if plan_version and context.get("contract_version") and plan_version != context.get("contract_version"):
         reasons.append("plan-contract_version-diverges")
     reasons.extend(identity_reasons(context, plan))
+    return reasons
+
+
+def _plan_fingerprint_reasons(context: dict[str, Any], plan: dict[str, Any], extra: dict[str, Any]) -> list[str]:
+    reasons: list[str] = []
     declared = plan.get("plan_fingerprint")
     if declared and bare_digest(str(declared)) != plan_digest(plan):
         reasons.append("plan-fingerprint-invalid")
+    plan_fingerprints = plan.get("context_fingerprints") or {}
+    if isinstance(plan_fingerprints, dict):
+        current_inputs = {
+            "identity": semantic_identity(context.get("identity") or {}),
+            "sources": context.get("source_manifest"),
+            "policy": context.get("workflow_policy"),
+            "permissions": context.get("permissions"),
+        }
+        for label, value in current_inputs.items():
+            fingerprint = plan_fingerprints.get(label)
+            if fingerprint and bare_digest(str(fingerprint)) != digest_value(value):
+                reasons.append(f"{label}-fingerprint-diverges")
+    reasons.extend(_context_fingerprint_reasons(context, plan, extra, declared))
+    return reasons
+
+
+def _context_fingerprint_reasons(context: dict[str, Any], plan: dict[str, Any], extra: dict[str, Any], declared: Any) -> list[str]:
+    reasons: list[str] = []
     context_fingerprints = context.get("context_fingerprints") or {}
+    closure_fingerprint = (extra.get("closure") or {}).get("closure_fingerprint")
     if declared and context_fingerprints.get("plan") and bare_digest(str(context_fingerprints["plan"])) != bare_digest(str(declared)):
         reasons.append("context-plan-fingerprint-diverges")
-    closure = extra.get("closure") or {}
-    closure_fingerprint = closure.get("closure_fingerprint")
     if closure_fingerprint and context_fingerprints.get("closure") and bare_digest(str(context_fingerprints["closure"])) != bare_digest(str(closure_fingerprint)):
         reasons.append("closure-fingerprint-diverges")
     if context_fingerprints.get("sources"):
         current = fingerprint_block(context, plan, extra)["sources"]
         if bare_digest(str(context_fingerprints["sources"])) != bare_digest(current):
             reasons.append("sources-fingerprint-diverges")
-    context_policy = context.get("policy")
-    plan_profile = plan.get("profile")
-    if isinstance(context_policy, dict) and isinstance(plan_profile, dict) and canonical_sha256(context_policy) != canonical_sha256(plan_profile):
-        reasons.append("policy-diverges")
-    for owner in (context.get("write_owner"), plan.get("write_owner")):
-        if owner is not None and owner != "entregar-issue":
-            reasons.append("write_owner-diverges")
-            break
     return reasons
 
 
 WORK_ITEM_FIELDS = ("requirement", "acceptance", "owner", "scope")
+WORK_ITEM_OPTIONAL_FIELDS = ("components", "commands", "expected", "exit_condition")
 
 
 def work_item_reasons(plan: dict[str, Any]) -> list[str]:
     """Rejeita lacunas, dependencia nao resolvida e interfaces contraditorias na vista derivada."""
-    items = [item for item in plan.get("work_items") or [] if isinstance(item, dict)]
+    items = [item for item in plan.get("work_item_details") or [] if isinstance(item, dict)]
+    items += [item for item in plan.get("work_items") or [] if isinstance(item, dict)]
     reasons: list[str] = []
     ids = {str(item.get("id")) for item in items if item.get("id")}
     produced: dict[str, str] = {}
     consumed: dict[str, str] = {}
     for item in items:
         item_id = str(item.get("id") or "work-item")
-        missing = [field for field in WORK_ITEM_FIELDS if not item.get(field)]
-        if missing:
-            reasons.append(f"work-item-gap:{item_id}:{','.join(missing)}")
-        for dependency in item.get("depends_on") or []:
-            if str(dependency) not in ids:
-                reasons.append(f"dependency-unresolved:{item_id}:{dependency}")
-        for interface in item.get("interfaces") or []:
-            if not isinstance(interface, dict) or not interface.get("name"):
-                reasons.append(f"interface-gap:{item_id}")
-                continue
-            name, contract = str(interface["name"]), str(interface.get("contract") or "")
-            target = produced if interface.get("role") == "produces" else consumed
-            if name in target and target[name] != contract:
-                reasons.append(f"interface-contradiction:{name}")
-            target[name] = contract
-    for name, contract in consumed.items():
-        if name in produced and produced[name] != contract:
-            reasons.append(f"interface-contradiction:{name}")
+        reasons.extend(_work_item_gap_reasons(item, item_id))
+        reasons.extend(f"dependency-unresolved:{item_id}:{dependency}"
+                       for dependency in item.get("depends_on") or [] if str(dependency) not in ids)
+        reasons.extend(_interface_reasons(item, item_id, produced, consumed))
+    reasons.extend(f"interface-contradiction:{name}" for name, contract in consumed.items()
+                   if name in produced and produced[name] != contract)
     return sorted(set(reasons))
+
+
+def _work_item_gap_reasons(item: dict[str, Any], item_id: str) -> list[str]:
+    missing = [field for field in WORK_ITEM_FIELDS if not item.get(field)]
+    missing += [field for field in WORK_ITEM_OPTIONAL_FIELDS if field in item and not item.get(field)]
+    return [f"work-item-gap:{item_id}:{','.join(missing)}"] if missing else []
+
+
+def _interface_reasons(item: dict[str, Any], item_id: str, produced: dict[str, str], consumed: dict[str, str]) -> list[str]:
+    reasons: list[str] = []
+    for interface in item.get("interfaces") or []:
+        if not isinstance(interface, dict) or not interface.get("name"):
+            reasons.append(f"interface-gap:{item_id}")
+            continue
+        name, contract = str(interface["name"]), str(interface.get("contract") or "")
+        target = produced if interface.get("role") == "produces" else consumed
+        if name in target and target[name] != contract:
+            reasons.append(f"interface-contradiction:{name}")
+        target[name] = contract
+    return reasons
 
 
 def capability_block(stage: str, config: dict[str, Any] | None, plan: dict[str, Any], preflight: dict[str, Any] | None) -> dict[str, Any]:
@@ -279,6 +326,9 @@ def build_context(stage: str, context: dict[str, Any], plan: dict[str, Any], ext
     for name, payload in extra.items():
         reasons.extend(schema_reasons(payload, name))
     reasons.extend(divergence_reasons(context, plan, version, extra))
+    order = plan.get("execution_order")
+    if stage != "preflight" and isinstance(order, list) and order and spec["phase"] not in order:
+        reasons.append(f"stage-phase-not-planned:{spec['phase']}")
     reasons.extend(work_item_reasons(plan))
     missing = [name for name in spec["sources"] if extra.get(name) is None]
     capabilities = capability_block(stage, capabilities_config, plan, preflight)
@@ -440,7 +490,7 @@ def build_result(stage_context: dict[str, Any], plan: dict[str, Any], extra: dic
     state, next_gate, reason = decide_state(closure, requirements, capabilities, terminal_ready)
     libera = bool(state == "aprovado-internamente-pendente-auditoria-independente" and terminal_ready and stage_context.get("status") == "READY" and capabilities["status"] == "READY")
     stages = plan.get("stages") or []
-    files = sorted({str(path) for stage in stages if isinstance(stage, dict) for path in stage.get("paths") or []})
+    files = sorted({str(path) for stage in stages if isinstance(stage, dict) for path in stage.get("paths") or []}) if isinstance(stages, list) else []
     diagnostics = base_diagnostics(identity, stage_context, closure, requirements, terminal_ready, reason, next_gate, libera, plan)
     diagnostics.extend(capability_diagnostics(identity, stage_context, capabilities))
     dimensions = {

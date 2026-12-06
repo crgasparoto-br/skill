@@ -15,7 +15,7 @@ class ControllerContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw_temp:
             temp = Path(raw_temp)
             out = temp / "controller-context.json"
-            subprocess.run([sys.executable, str(CLI), "init-context", "--repository", "owner/repo", "--repository-path", str(temp), "--issue", "1", "--base-ref", "main", "--branch", "issue-1", "--out", str(out)], check=True)
+            subprocess.run([sys.executable, str(CLI), "init-context", "--repository", "owner/repo", "--repository-path", str(temp), "--issue", "1", "--base-ref", "main", "--branch", "issue-1", "--last-terminal-stage", "hygiene", "--out", str(out)], check=True)
             initial = json.loads(out.read_text())
             self.assertEqual(initial["controller_revision"], 1)
 
@@ -116,6 +116,30 @@ class ControllerContextTests(unittest.TestCase):
             self.assertEqual(refreshed["checkpoint"]["freeze_sha"], "d" * 40)
             self.assertTrue(refreshed["checkpoint"]["material_dirty_since_freeze"])
             self.assertGreater(refreshed["controller_revision"], initial["controller_revision"])
+
+    def test_advance_cycle_requires_checkpoint(self):
+        with tempfile.TemporaryDirectory() as raw_temp:
+            temp = Path(raw_temp)
+            out = temp / "controller-context.json"
+            subprocess.run([
+                sys.executable, str(CLI), "init-context",
+                "--repository", "owner/repo", "--repository-path", str(temp),
+                "--issue", "5", "--base-ref", "main", "--branch", "issue-5",
+                "--out", str(out),
+            ], check=True)
+            completed = subprocess.run([sys.executable, str(CLI), "advance-cycle", "--context", str(out)], capture_output=True, text=True, check=False)
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertIn("last_terminal_stage", completed.stderr)
+
+    def test_cycle_limit_respects_flow_cycles_budget(self):
+        with tempfile.TemporaryDirectory() as raw_temp:
+            temp = Path(raw_temp)
+            out = temp / "controller-context.json"
+            base = [sys.executable, str(CLI), "init-context", "--repository", "owner/repo", "--repository-path", str(temp), "--issue", "6", "--base-ref", "main", "--branch", "issue-6", "--out", str(out)]
+            subprocess.run([*base, "--controller-cycle-limit", "12"], check=True)
+            self.assertEqual(json.loads(out.read_text())["controller_cycle_limit"], 12)
+            completed = subprocess.run([*base, "--controller-cycle-limit", "13"], capture_output=True, text=True, check=False)
+            self.assertNotEqual(completed.returncode, 0)
 
 if __name__ == "__main__":
     unittest.main()
