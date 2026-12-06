@@ -73,3 +73,11 @@ attempt linked explicitly and all fresh live review evidence still valid.
 The helper does not connect that path to a check or dispatch any run. This is
 a narrower alternative to trusting an arbitrary PR event, to rehearse with
 protected tooling and no status publication before adding any route.
+
+The current neutral packet workflow has its own constraint: its collector
+loads default-branch tooling (observed in run 47706404424) and the #298 draft
+was not an eligible target. Do not infer the cause beyond the observed guard,
+and do not substitute a locally generated packet as an official artifact.
+The unrouted lane helper assembles one advisory source from an authenticated
+protected push and verified live Git graph, and checks that the two agree on
+the installed base. It has no ability to publish checks or lift a rule.

@@ -8,8 +8,10 @@ from scripts.history_reconciliation_anchor import (
     derive_history_source,
     verify_history_anchor,
 )
+from scripts.history_reconciliation_lane import collect_pushed_history_evidence
 from scripts.history_reconciliation_proof import ReconciliationError
 from scripts.history_reconciliation_reader import read_history_proof
+from scripts.history_reconciliation_trigger import SESSION_PATH, ProtectedExecution
 
 D, M, H, P, T = (letter * 40 for letter in "abcde")
 REPO = "example/skill"
@@ -124,3 +126,30 @@ class TestHistoryRead(unittest.TestCase):
             with self.subTest(broken=broken), self.assertRaises(ReconciliationError):
                 verify_history_anchor(self.get, repository=REPO, number=17, original_source=src.raw,
                                       original_sha256=src.sha256, anchor=broken)
+
+    def collect(self, checkout=D, event_name="push"):
+        execution = ProtectedExecution(
+            event_name, "refs/heads/develop", f"{REPO}/{SESSION_PATH}@refs/heads/develop",
+            checkout, checkout, 42, 1,
+        )
+        event = {"repository": {"full_name": REPO}, "ref": execution.ref, "after": checkout,
+                 "deleted": False, "forced": False}
+        run = {"id":42,"run_attempt":1,"event":"push","path":SESSION_PATH,
+               "head_sha":checkout,"head_branch":"develop","repository":{"full_name":REPO},
+               "head_repository":{"full_name":REPO}}
+        return collect_pushed_history_evidence(self.get, repository=REPO,number=17,
+                                               execution=execution,event=event,run=run)
+
+    def test_assemble_read_only_source_from_exact_installed_push(self):
+        proof = self.collect()
+        self.assertEqual(proof.source, self.source())
+        self.assertEqual((proof.base_sha,proof.workflow_sha,proof.run_id,proof.run_attempt), (D,D,42,1))
+
+    def test_default_event_rejected_before_reading_candidate_git(self):
+        with self.assertRaisesRegex(ReconciliationError, "installed protected"):
+            self.collect(event_name="workflow_run")
+        self.assertEqual(self.calls, [])
+
+    def test_stale_push_with_valid_git_graph_has_no_authority(self):
+        with self.assertRaisesRegex(ReconciliationError, "drifted from installed workflow"):
+            self.collect(checkout="f"*40)
