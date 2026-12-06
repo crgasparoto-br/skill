@@ -73,8 +73,19 @@ def _https_origin(value):
             and value == parsed.geturl())
 
 
+def _exact_integers(record, names):
+    return all(type(record[name]) is int and record[name] > 0 for name in names)
+
+
 def _origin(pin, run, job, check, artifact, raw):
     repo = {"id": pin.repository_id, "full_name": pin.repository}
+    _require(_exact_integers(run, ("id", "run_attempt"))
+             and all(_exact_integers(run[role], ("id",)) for role in ("repository", "head_repository"))
+             and _exact_integers(job, ("id", "run_id", "run_attempt"))
+             and _exact_integers(check, ("id",)) and _exact_integers(check["app"], ("id",))
+             and _exact_integers(artifact, ("id", "size_in_bytes"))
+             and _exact_integers(artifact["workflow_run"], ("id", "repository_id", "head_repository_id")),
+             "non-integer identity in authenticated Actions records")
     for role in ("repository", "head_repository"):
         _require({k: run[role][k] for k in repo} == repo, "foreign run repository")
     _require(all(_oid(v) for v in (pin.base, pin.head, pin.preview)) and
@@ -140,7 +151,8 @@ def verify_history_delivery(
                     "repository": pin.repository, "pull_request": pin.pull_request,
                     "run": pin.run, "attempt": pin.attempt, "job": pin.job,
                     "launch_sha256": pin.launch_sha256}
-        _require(launch == expected, "wrong trusted launch binding")
+        _require(type(launch) is dict and _exact_integers(launch, ("pull_request", "run", "attempt", "job"))
+                 and launch == expected, "wrong trusted launch binding")
         with TemporaryDirectory() as name:
             root = Path(name)
             for member in TECHNICAL_FILES:

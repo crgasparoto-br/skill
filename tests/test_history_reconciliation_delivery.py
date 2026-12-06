@@ -134,3 +134,31 @@ class DeliveryTest(unittest.TestCase):
         self.run["event"] = "pull_request"
         with self.assertRaisesRegex(ReconciliationError, "successful protected push"):
             self.request()
+
+    def test_launch_rejects_non_integer_even_if_comparison_would_match(self):
+        for name, value in (("attempt", True), ("attempt", 1.0), ("run", 42.0),
+                            ("pull_request", 17.0), ("job", 9.0)):
+            with self.subTest(name=name, value=value):
+                supplied = dict(self.launch)
+                supplied[name] = value
+                self.members["history-execution.json"] = json.dumps(supplied).encode()
+                with self.assertRaisesRegex(ReconciliationError, "launch binding"):
+                    self.request()
+
+    def test_actions_attempt_requires_exact_integer(self):
+        for obj in (self.run, self.job):
+            for invalid in (True, 1.0):
+                with self.subTest(invalid=invalid, keys=tuple(obj)):
+                    obj["run_attempt"] = invalid
+                    try:
+                        with self.assertRaisesRegex(ReconciliationError, "non-integer identity"):
+                            self.request()
+                    finally:
+                        obj["run_attempt"] = 1
+
+    def test_nested_artifact_repo_id_requires_exact_integer(self):
+        def change(record):
+            record["workflow_run"]["repository_id"] = 5.0
+
+        with self.assertRaisesRegex(ReconciliationError, "non-integer identity"):
+            self.request(change_artifact=change)
