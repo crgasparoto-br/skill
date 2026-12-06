@@ -17,7 +17,7 @@ from typing import Any
 SUPPORTED_SCHEMA_VERSIONS: dict[str, frozenset[int]] = {
     "controller-context": frozenset({1}),
     "execution-plan": frozenset({1, 2}),
-    "closure": frozenset({1}),
+    "closure": frozenset({1, 3}),
     "saturation": frozenset({1}),
     "handoff": frozenset({1}),
 }
@@ -339,6 +339,8 @@ def build_context(stage: str, context: dict[str, Any], plan: dict[str, Any], ext
         reasons.append("checkpoint-freeze-diverges")
     if checkpoint.get("material_dirty_since_freeze") and stage in ("gate-final", "remediation", "remote"):
         reasons.append("material-dirty-since-freeze")
+    if stage == "remote" and checkpoint.get("last_terminal_stage") not in ("gate-final", "remediation"):
+        reasons.append("remote-requires-terminal-checkpoint")
     missing = [name for name in spec["sources"] if extra.get(name) is None]
     capabilities = capability_block(stage, capabilities_config, plan, preflight)
     if reasons:
@@ -437,6 +439,8 @@ def diagnostic(identity: dict[str, Any], component: str, origin: str, result: st
 def decide_state(closure: dict[str, Any] | None, requirements: dict[str, Any], capabilities: dict[str, Any], terminal_ready: bool) -> tuple[str, str, str]:
     if closure is None:
         return "bloqueado-por-impedimento-real", "requirement-closure", "requirement-closure-absent"
+    if requirements["total"] == 0:
+        return "bloqueado-por-impedimento-real", "requirement-closure", "requirement-closure-empty"
     if requirements["open"] or requirements["blocked"]:
         return "bloqueado-por-impedimento-real", "requirement-closure", "requirement-open-or-blocked"
     if capabilities["status"] != "READY":

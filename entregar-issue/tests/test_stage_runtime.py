@@ -252,12 +252,34 @@ class StageRuntimeTests(unittest.TestCase):
 
     def test_emit_result_releases_only_with_terminal_handoff(self):
         closure = {"requirements": [{"id": "R1", "status": "passed"}]}
-        _, output = self.run_cli("emit-result", controller_context(), execution_plan(), {"closure": closure, "saturation": {}, "handoff": {"terminal_handoff": "READY", "audit_transport": "certified-handoff"}}, stage="remote", preflight=preflight_ready("remote"))
+        context = controller_context(checkpoint={"last_terminal_stage": "gate-final", "freeze_sha": "a" * 40, "material_dirty_since_freeze": False})
+        _, output = self.run_cli("emit-result", context, execution_plan(), {"closure": closure, "saturation": {}, "handoff": {"terminal_handoff": "READY", "audit_transport": "certified-handoff"}}, stage="remote", preflight=preflight_ready("remote"))
         self.assertEqual(output["state"], "aprovado-internamente-pendente-auditoria-independente")
         self.assertTrue(output["libera_auditoria"])
         self.assertEqual(output["next_gate"], "auditar-issue-independent")
         self.assertEqual(output["dimensions"]["independent_review"], "PENDING")
         self.assertEqual(output["dimensions"]["authorized_integration"], "NOT_AUTHORIZED")
+
+    def test_remote_after_non_terminal_checkpoint_blocks(self):
+        closure = {"requirements": [{"id": "R1", "status": "passed"}]}
+        context = controller_context(checkpoint={"last_terminal_stage": "hygiene", "freeze_sha": None, "material_dirty_since_freeze": False})
+        _, output = self.run_cli("emit-result", context, execution_plan(), {"closure": closure, "saturation": {}, "handoff": {"terminal_handoff": "READY"}}, stage="remote", preflight=preflight_ready("remote"))
+        self.assertEqual(output["stage_status"], "BLOCK")
+        self.assertIn("remote-requires-terminal-checkpoint", output["stage_reason"])
+        self.assertFalse(output["libera_auditoria"])
+
+    def test_empty_closure_does_not_release_audit(self):
+        context = controller_context(checkpoint={"last_terminal_stage": "gate-final", "freeze_sha": "a" * 40, "material_dirty_since_freeze": False})
+        _, output = self.run_cli("emit-result", context, execution_plan(), {"closure": {"requirements": []}, "saturation": {}, "handoff": {"terminal_handoff": "READY"}}, stage="remote", preflight=preflight_ready("remote"))
+        self.assertEqual(output["reason"], "requirement-closure-empty")
+        self.assertFalse(output["libera_auditoria"])
+
+    def test_canonical_closure_v3_obligations_are_accepted(self):
+        closure = {"schema_version": 3, "obligations": [{"id": "O1", "status": "passed"}]}
+        completed, output = self.run_cli("derive-context", controller_context(), execution_plan(), {"closure": closure, "saturation": {"families": []}}, stage="gate-final", preflight=preflight_ready("gate-final"))
+        self.assertEqual(completed.returncode, 0, output["reason"])
+        self.assertEqual(output["status"], "READY")
+        self.assertEqual([item["id"] for item in output["requirements"]["applicable"]], ["O1"])
 
     def test_emit_result_does_not_release_without_handoff(self):
         closure = {"requirements": [{"id": "R1", "status": "passed"}]}

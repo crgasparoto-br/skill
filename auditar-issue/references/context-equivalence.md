@@ -7,6 +7,7 @@ Carregar ao revisar a compactacao do `auditar-issue/SKILL.md`, ao validar que ne
 ## Indice
 
 - [Regra de equivalencia](#regra-de-equivalencia)
+- [Controle executavel](#controle-executavel)
 - [Matriz 1 para 1 da etapa 0](#matriz-1-para-1-da-etapa-0)
 - [Matriz 1 para 1 das invariantes](#matriz-1-para-1-das-invariantes)
 - [Matriz 1 para 1 das demais secoes](#matriz-1-para-1-das-demais-secoes)
@@ -19,6 +20,10 @@ Carregar ao revisar a compactacao do `auditar-issue/SKILL.md`, ao validar que ne
 Toda obrigacao do control plane anterior tem exatamente um destino no control plane derivado. Nenhuma obrigacao pode existir apenas na memoria da conversa, ser descartada por compactacao ou ser duplicada com texto divergente em dois lugares.
 
 Cada linha declara a fonte anterior, o destino novo, o gatilho que faz o destino ser lido e o controle discriminante que prova que a obrigacao continua efetiva. Quando o destino e o proprio `SKILL.md`, o controle discriminante e um teste do repositorio; quando o destino e uma referencia, o controle e a leitura condicional declarada em `Carregamento progressivo` mais o gate correspondente.
+
+## Controle executavel
+
+`tests/test_context_equivalence.py` le esta matriz e falha quando uma linha fica sem destino ancorado, cita arquivo ou teste inexistente ou usa controle placeholder. A regressao negativa remove um destino e troca um controle por `TBD`.
 
 ## Matriz 1 para 1 da etapa 0
 

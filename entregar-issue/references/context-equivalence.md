@@ -77,9 +77,9 @@ Cada area normativa tem controle existente antes desta entrega; as regressões n
 | Genericidade | `validate_repository.py`, `tests/test_controller_context.py` | Nenhuma; nenhuma fase ou Skill nova foi criada |
 | Plano | `entregar-issue/tests/test_deterministic_planning.py`, `tests/test_stage_runtime.py` | `work_item_details` e `test_plan_execution_blocks_context_over_cycle_limit` |
 | Gate registry | `validate_catalog.py`, `contracts/gate-registry.json` | Nenhuma; gates preservados sem entrada duplicada |
-| Checkpoints | `entregar-issue/tests/test_controller_context.py` | `test_checkpoint_freeze_divergence_blocks` e `test_material_dirty_since_freeze_withholds_audit_release` |
+| Checkpoints | `entregar-issue/tests/test_controller_context.py`, `entregar-issue/tests/test_stage_runtime.py` | `test_checkpoint_freeze_divergence_blocks`, `test_material_dirty_since_freeze_withholds_audit_release`, `test_remote_after_non_terminal_checkpoint_blocks` e `test_empty_closure_does_not_release_audit` |
 | Evals | `run_evals.py`, `validate_evals.py` | Nenhuma; matriz de avaliacao preservada |
-| Contratos normativos | `validate_docs.py`, `sync_contracts.py --check` | Schemas v1 compativeis; `test_capabilities_schema_keeps_v1_records_without_stages_valid` |
+| Contratos normativos | `validate_docs.py`, `sync_contracts.py --check` | Schemas v1 compativeis e closure v3 (`obligations`) aceita; `test_capabilities_schema_keeps_v1_records_without_stages_valid` e `test_canonical_closure_v3_obligations_are_accepted` |
 
 ## Falha de instrucao
 
