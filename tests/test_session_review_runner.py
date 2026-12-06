@@ -1084,13 +1084,13 @@ def test_rest_diagnostic_does_not_disclose_raw_comment_or_metadata(
     enable_origin_readback(backend, monkeypatch, tmp_path)
     listed = backend.comments[0]
     listed["pin"] = "SYNTHETIC_LIST_PIN"
-    listed["user"]["avatar_url"] = "https://example.invalid/SYNTHETIC_LIST_AVATAR"
+    listed["user"]["avatar_url"] = "https://avatars.example/SYNTHETIC_LIST_AVATAR"
     listed["performed_via_github_app"] = {"name": "SYNTHETIC_LIST_APP", "id": 5101}
     listed["fixture_extension"] = {"opaque": "SYNTHETIC_RAW_EXTENSION"}
 
     def individual_form(comment):
         comment["pin"] = "SYNTHETIC_GET_PIN"
-        comment["user"]["avatar_url"] = "https://example.invalid/SYNTHETIC_GET_AVATAR"
+        comment["user"]["avatar_url"] = "https://avatars.example/SYNTHETIC_GET_AVATAR"
         comment["performed_via_github_app"] = {"name": "SYNTHETIC_GET_APP", "id": 5102}
         return comment
 
@@ -1113,7 +1113,7 @@ def test_rest_diagnostic_does_not_disclose_raw_comment_or_metadata(
 
 def test_rest_diagnostic_schema_distinguishes_absent_null_and_identical_pin(capsys):
     proof = {"run_id": 30, "run_attempt": 2, "check_id": 40}
-    listed = {"user": {"avatar_url": "https://example.invalid/avatar"}, "performed_via_github_app": {"id": 90}}
+    listed = {"user": {"avatar_url": "https://avatars.example/avatar"}, "performed_via_github_app": {"id": 90}}
     for left, right, pin_changed in (
         (listed, copy.deepcopy(listed), False),
         (listed, {**copy.deepcopy(listed), "pin": None}, True),
