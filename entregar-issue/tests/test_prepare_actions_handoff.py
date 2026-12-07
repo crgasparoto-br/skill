@@ -27,7 +27,7 @@ def event(*, title="Issue #112: test policy", body="Related to Issue #112",
           head=HEAD, fork=False, base="develop"):
     return {"repository": {"full_name": "team/skill"}, "pull_request": {
         "number": 113, "title": title, "body": body, "merge_commit_sha": MERGE,
-        "head": {"sha": head, "repo": {"full_name": "other/fork" if fork else "team/skill"}},
+        "head": {"sha": head, "ref": "feat/112-lifecycle", "repo": {"full_name": "other/fork" if fork else "team/skill"}},
         "base": {"sha": BASE, "ref": base}}}
 
 
@@ -105,10 +105,28 @@ def test_prepare_preserves_pending_and_never_builds_certificate(tmp_path, monkey
     recorded = json.loads((out / "certification-event.json").read_text())
     assert recorded["pull_request"]["merge_commit_sha"] == MERGE
     assert recorded["pull_request"]["head"]["sha"] == HEAD
+    assert recorded["pull_request"]["head"]["ref"] == "feat/112-lifecycle"
     assert recorded["pull_request"]["base"]["sha"] == BASE
     assert "handoff-certificate" in status["unverified"]
     assert closure["status"] == "pending"
     assert not (out / ".audit/entregar-issue/handoff-ready.json").exists()
+
+
+@pytest.mark.parametrize("head_ref", [None, "", " feat/112-lifecycle", 112])
+def test_prepare_rejects_missing_or_invalid_authenticated_head_ref(tmp_path, monkeypatch, head_ref):
+    ev = tmp_path / "event.json"
+    payload = event()
+    if head_ref is None:
+        del payload["pull_request"]["head"]["ref"]
+    else:
+        payload["pull_request"]["head"]["ref"] = head_ref
+    ev.write_text(json.dumps(payload))
+    monkeypatch.setattr(mod, "issue_body", lambda *a: "fixture")
+    monkeypatch.setattr(mod, "check_checkout", lambda *a: None)
+    out = tmp_path / "out"
+    with pytest.raises(ValueError, match="missing or invalid pull_request head ref"):
+        mod.prepare(SimpleNamespace(event=ev, root=tmp_path, out=out, base_ref="develop"))
+    assert not (out / "certification-event.json").exists()
 
 
 def test_test_execution_records_real_digest_but_not_semantic_approval(tmp_path, monkeypatch):
@@ -187,6 +205,22 @@ def test_certification_requires_real_closure_and_calls_official_gates(tmp_path, 
            "work_item_start_sha": BASE, "audit_history": "verified-no-rejection",
            "head_ref": "feat/112-lifecycle", "base_ref": "develop"}
     (args.out / "certification-inputs.json").write_text(json.dumps(cfg))
+    monkeypatch.setattr(mod, "issue_body", lambda *a: "## Escopo\n- Validar a seleção do dossiê.\n")
+    monkeypatch.setattr(mod, "run_script", lambda *a: None)
+    mod.prepare(args)
+    args.event = args.out / "certification-event.json"
+    dossier = args.root / ".github/handoff-evidence/issue-112/pr-113"
+    dossier.mkdir(parents=True)
+    (dossier / "manifest.json").write_text(json.dumps({
+        "schema_version": 1, "repository": "team/skill", "issue_number": 112,
+        "pull_request_number": 113, "base_ref": "develop", "head_ref": "feat/112-lifecycle",
+    }))
+    justification = dossier / "code-growth-justifications.json"
+    justification.write_text("{}")
+    subprocess.run(["git", "init", "-q"], cwd=args.root, check=True)
+    subprocess.run(["git", "add", ".github"], cwd=args.root, check=True)
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", "Track scoped dossier"], cwd=args.root, check=True)
     filenames = ["specification-snapshot.json", "requirement-closure.json",
                  "codebase-grounding.json", "code-growth.json"]
     for filename in filenames:
@@ -200,7 +234,11 @@ def test_certification_requires_real_closure_and_calls_official_gates(tmp_path, 
         "subject_sha": HEAD, "test_decisions": [{"verification": {
             "status": "passed", "evidence_path": proof_path, "evidence_sha256": hashlib.sha256(raw).hexdigest()}}]}))
 
-    def fake_git(cmd, **_kwargs):
+    real_git = subprocess.run
+
+    def fake_git(cmd, **kwargs):
+        if cmd[1] == "-C":
+            return real_git(cmd, **kwargs)
         if cmd[1] == "merge-base":
             return SimpleNamespace(returncode=0)
         return SimpleNamespace(stdout="src/service.py", returncode=0)
@@ -232,6 +270,7 @@ def test_certification_requires_real_closure_and_calls_official_gates(tmp_path, 
         assert args_list[args_list.index("--merge-preview-sha") + 1] == MERGE
     assert calls[2][1][calls[2][1].index("--allow-result-path") + 1] == proof_path
     assert calls[1][1][calls[1][1].index("--comparison-base-sha") + 1] == BASE
+    assert calls[1][1][calls[1][1].index("--justifications") + 1] == str(justification)
     result = json.loads((args.out / "handoff-certification-status.json").read_text())
     assert result["status"] == "certificate-generated"
     assert result["terminal_ready"] is False
