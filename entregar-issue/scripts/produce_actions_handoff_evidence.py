@@ -20,6 +20,7 @@ from reviewed_audit_history import (
     resolve_reviewed_escape_history,
     verified_source,
 )
+from reviewed_dossier_path import select_reviewed_dossier
 from reviewed_phase_decision import MissingReviewedEvidenceError, _verify_deferred_phase, digest, with_deferred_completion
 from validate_handoff_certificate import scope_touches_code, scope_touches_tests
 
@@ -418,10 +419,13 @@ def produce(root: Path, out: Path, event: Path, base_ref: str, *,
         "semantic_test_impact": "UNKNOWN",
         "certification": "NOT_ASSERTED",
     })
+    source = select_reviewed_dossier(root, event, repository=repository,
+                                      issue=issue, pr=pr, base_ref=base_ref)
+    source_relative = source.relative_to(root.resolve()).as_posix()
     write_json(out / "evidence-review-worklist.json", {
         "schema_version": 1, "subject_sha": head, "issue_number": issue,
         "pull_request_number": pr, "base_ref": base_ref,
-        "reviewed_dossier_path": f".github/handoff-evidence/issue-{issue}",
+        "reviewed_dossier_path": source_relative,
         "required_review": [
             "Confirm all normative source candidates and dispositions",
             "Record positive, discriminating negative, and regression controls per requirement",
@@ -435,7 +439,6 @@ def produce(root: Path, out: Path, event: Path, base_ref: str, *,
         "semantic_control_mapping": "UNKNOWN",
         "certification": "NOT_ASSERTED",
     })
-    source = root / ".github" / "handoff-evidence" / f"issue-{issue}"
     stage_draft_review(root, out, source, starter, tests, head, base)
     target = {"repository": repository, "issue_number": issue, "pull_request_number": pr,
               "base_ref": base_ref, "head_sha": head}
@@ -490,7 +493,7 @@ def produce(root: Path, out: Path, event: Path, base_ref: str, *,
                with_deferred_completion(inputs, deferred_ids, issue))
     write_json(out / "handoff-producer-status.json", {
         "status": "staged-for-independent-validation", "subject_sha": head,
-        "source": f".github/handoff-evidence/issue-{issue}", "reports": sorted(set(staged) | set(immutable)),
+        "source": source_relative, "reports": sorted(set(staged) | set(immutable)),
         "previous_escape_source": history,
         "reviewed_test_bindings": len(manifest["test_bindings"]),
         "warning": "JUnit and producer cannot prove semantic equivalence; official validation and independent audit are mandatory.",

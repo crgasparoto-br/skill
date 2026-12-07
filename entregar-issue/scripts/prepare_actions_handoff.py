@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from handoff_merge_preview import require_event_merge_preview
+from reviewed_dossier_path import select_reviewed_dossier
 
 SCRIPTS = Path(__file__).resolve().parent
 ISSUE_REF = re.compile(r"\b(?:issue|refs|fixes|closes|resolves)\s*#(\d+)\b", re.IGNORECASE)
@@ -378,8 +379,9 @@ def certify(args: argparse.Namespace) -> None:
         growth_args = ["--repo", str(args.root), "--base-sha", start,
                        "--comparison-base-sha", code_growth_comparison_base(args.root, start, base), "--head-sha", head,
                        "--out", str(resolved["code_growth"])]
-        justification_path = (args.root / ".github" / "handoff-evidence"
-                              / f"issue-{issue}" / "code-growth-justifications.json")
+        dossier = select_reviewed_dossier(args.root, args.event, repository=repo,
+                                          issue=issue, pr=pr, base_ref=args.base_ref)
+        justification_path = dossier / "code-growth-justifications.json"
         if justification_path.is_file() and not justification_path.is_symlink():
             growth_args.extend(["--justifications", str(justification_path)])
         run_script("check_code_growth.py", *growth_args)
