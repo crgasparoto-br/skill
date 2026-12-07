@@ -130,7 +130,7 @@ def prepare(args: argparse.Namespace) -> None:
         "pull_request": {
             "number": pr, "title": original.get("title") or "", "body": original.get("body") or "",
             "merge_commit_sha": preview,
-            "head": {"sha": head, "ref": head_ref, "repo": {"full_name": repo}},
+            "head": {"sha": head, "repo": {"full_name": repo}},
             "base": {"ref": args.base_ref, "sha": base},
         },
     })
@@ -360,6 +360,24 @@ def verify_certificate_completion(audit: Path, inputs: dict) -> None:
         fail("complete certification cannot declare deferred obligations")
 
 
+def certification_dossier_event(event_path: Path, base_ref: str, expected_head_ref: str) -> Path:
+    """Use the runner event for branch binding without changing the wire format."""
+    event = json.loads(event_path.read_text(encoding="utf-8"))["pull_request"]
+    authenticated = event_path
+    if "ref" not in event["head"]:
+        original = os.environ.get("GITHUB_EVENT_PATH")
+        if not original:
+            fail("authenticated pull_request head ref is unavailable")
+        authenticated = Path(original)
+        if read_event(authenticated, base_ref) != read_event(event_path, base_ref):
+            fail("original GitHub event differs from normalized certification identity")
+        event = json.loads(authenticated.read_text(encoding="utf-8"))["pull_request"]
+    ref = event["head"].get("ref")
+    if not isinstance(ref, str) or not ref or ref != ref.strip() or ref != expected_head_ref:
+        fail("authenticated pull_request head ref differs from certification inputs")
+    return authenticated
+
+
 def certify(args: argparse.Namespace) -> None:
     """Certify only authenticated, complete evidence; NEVER perform a repository write."""
     if args.event is None:
@@ -382,7 +400,8 @@ def certify(args: argparse.Namespace) -> None:
         growth_args = ["--repo", str(args.root), "--base-sha", start,
                        "--comparison-base-sha", code_growth_comparison_base(args.root, start, base), "--head-sha", head,
                        "--out", str(resolved["code_growth"])]
-        dossier = select_reviewed_dossier(args.root, args.event, repository=repo,
+        dossier_event = certification_dossier_event(args.event, args.base_ref, inputs["head_ref"])
+        dossier = select_reviewed_dossier(args.root, dossier_event, repository=repo,
                                           issue=issue, pr=pr, base_ref=args.base_ref)
         justification_path = dossier / "code-growth-justifications.json"
         if justification_path.is_file() and not justification_path.is_symlink():
