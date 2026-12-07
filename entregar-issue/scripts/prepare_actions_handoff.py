@@ -122,12 +122,15 @@ def prepare(args: argparse.Namespace) -> None:
     # trusted certification job independently revalidates its ordered parents.
     preview = require_event_merge_preview(args.event, repo, pr, head, base)
     original = json.loads(args.event.read_text(encoding="utf-8"))["pull_request"]
+    head_ref = (original.get("head") or {}).get("ref")
+    if not isinstance(head_ref, str) or not head_ref or head_ref != head_ref.strip():
+        fail("missing or invalid pull_request head ref")
     write_json(out / "certification-event.json", {
         "repository": {"full_name": repo},
         "pull_request": {
             "number": pr, "title": original.get("title") or "", "body": original.get("body") or "",
             "merge_commit_sha": preview,
-            "head": {"sha": head, "repo": {"full_name": repo}},
+            "head": {"sha": head, "ref": head_ref, "repo": {"full_name": repo}},
             "base": {"ref": args.base_ref, "sha": base},
         },
     })

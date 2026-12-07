@@ -62,9 +62,12 @@ def select_reviewed_dossier(root: Path, event: Path, *, repository: str,
             return scoped
 
     pr_event = json.loads(event.read_text(encoding="utf-8"))["pull_request"]
+    head_ref = (pr_event.get("head") or {}).get("ref")
+    if not isinstance(head_ref, str) or not head_ref or head_ref != head_ref.strip():
+        raise ValueError("missing or invalid pull_request head ref")
     expected = {"repository": repository, "issue_number": issue,
                 "pull_request_number": pr, "base_ref": base_ref,
-                "head_ref": pr_event["head"]["ref"]}
+                "head_ref": head_ref}
     if _directory(scoped):
         manifest = _committed_manifest(root, scoped)
         if any(manifest.get(k) != v for k, v in expected.items()):
