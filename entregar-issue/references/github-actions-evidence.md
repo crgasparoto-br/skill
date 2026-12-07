@@ -124,7 +124,12 @@ mas o job de certificacao permanece vermelho.
 
 Para reutilizar em outros repositorios, configurar `evidence-command` no
 caller `reusable-handoff.yml` com o mesmo comando e implementar o dossie
-em `.github/handoff-evidence/issue-<N>/`, no SHA material da PR.
+em `.github/handoff-evidence/issue-<N>/pr-<P>/`, no SHA material da PR.
+O produtor e a certificacao usam o mesmo caminho, a partir da issue e PR
+autenticadas. A pasta legada `.github/handoff-evidence/issue-<N>/` continua
+valida somente quando seu manifesto identifica a PR corrente. Um manifesto
+legado de outra PR permanece intocado e nao conta como evidencia atual.
+Uma pasta especifica invalida bloqueia a coleta, sem fallback para a legada.
 A pasta nao pode ter symlinks nem ser usada para executar codigo arbitrario.
 Um dossie completo consiste em:
 
