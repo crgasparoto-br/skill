@@ -105,7 +105,12 @@ def test_prepare_preserves_pending_and_never_builds_certificate(tmp_path, monkey
     recorded = json.loads((out / "certification-event.json").read_text())
     assert recorded["pull_request"]["merge_commit_sha"] == MERGE
     assert recorded["pull_request"]["head"]["sha"] == HEAD
-    assert recorded["pull_request"]["head"]["ref"] == "feat/112-lifecycle"
+    assert recorded["pull_request"]["head"] == {"sha": HEAD, "repo": {"full_name": "team/skill"}}
+    import validate_native_actions_evidence as native
+
+    monkeypatch.setattr(native, "read_live_pr", lambda _: event()["pull_request"])
+    monkeypatch.setattr(native, "require_equivalent_merge_previews", lambda *a: None)
+    native.check_recorded_event(out, ev, "team/skill", 113, HEAD, BASE, "develop")
     assert recorded["pull_request"]["base"]["sha"] == BASE
     assert "handoff-certificate" in status["unverified"]
     assert closure["status"] == "pending"
@@ -127,6 +132,29 @@ def test_prepare_rejects_missing_or_invalid_authenticated_head_ref(tmp_path, mon
     with pytest.raises(ValueError, match="missing or invalid pull_request head ref"):
         mod.prepare(SimpleNamespace(event=ev, root=tmp_path, out=out, base_ref="develop"))
     assert not (out / "certification-event.json").exists()
+
+
+@pytest.mark.parametrize(("drift", "error"), [
+    ("absent", "head ref is unavailable"),
+    ("sha", "differs from normalized certification identity"),
+    ("ref", "head ref differs from certification inputs"),
+])
+def test_certification_never_uses_unbound_runner_head_ref(tmp_path, monkeypatch, drift, error):
+    original = event()
+    normalized = event()
+    del normalized["pull_request"]["head"]["ref"]
+    candidate = tmp_path / "certification-event.json"
+    candidate.write_text(json.dumps(normalized))
+    raw = tmp_path / "github-event.json"
+    if drift == "absent":
+        monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    else:
+        key = "sha" if drift == "sha" else "ref"
+        original["pull_request"]["head"][key] = "d" * 40 if drift == "sha" else "different-branch"
+        raw.write_text(json.dumps(original))
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(raw))
+    with pytest.raises(ValueError, match=error):
+        mod.certification_dossier_event(candidate, "develop", "feat/112-lifecycle")
 
 
 def test_test_execution_records_real_digest_but_not_semantic_approval(tmp_path, monkeypatch):
@@ -208,6 +236,7 @@ def test_certification_requires_real_closure_and_calls_official_gates(tmp_path, 
     monkeypatch.setattr(mod, "issue_body", lambda *a: "## Escopo\n- Validar a seleção do dossiê.\n")
     monkeypatch.setattr(mod, "run_script", lambda *a: None)
     mod.prepare(args)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(args.event))
     args.event = args.out / "certification-event.json"
     dossier = args.root / ".github/handoff-evidence/issue-112/pr-113"
     dossier.mkdir(parents=True)
