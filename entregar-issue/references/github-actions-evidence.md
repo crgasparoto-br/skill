@@ -122,15 +122,10 @@ com candidatos factuais, alem de `handoff-producer-status.json` com
 `awaiting-reviewed-evidence`. A coleta tecnica nao falha por falta de revisao,
 mas o job de certificacao permanece vermelho.
 
-Para reutilizar em outros repositorios, configurar `evidence-command` no
-caller `reusable-handoff.yml` com o mesmo comando e implementar o dossie
-em `.github/handoff-evidence/issue-<N>/pr-<P>/`, no SHA material da PR.
-O produtor e a certificacao usam o mesmo caminho, a partir da issue e PR
-autenticadas. A pasta legada `.github/handoff-evidence/issue-<N>/` continua
-valida somente quando seu manifesto identifica a PR corrente. Um manifesto
-legado de outra PR permanece intocado e nao conta como evidencia atual.
-Uma pasta especifica invalida bloqueia a coleta, sem fallback para a legada.
-A pasta nao pode ter symlinks nem ser usada para executar codigo arbitrario.
+Configure `evidence-command` no caller. Dossie em
+`.github/handoff-evidence/issue-<N>/pr-<P>/` no HEAD material, sem symlinks.
+Legado so para a PR do manifesto; caminho especifico invalido bloqueia sem
+fallback. Nenhum codigo arbitrario pode ser executado daqui.
 Um dossie completo consiste em:
 
 - `manifest.json` schema 1 com `repository`, `issue_number`,
