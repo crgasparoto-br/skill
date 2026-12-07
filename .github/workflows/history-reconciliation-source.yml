@@ -1,0 +1,23 @@
+name: History evidence producer registration
+"on":
+  push:
+    branches: [develop]
+
+permissions: {}
+
+jobs:
+  registration:
+    name: Registration only - no reconciliation evidence
+    if: >-
+      github.repository == 'crgasparoto-br/skill' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/develop' &&
+      github.ref_protected &&
+      github.sha == github.workflow_sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Report registration-only state
+        shell: bash
+        run: |
+          printf '%s\n' 'HISTORY_ORIGIN_REGISTRATION_ONLY: No artifact, approval, or reconciliation evidence.'
