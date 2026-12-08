@@ -34,6 +34,10 @@ Caminho de correção quando a promoção ocorreu sem incremento: publicar uma v
 
 Alterar apenas a data de catalogação ou uma implementação interna não autoriza esconder uma quebra de contrato. Se consumidores precisarem alterar o modo de carregamento ou de interpretação, a versão pública deve refletir isso.
 
+## Interfaces aditivas do controlador
+
+O controlador `entregar-issue` passou a expor `scripts/stage_runtime.py derive-context|emit-result`, `scripts/preflight_capabilities.py` e `scripts/classify_failure.py`, alem do mapa `stages` em `config/capabilities.json` e dos artefatos `stage-context`/`delivery-result` com `schema_version: 1`. A classificacao e **MINOR**: aditiva, sem remover campo ou comando existente e sem migracao para consumidores atuais. `schema_version` de entrada fora do conjunto suportado e recusado como `BLOCK`, nunca promovido a sucesso. Nenhum campo obrigatorio de `config/compatibility.json` muda por causa dessas superficies; o manifesto continua descrevendo a release publica, o contrato publico e a linhagem interna.
+
 ## Checklist de release
 
 1. Atualizar `VERSION` conforme SemVer.

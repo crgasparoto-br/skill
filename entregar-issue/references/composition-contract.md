@@ -4,6 +4,28 @@
 
 `entregar-issue` possui identidade, ciclo, plano, estado, work items, implementacao, higiene, gates, freeze, publicacao e decisao. Nenhuma Skill composta pode recriar esses artefatos ou encerrar a entrega.
 
+## Artefatos de estado
+
+Em `certified-handoff`, o controlador mantem em `.audit/entregar-issue/` os artefatos abaixo. `risk-profile.json` e `applicability-ledger.json` foram aposentados como arquivos separados: o perfil de risco vive em `risk-saturation.json` (familias `applicable`) e `requirement-attack-matrix.json` (`risk_families` por requisito); a aplicabilidade por obrigacao continua em `requirement-closure.json` (`applicability_reason` nas secoes terminais). Essa e a unica mudanca de localizacao registrada nesta matriz. `evidence-provenance.json` e `learning-closure.json` so existem quando ha evidencia quantitativa ou rejeicao independente.
+
+| Artefato | Conteudo e autoridade | Quando |
+| --- | --- | --- |
+| `controller-context.json` | identidade, fontes, plano, politica e checkpoint | abertura e retomada |
+| `source-manifest.json` | fontes lidas, digests e fingerprints | abertura e refresh |
+| `specification-snapshot.json` | requisitos, premissas e decisoes | etapa 1 |
+| `requirement-closure.json` | fechamento por obrigacao e justificativas de aplicabilidade | etapas 2 a 8 |
+| `execution-plan.json` | work items, gates e dependencias | etapa 2 |
+| `documentation-impact.json` | impacto documental e cobertura | etapa 5 |
+| `requirement-attack-matrix.json` | ataque adversarial por requisito | etapa 3 |
+| `evidence-provenance.json` | prova quantitativa exact-SHA | quando aplicavel |
+| `risk-saturation.json` | familias de risco e saturacao | etapa 6 |
+| `inherited-controls.json` | controles herdados e justificativa | etapa 6 |
+| `audit-escape-pattern-catalog.json` | catalogo de escapes e classes | etapa 7 |
+| `learning-closure.json` | aprendizado de rejeicao independente | quando aplicavel |
+| `handoff-ready.json` | freeze, certificado e destino do handoff | etapa 8 |
+
+Atestacoes, freeze, historico e handoff seguem os contratos canonicos e o transporte `plain-json` ou `base64-shards-v1`. Em `native-github-audit`, o estado equivalente fica no runtime/workspace efemero e nas evidencias GitHub-native; nenhum desses arquivos e publicado no repositorio.
+
 ## Skills externas permitidas
 
 - `revisar-issue`: somente para lacuna material de readiness;

@@ -33,14 +33,57 @@
       "fallback": "return-unknown"
     },
     "visual-validation": {
-      "description": "Observar ou executar validação visual e responsiva.",
+      "description": "Observar ou executar validacao visual e responsiva quando o plano declarar impacto visual; capacidade exigida nao aceita SKIP.",
       "missing_state": "UNKNOWN",
-      "fallback": "return-unknown"
+      "fallback": "return-unknown",
+      "skippable": false
     },
     "issue-read": {
       "description": "Ler issues e comentários materialmente relevantes.",
       "missing_state": "BLOCK",
       "fallback": "return-unknown"
     }
+  },
+  "stages": {
+    "preflight": [
+      "repository-read",
+      "issue-read",
+      "immutable-identity"
+    ],
+    "readiness": [
+      "repository-read",
+      "issue-read"
+    ],
+    "plan": [
+      "repository-read",
+      "immutable-identity"
+    ],
+    "implementation": [
+      "repository-read",
+      "repository-write",
+      "evidence-execution",
+      "test-execution"
+    ],
+    "hygiene": [
+      "evidence-execution",
+      "test-execution"
+    ],
+    "specialties": [
+      "repository-read"
+    ],
+    "gate-final": [
+      "evidence-execution",
+      "test-execution",
+      "immutable-identity"
+    ],
+    "remediation": [
+      "repository-write",
+      "evidence-execution"
+    ],
+    "remote": [
+      "repository-write",
+      "ci-read",
+      "immutable-identity"
+    ]
   }
 }
