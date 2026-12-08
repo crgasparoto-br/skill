@@ -64,9 +64,38 @@ class Contract(TestCase):
     def test_numeric_identity_is_typed(self):
         self.expect("pull-request", P, {**P, "pull_request_number": "10"}, "ambiguous")
 
-    def test_comment_regression(self):
-        v = {"marker": "sample", "fingerprint": "sample-digest"}
-        self.expect("comment", v, v, "applied")
+    def test_comment_requires_complete_readback(self):
+        marker_only = {"marker": "sample", "fingerprint": "d"*64}
+        self.expect("comment", marker_only, marker_only, "ambiguous")
+        comment = {
+            **marker_only, "repository": "example/project",
+            "work_item_kind": "pull_request", "work_item_number": 10, "author_id": 42,
+        }
+        observed = {**comment, "comment_id": 20}
+        self.expect("comment", comment, observed, "applied")
+        for delta in ({"author_id": 99}, {"work_item_number": 11},
+                      {"work_item_kind": "issue"}, {"repository": "example/other"},
+                      {"fingerprint": "e"*64}, {"comment_id": None},
+                      {"work_item_number": "10"}, {"comment_id": True}):
+            with self.subTest(delta=delta):
+                self.expect("comment", comment, {**observed, **delta}, "ambiguous")
+        self.expect("comment", {**comment, "comment_id": 21}, observed, "ambiguous")
+        self.expect("comment", comment, {}, "ambiguous")
+
+    def test_terminal_requires_matching_ready_state_and_scope(self):
+        term = {
+            "repository": "example/project", "issue_number": 3,
+            "pull_request_number": 10, "base_ref": "develop",
+            "published_handoff_head_sha": "1"*40, "current_head_sha": "1"*40,
+        }
+        observed = {**term, "status": "READY"}
+        self.expect("terminal", term, observed, "applied")
+        for delta in ({"status": "UNKNOWN"}, {"status": None}, {"base_ref": "main"},
+                      {"issue_number": 4}, {"pull_request_number": 11}, {"current_head_sha": "2"*40}):
+            with self.subTest(delta=delta):
+                self.expect("terminal", term, {**observed, **delta}, "ambiguous")
+        drift = {**term, "current_head_sha": "2"*40}
+        self.expect("terminal", drift, {**drift, "status": "READY"}, "ambiguous")
 
     def test_blob_regression(self):
         self.expect("blob", {"digest": "sample"}, {"digest": "sample"}, "applied")

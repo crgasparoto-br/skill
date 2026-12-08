@@ -47,13 +47,16 @@ STRICT_FIELDS = {
     "commit": ("repository", "ref", "head_sha", "tree_sha"),
     "pull-request": ("repository", "pull_request_number", "base_ref", "base_sha",
                      "head_repository", "head_ref", "head_sha"),
+    "comment": ("repository", "work_item_kind", "work_item_number", "author_id", "marker", "fingerprint"),
+    "terminal": ("repository", "issue_number", "pull_request_number", "base_ref",
+                 "published_handoff_head_sha", "current_head_sha"),
 }
 
 
 def strict_match(payload: dict[str, Any], fields: tuple[str, ...]) -> bool:
     for field in fields:
         value = payload.get(field)
-        if field == "pull_request_number":
+        if field in ("pull_request_number", "issue_number", "work_item_number", "author_id"):
             if type(value) is not int or value < 1:
                 return False
         elif field.endswith("_sha"):
@@ -72,6 +75,18 @@ def compare_strict(expected, observed, fields):
     return "applied" if all(expected[field] == observed[field] for field in fields) else "ambiguous"
 
 
+def validate_postcondition(operation, expected, observed):
+    if operation == "comment":
+        value = observed.get("comment_id")
+        return (expected["work_item_kind"] in ("issue", "pull_request")
+                and type(value) is int and value > 0
+                and (expected.get("comment_id") is None or expected["comment_id"] == value))
+    if operation == "terminal":
+        return (observed.get("status") == "READY"
+                and observed["published_handoff_head_sha"] == observed["current_head_sha"])
+    return True
+
+
 def reconcile(operation: str, expected: dict[str, Any], observed: dict[str, Any]) -> dict[str, Any]:
     fields = {
         "comment": ("marker", "fingerprint"),
@@ -81,6 +96,8 @@ def reconcile(operation: str, expected: dict[str, Any], observed: dict[str, Any]
     fields = STRICT_FIELDS[operation] if operation in STRICT_FIELDS else fields[operation]
     comparator = compare_strict if operation in STRICT_FIELDS else compare
     status = comparator(expected, observed, fields)
+    if status == "applied" and not validate_postcondition(operation, expected, observed):
+        status = "ambiguous"
     action = {
         "applied": "confirm-success",
         "not-applied": "retry-eligible",

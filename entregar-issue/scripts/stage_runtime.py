@@ -293,7 +293,7 @@ def _preflight_rows(preflight: dict[str, Any], stage: str, floor: set[str]) -> d
     required, rows = preflight.get("required"), preflight.get("results")
     if not isinstance(required, list) or not all(isinstance(name, str) and name for name in required):
         raise PreflightError("invalid preflight required set")
-    if len(set(required)) != len(required) or not floor <= set(required) or not isinstance(rows, list):
+    if len(set(required)) != len(required) or floor != set(required) or not isinstance(rows, list):
         raise PreflightError("invalid preflight capability inventory")
     indexed = {}
     for row in rows:

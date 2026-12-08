@@ -71,7 +71,7 @@ O contexto nao armazena resultado de gate, findings, veredito, `rejection_id` ne
 
 A derivacao e executavel: `scripts/derive_stage_context.py --stage <numero> --identity <json> --sources <json>` le a matriz abaixo, exige identidade imutavel e fontes obrigatorias (tratando `ou` como alternativa) e emite `READY`, `BLOCK` ou `UNKNOWN` com `write_owner=auditar-issue-read-only`. Identidade congelada divergente, versao de contrato divergente ou fonte ausente reprovam sem escrever outro artefato.
 
-Para retomar a mesma etapa e rota, passar `--resume --resume-checkpoint <checkpoint.json> --resume-checkpoint-sha256 <digest-confiavel>` com o objeto `checkpoint` da ultima derivacao READY, obtido de uma fonte confiavel e preservado antes da interrupcao. Obter o digest de registro confiavel independente do arquivo; nao recalcula-lo da entrada corrente. Nao reconstruir o checkpoint a partir das fontes atuais. Prova ausente retorna UNKNOWN e divergencia material bloqueia. Uma derivacao malsucedida nao substitui o ultimo checkpoint utilizavel. O comparador nao autentica a origem do arquivo.
+Para retomar a mesma etapa e rota, passar `--resume --resume-checkpoint <checkpoint.json> --resume-checkpoint-sha256 <digest-confiavel>` com o objeto `checkpoint` da ultima derivacao READY, obtido de uma fonte confiavel e preservado antes da interrupcao. Obter o digest de registro confiavel independente do arquivo; nao recalcula-lo da entrada corrente. Nao reconstruir o checkpoint a partir das fontes atuais. Prova ausente retorna UNKNOWN e divergencia material bloqueia. Mesmo com os bytes e fontes identicos, sem leitor confiavel instalado a origem fica UNKNOWN. Nao reaproveitar READY, resultados de gates nem parecer. Preservar o arquivo para diagnostico. Evidencia de implementacao autenticada pelo GitHub nao autentica a sessao de auditoria.
 
 Em nova etapa, incluindo a transicao de prepare para finalize, derivar o novo contexto com as fontes e gates proprios, preservando a identidade congelada aplicavel. Nao usar a entrada de nova etapa para retomar a mesma etapa.
 
@@ -96,7 +96,7 @@ Nenhuma etapa pode ser iniciada sem contexto `READY` para a identidade corrente.
 
 ## Retomada e divergencia
 
-Retomar sempre pela etapa indicada em `checkpoint.last_terminal_stage` mais o evento corrente, nunca pela primeira etapa. Divergencia entre contexto derivado e fonte canonica e `BLOCK`: reclassificar identidade, transporte e fingerprints, reconstruir apenas o que for afetado e derivar novamente.
+A retomada so pode usar a etapa indicada em `checkpoint.last_terminal_stage` quando houver origem confiavel. Sem origem verificavel, iniciar outra auditoria pela coleta atual das fontes canonicas, nao por uma etapa posterior sem `--resume`. Divergencia entre contexto derivado e fonte canonica e `BLOCK`: reclassificar identidade, transporte e fingerprints, reconstruir apenas o que for afetado e derivar novamente.
 
 `blocker_bounded=true` nao e etapa propria: e uma politica de custo que reduz as etapas 3 a 5 a colheita estatica barata e controles discriminantes necessarios. A etapa 6 continua obrigatoria e a etapa 7 so emite o parecer com a matriz `declared/reached/passed` quando houver suite abortada.
 

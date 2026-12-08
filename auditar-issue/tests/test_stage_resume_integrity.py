@@ -62,7 +62,7 @@ class ResumeIntegrityTests(unittest.TestCase):
         self.assertEqual(reply.returncode, 0, reply.stderr)
         self.assertEqual(result["status"], "UNKNOWN")
 
-    def test_resume_accepts_same_material_but_rejects_drift(self):
+    def test_identical_resume_stays_unknown_and_material_drift_blocks(self):
         checkpoint, digest = self.frozen()
         for changed in (False, True):
             with self.subTest(changed=changed):
@@ -78,7 +78,11 @@ class ResumeIntegrityTests(unittest.TestCase):
                     digest,
                 )
                 self.assertEqual(reply.returncode, 0, reply.stderr)
-                self.assertEqual(result["status"], "BLOCK" if changed else "READY")
+                self.assertEqual(result["status"], "BLOCK" if changed else "UNKNOWN")
+                self.assertNotIn("material_sources", result["checkpoint"])
+                if not changed:
+                    self.assertEqual(result["reason"], "resume-checkpoint-origin-unverified")
+                    self.assertEqual(result["next_action"], "restart-independent-audit-from-source-collection")
 
     def test_resume_refuses_bytes_that_do_not_match_pinned_digest(self):
         checkpoint, digest = self.frozen()

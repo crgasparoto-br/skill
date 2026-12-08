@@ -62,6 +62,43 @@ def capability_list(value: Any, label: str) -> set[str]:
     return set(value)
 
 
+def planned_visual_validation(stage: str, plan: dict[str, Any]) -> bool:
+    if stage != "specialties" or plan.get("schema_version") != 2:
+        return False
+    if not isinstance(plan.get("stages"), dict):
+        raise PreflightError("canonical plan stages must be an object")
+    if not isinstance(plan.get("required_gates"), list):
+        raise PreflightError("canonical plan must contain required_gates")
+    gates = capability_list(plan["required_gates"], "plan.required_gates")
+    requests = plan.get("domain_requests")
+    if not isinstance(requests, list) or any(
+        not isinstance(item, dict)
+        or any(not isinstance(item.get(key), str) or not item[key] for key in ("skill", "mode", "phase"))
+        or item["phase"] not in ("pre-implementation", "post-implementation")
+        for item in requests
+    ):
+        raise PreflightError("canonical plan domain_requests are missing or malformed")
+    return "visual" in gates or any(
+        item["skill"] == "design-interface"
+        and item["mode"] == "internal-verification"
+        and item["phase"] == "post-implementation"
+        for item in requests
+    )
+
+
+def project_pull_request_scope(identity: dict[str, Any] | None) -> int | None:
+    """A PR number classifies requirements; it does not prove any capability."""
+    identity = identity or {}
+    values = [identity[key] for key in ("pull_request", "pull_request_number")
+              if key in identity and identity[key] is not None]
+    if any(type(value) is not int or value < 1 for value in values) or len(set(values)) > 1:
+        raise PreflightError("invalid or conflicting PR identity")
+    if not values and any(identity.get(key) is not None and identity[key] is not False
+                          for key in ("remote", "ci")):
+        raise PreflightError("remote/CI hint lacks a canonical PR for this route")
+    return values[0] if values else None
+
+
 def derive_required(stage: str, config: dict[str, Any], plan: dict[str, Any] | None,
                     identity: dict[str, Any] | None, adapter: str | None) -> list[str]:
     stages = config.get("stages")
@@ -69,12 +106,13 @@ def derive_required(stage: str, config: dict[str, Any], plan: dict[str, Any] | N
         raise PreflightError(f"stage not declared in capabilities config: {stage}")
     required = capability_list(stages[stage], f"stages.{stage}")
     if plan:
+        if planned_visual_validation(stage, plan):
+            required.add("visual-validation")
         required |= capability_list(plan.get("capabilities"), "plan.capabilities")
         for item in plan.get("stages") or []:
             if isinstance(item, dict) and item.get("stage") in (None, stage):
                 required |= capability_list(item.get("capabilities"), "plan.stages[].capabilities")
-    identity = identity or {}
-    if identity.get("pull_request") or identity.get("remote") or identity.get("ci"):
+    if project_pull_request_scope(identity) is not None:
         required.add("ci-read")
     if adapter:
         if adapter not in ADAPTER_CAPABILITIES:

@@ -163,6 +163,11 @@ def derive(stage: str, identity: dict[str, Any], sources: dict[str, Any],
     elif absent:
         status, reason = "UNKNOWN", "missing-required-source:" + ",".join(absent)
         next_action = "obtain-required-source:" + ",".join(absent)
+    elif resume:
+        # A matching digest and source inventory show integrity, not who
+        # issued the checkpoint. No independently trusted reader is installed.
+        status, reason = "UNKNOWN", "resume-checkpoint-origin-unverified"
+        next_action = "restart-independent-audit-from-source-collection"
     else:
         status, reason = "READY", "audit-identity-and-sources-consistent"
         next_action = action
