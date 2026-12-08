@@ -77,6 +77,33 @@ def valid_sha(value: Any) -> bool:
     return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{40}", value))
 
 
+def resolve_delivery_sources(row, stage, delivery_mode, delivery_phase):
+    groups = row["source_groups"]
+    action = row["action"]
+    if stage == "7":
+        expected_conditional = [[name + " quando " + label] for name, label in (
+            ("controller-audit-report.json", "controller"), ("external-audit.json", "independente")
+        )]
+        if [group for group in groups if " quando " in group[0]] != expected_conditional:
+            raise ContextError("delivery conditional sources differ from the stage contract")
+        groups = [group for group in groups if group not in expected_conditional]
+        if delivery_phase not in DELIVERY_PHASES:
+            raise ContextError("unknown delivery phase")
+        if delivery_phase == "prepare":
+            groups = [group for group in groups if group != ["parecer"]]
+            action = "preparar-parecer-e-envelope-local-sem-entregar"
+        elif delivery_mode in DELIVERY_SOURCES:
+            groups.append([DELIVERY_SOURCES[delivery_mode]])
+    return groups, action
+
+
+def missing_sources(groups, sources, stage, delivery_mode):
+    absent = [group[0] for group in groups if not any(sources.get(name) is not None for name in group)]
+    if stage == "7" and delivery_mode not in DELIVERY_SOURCES:
+        absent.append("delivery-mode")
+    return absent
+
+
 def derive(stage: str, identity: dict[str, Any], sources: dict[str, Any],
            frozen: dict[str, Any] | None, contract_version: str | None,
            delivery_mode: str | None = None,
@@ -100,25 +127,8 @@ def derive(stage: str, identity: dict[str, Any], sources: dict[str, Any],
             reasons.append("identity-diverges:" + ",".join(changed))
     if contract_version and contract_version != declared_version:
         reasons.append("contract-version-diverges")
-    groups = row["source_groups"]
-    action = row["action"]
-    if stage == "7":
-        expected_conditional = [[name + " quando " + label] for name, label in (
-            ("controller-audit-report.json", "controller"), ("external-audit.json", "independente")
-        )]
-        if [group for group in groups if " quando " in group[0]] != expected_conditional:
-            raise ContextError("delivery conditional sources differ from the stage contract")
-        groups = [group for group in groups if group not in expected_conditional]
-        if delivery_phase not in DELIVERY_PHASES:
-            raise ContextError("unknown delivery phase")
-        if delivery_phase == "prepare":
-            groups = [group for group in groups if group != ["parecer"]]
-            action = "preparar-parecer-e-envelope-local-sem-entregar"
-        elif delivery_mode in DELIVERY_SOURCES:
-            groups.append([DELIVERY_SOURCES[delivery_mode]])
-    absent = [group[0] for group in groups if not any(sources.get(name) is not None for name in group)]
-    if stage == "7" and delivery_mode not in DELIVERY_SOURCES:
-        absent.append("delivery-mode")
+    groups, action = resolve_delivery_sources(row, stage, delivery_mode, delivery_phase)
+    absent = missing_sources(groups, sources, stage, delivery_mode)
     if reasons:
         status, reason = "BLOCK", ";".join(reasons)
         next_action = "reclassify-identity-and-refingerprint"
