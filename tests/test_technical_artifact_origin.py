@@ -168,6 +168,8 @@ def test_live_pr_stage_cannot_turn_draft_or_push_into_exact_ready_evidence(monke
         events_read.append(path)
         if path == f"/repos/{REPO}/pulls/{PR}":
             return pr
+        if path == f"/repos/{REPO}/git/commits/{HEAD}":
+            return {"sha": HEAD, "tree": {"sha": "7" * 40}}
         assert path == f"/repos/{REPO}/issues/253"
         return {"number": 253, "body": "Frozen criteria."}
 

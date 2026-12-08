@@ -90,7 +90,10 @@ demais campos de identidade permanecerem os mesmos; a revalidacao passa o
 `base_sha` e `merge_preview_sha` somente quando a rota de proveniencia
 esta ativa e a reconciliacao do preview certificado nomeia o preview que
 o revisor aprovou. A prova registra o fork point em vez da base, de modo
-que permanece estavel entre avancos de base com cadeia inalterada. O
-parecer de sessao continua exigindo controles independentes, e a simples
-equivalencia de merge preview nao altera SHA de HEAD/base nem autoriza
-merge.
+que permanece estavel entre avancos de base com cadeia inalterada. Quando
+o rebase preserva a arvore do material sobre a mesma base, o parecer
+permanece valido: o parecer vincula-se a `tree_sha`, nao ao HEAD; novo
+HEAD exige nova CI e novo handoff, mas nao novo parecer. Mudanca de
+conteudo (nova arvore) invalida o parecer. O parecer de sessao continua
+exigindo controles independentes, e a simples equivalencia de merge
+preview nao altera SHA de HEAD/base nem autoriza merge.

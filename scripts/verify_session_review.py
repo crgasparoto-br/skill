@@ -113,6 +113,20 @@ def content(repo: str, path: str, sha: str) -> tuple[bytes, str]:
     return raw, obj["sha"]
 
 
+def commit_tree_sha(repo: str, head: str) -> str:
+    """Read the authenticated material tree of a HEAD commit.
+
+    The opinion binds to this tree: a rebase that preserves it does not void
+    the review, while any content change produces a new tree and does.
+    """
+    obj = api(f"/repos/{repo}/git/commits/{head}")
+    tree = obj.get("tree") if isinstance(obj, dict) else None
+    require(isinstance(obj, dict) and obj.get("sha") == head
+            and isinstance(tree, dict) and isinstance(tree.get("sha"), str)
+            and SHA.fullmatch(tree["sha"]), "authenticated material tree is missing")
+    return tree["sha"]
+
+
 def target(repo: str, number: int, issue_number: int, policy_raw: bytes, *, pr: dict | None = None) -> tuple[dict, dict]:
     pr = api(f"/repos/{repo}/pulls/{number}") if pr is None else pr
     issue = api(f"/repos/{repo}/issues/{issue_number}")
@@ -125,6 +139,7 @@ def target(repo: str, number: int, issue_number: int, policy_raw: bytes, *, pr: 
     require(refs == {issue_number}, "canonical issue reference missing or ambiguous")
     identity = {"repository": repo, "pull_request": number, "issue": issue_number,
                 "base_ref": pr["base"]["ref"], "base_sha": pr["base"]["sha"], "head_sha": pr["head"]["sha"],
+                "tree_sha": commit_tree_sha(repo, pr["head"]["sha"]),
                 "merge_preview_sha": pr.get("merge_commit_sha"), "issue_sha256": digest(issue["body"].encode()),
                 "policy_sha256": digest(policy_raw)}
     return identity, issue
