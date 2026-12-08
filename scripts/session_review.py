@@ -292,6 +292,34 @@ def verify_implementation_provenance(implementation: dict, packet: dict, policy:
     _verify_declared_provenance(implementation["github"], trusted)
 
 
+def verify_workflow_change(block: object, packet: dict, files: dict[str, str]) -> None:
+    """Bind an explicit workflow-diff review to the exact frozen evidence.
+
+    The operator attests they reviewed the workflow diff: the block names the
+    single changed workflow, the SHA-256 of its new bytes and the SHA-256 of
+    the unified diff as frozen in the packet. The PR must be atomic (the
+    workflow is the only changed file). Any mismatch voids the review.
+    """
+    require(isinstance(block, dict) and set(block) == {"path", "head_sha256", "diff_sha256"},
+            "invalid explicit workflow-change review block")
+    path = block["path"]
+    require(isinstance(path, str) and safe_path(path) and path.startswith(".github/workflows/")
+            and path.endswith(".yml"), "explicit workflow change must name a mandatory workflow")
+    require(isinstance(block["head_sha256"], str) and DIGEST.fullmatch(block["head_sha256"])
+            and isinstance(block["diff_sha256"], str) and DIGEST.fullmatch(block["diff_sha256"]),
+            "explicit workflow-change digests required")
+    require("head/" + path in files, "reviewed workflow is not in the frozen file inventory")
+    require(block["head_sha256"] == digest(files["head/" + path].encode()),
+            "reviewed workflow bytes differ from the frozen evidence")
+    diffs = packet.get("diffs")
+    require(isinstance(diffs, dict) and path in diffs,
+            "reviewed workflow diff is not in the frozen evidence")
+    require(block["diff_sha256"] == digest(diffs[path].encode()),
+            "reviewed workflow diff differs from the frozen evidence")
+    changed = {key.split("/", 1)[1] for key in files}
+    require(changed == {path}, "explicit workflow change requires an atomic workflow-only PR")
+
+
 def verify_review(comment: dict, packet: dict, policy: dict, files: dict[str, str],
                   passed_tests: set[str]) -> dict:
     """All factual inputs are collected independently by the trusted runner.
@@ -307,7 +335,10 @@ def verify_review(comment: dict, packet: dict, policy: dict, files: dict[str, st
     require(isinstance(body, str) and body.startswith(PREFIX), "review marker missing")
     report = strict_json(body[len(PREFIX):])
     require(set(report) == {"schema_version", "identity", "assurance", "acknowledgement", "sessions",
-                           "conclusion", "blocking_findings", "limitations", "requirements"},
+                           "conclusion", "blocking_findings", "limitations", "requirements"}
+            or set(report) == {"schema_version", "identity", "assurance", "acknowledgement", "sessions",
+                              "conclusion", "blocking_findings", "limitations", "requirements",
+                              "workflow_change"},
             "unexpected or missing review fields")
     require(type(report["schema_version"]) is int and report["schema_version"] == 1, "unsupported review version")
     validate_identity(packet["identity"])
@@ -344,6 +375,8 @@ def verify_review(comment: dict, packet: dict, policy: dict, files: dict[str, st
     require(report["blocking_findings"] == [] and report["limitations"] == [],
             "unresolved findings or material limitations")
     verify_requirements(report["requirements"], packet["requirements"], files, passed_tests)
+    if "workflow_change" in report:
+        verify_workflow_change(report["workflow_change"], packet, files)
     created = datetime.fromisoformat(comment["created_at"])
     require(created.tzinfo is not None, "review timestamp requires timezone")
     certified = datetime.fromisoformat(packet["certified_at"])
@@ -352,6 +385,8 @@ def verify_review(comment: dict, packet: dict, policy: dict, files: dict[str, st
                "review_comment_id": comment["id"], "review_body_sha256": digest(body.encode()),
                "artifact_digest": packet["artifact_digest"], "technical_check_ids": packet["technical_check_ids"],
                "third_party_identity_proven": False, "session_separation": "operator-declared"}
+    if "workflow_change" in report:
+        receipt["workflow_change_sha256"] = digest(canonical(report["workflow_change"]))
     if isinstance(implementation, dict):
         receipt["implementation_provenance_type"] = PROVENANCE_TYPE
         receipt["implementation_provenance_sha256"] = digest(canonical(implementation))

@@ -182,11 +182,50 @@ autorizado para a branch default; enquanto uma dessas etapas faltar, o
 comportamento correto e fail-closed. Depois da promocao, a PR de upgrade deve
 ser recertificada para a nova base e aprovada em contexto independente.
 
+## Evolucao explicita de workflow obrigatorio
+
+Um workflow obrigatorio pode evoluir alem da migracao de pin, mas somente por
+PR atomica com diff explicitamente revisado. As tres condicoes sao cumulativas:
+
+1. **Atomicidade.** A PR altera exatamente um workflow obrigatorio e nenhum
+   outro arquivo. Qualquer outro arquivo alterado junto — codigo, teste, doc
+   ou segundo workflow — mantem o bloqueio.
+2. **Parecer explicito.** O parecer de sessao inclui o bloco opcional
+   `workflow_change` com `path`, `head_sha256` (SHA-256 dos bytes novos do
+   workflow) e `diff_sha256` (SHA-256 do diff unificado base para HEAD, como
+   congelado no pacote). O verificador do parecer confere os dois digests
+   contra o pacote autenticado e exige a atomicidade; bloco ausente,
+   divergente ou nao atomico invalida o parecer. A auditoria independente
+   rele o parecer mais recente do operador autorizado, confere a politica de
+   sessao da base confiavel e exige o mesmo bloco antes de aceitar a fonte do
+   workflow.
+3. **Revalidacao pos-merge.** A mudanca so passa a executar depois do merge.
+   Apos o merge em `develop`, os checks devem ser re-executados a partir da
+   nova base (proxima PR ou run manual dos workflows afetados) e conferidos
+   verdes; se falharem, a mudanca e revertida. O merge nao dispensa essa
+   verificacao: o workflow novo so e confiavel depois de provado na base nova.
+
+Na coleta do pacote, ainda nao existe parecer, por isso a diferenca e tolerada
+somente pela atomicidade: o pacote congela o diff para o operador revisar, mas
+o pacote sozinho nao certifica nada. A certificacao exige o bloco no parecer
+(verificador de sessao) e na auditoria independente. PRs para `main` mantem a
+regra estrita — nenhuma excecao de workflow, nem pin nem explicita — e a
+evolucao chega a `main` somente por release autorizado a partir de `develop`.
+O transporte solo (`solo audit attestation`) nao concede a excecao: uma PR de
+workflow continua bloqueada nesse transporte. A excecao nao cria aprovacao,
+nao muda rulesets e nao substitui certificacao nem auditoria independente.
+
 ## Contrato do parecer
 
 Depositar um comentario na PR cujo corpo comece com `SOLVERIT_SESSION_REVIEW_V1`, seguido de quebra de linha e um unico objeto JSON. Nao publicar esse marcador como parte de narrativas ou exemplos operacionais na propria PR.
 
 O JSON usa `schema_version=1`, `identity`, `assurance`, `acknowledgement`, `sessions`, `conclusion`, `blocking_findings`, `limitations` e `requirements`.
+
+O campo opcional `workflow_change` (`path`, `head_sha256`, `diff_sha256`) e
+obrigatorio somente quando a PR altera um workflow obrigatorio: ele declara
+que o operador revisou explicitamente aquele diff, com os digests conferidos
+contra o pacote. Em qualquer outro caso o campo deve estar ausente; bloco
+espurio invalida o parecer.
 
 Copiar `identity` do pacote autenticado: repositorio, PR, issue, base ref/SHA, HEAD, arvore do material (`tree_sha`), merge preview e digests de issue/politica. O parecer vincula-se a arvore do material, nao ao commit HEAD: um rebase que preserve a arvore sobre a mesma base nao invalida o parecer; apenas a CI tecnica e re-executada no novo HEAD, com novo handoff. Qualquer mudanca de conteudo (nova `tree_sha`) ou de base invalida o parecer e exige nova auditoria e novo parecer. `assurance` e `operator-attested-session-review`; `acknowledgement` e `separate-context-declared-not-cryptographically-proven`.
 

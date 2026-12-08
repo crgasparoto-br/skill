@@ -170,7 +170,7 @@ def test_certified_evidence_checks_pretest_event_before_verifier(
     monkeypatch.setenv("GH_TOKEN", "unit-test-only")
     monkeypatch.setattr(runner, "api", read)
     monkeypatch.setattr(verify_independent_pr_audit, "trusted_workflow_check",
-                        lambda *_: True)
+                        lambda *_, **__: True)
     monkeypatch.setattr(verify_independent_pr_audit, "required_checks_green",
                         lambda *_: None)
     monkeypatch.setattr(require_actions_handoff_certificate, "verify",
@@ -462,7 +462,7 @@ def test_native_session_review_uses_real_exact_sha_evidence_without_legacy_certi
     monkeypatch.setattr(runner, "authenticated_preview_reconciliation",
                         lambda *_, **__: {"mode": "exact"})
     monkeypatch.setattr(verify_independent_pr_audit, "trusted_workflow_check",
-                        lambda *_: True)
+                        lambda *_, **__: True)
 
     if attack in {"valid", "oversized-test-index"}:
         metadata, passed = runner.certified_evidence(identity, checks, tmp_path, transport)
