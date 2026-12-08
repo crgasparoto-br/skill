@@ -63,12 +63,13 @@ def execution_plan(**overrides):
 
 def preflight_ready(stage):
     config = json.loads(CAPABILITIES.read_text())
-    required = config["stages"][stage]
+    required = sorted(set(config["stages"][stage]) | {"ci-read", "repository-read", "issue-read"})
     evidence = {"capabilities": {name: {"state": "PASS", "evidence": "observed"} for name in required}}
     with tempfile.TemporaryDirectory() as raw_temp:
         out = Path(raw_temp) / "preflight.json"
         (Path(raw_temp) / "evidence.json").write_text(json.dumps(evidence))
-        completed = subprocess.run([sys.executable, str(ROOT / "scripts/preflight_capabilities.py"), "--stage", stage, "--capabilities", str(CAPABILITIES), "--evidence", str(Path(raw_temp) / "evidence.json"), "--out", str(out)], capture_output=True, text=True, check=False)
+        (Path(raw_temp) / "identity.json").write_text(json.dumps({"pull_request": controller_context()["pull_request"]}))
+        completed = subprocess.run([sys.executable, str(ROOT / "scripts/preflight_capabilities.py"), "--stage", stage, "--capabilities", str(CAPABILITIES), "--identity", str(Path(raw_temp) / "identity.json"), "--adapter", "connector-only", "--evidence", str(Path(raw_temp) / "evidence.json"), "--out", str(out)], capture_output=True, text=True, check=False)
         assert completed.returncode == 0, completed.stdout + completed.stderr
         return json.loads(out.read_text())
 
@@ -79,7 +80,7 @@ class StageRuntimeTests(unittest.TestCase):
             temp = Path(raw_temp)
             (temp / "controller-context.json").write_text(json.dumps(context))
             (temp / "plan.json").write_text(json.dumps(plan))
-            args = [sys.executable, str(CLI), command, "--controller-context", str(temp / "controller-context.json"), "--plan", str(temp / "plan.json"), "--contracts-dir", str(CONTRACTS), "--out", str(temp / "out.json")]
+            args = [sys.executable, str(CLI), command, "--preflight-adapter", "connector-only", "--controller-context", str(temp / "controller-context.json"), "--plan", str(temp / "plan.json"), "--contracts-dir", str(CONTRACTS), "--out", str(temp / "out.json")]
             if stage:
                 args += ["--stage", stage]
             for name, payload in (extra or {}).items():

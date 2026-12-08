@@ -14,6 +14,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from preflight_capabilities import PreflightError, canonical_stage, derive_required, overall
+
 SUPPORTED_SCHEMA_VERSIONS: dict[str, frozenset[int]] = {
     "controller-context": frozenset({1}),
     "execution-plan": frozenset({1, 2}),
@@ -278,29 +280,63 @@ def _interface_reasons(item: dict[str, Any], item_id: str, produced: dict[str, s
     return reasons
 
 
-def capability_block(stage: str, config: dict[str, Any] | None, plan: dict[str, Any], preflight: dict[str, Any] | None) -> dict[str, Any]:
-    stages = (config or {}).get("stages") or {}
-    required = set(stages.get(stage) or ())
-    required |= {item for item in (plan.get("capabilities") or []) if isinstance(item, str)}
-    observed = {row.get("capability"): row for row in (preflight or {}).get("results") or [] if isinstance(row, dict)}
-    results = []
-    for capability in sorted(required):
-        row = observed.get(capability) or {}
-        results.append({
-            "capability": capability,
-            "state": str(row.get("state") or "UNKNOWN"),
-            "evidence": str(row.get("evidence") or ""),
-            "impact": str(row.get("impact") or ""),
-            "fallback": row.get("fallback"),
-            "source": "preflight" if capability in observed else "declared",
-        })
-    if preflight is None:
-        status, source = "UNKNOWN", "declared"
-    else:
-        states = {row["state"] for row in results}
-        status = "BLOCK" if "FAIL" in states else ("UNKNOWN" if "UNKNOWN" in states else str(preflight.get("status") or "UNKNOWN"))
-        source = "preflight"
-    return {"status": status, "source": source, "required": sorted(required), "results": results}
+def _preflight_rows(preflight: dict[str, Any], stage: str, floor: set[str]) -> dict[str, dict[str, Any]]:
+    if type(preflight.get("schema_version")) is not int or preflight["schema_version"] != 1:
+        raise PreflightError("invalid preflight schema")
+    if preflight.get("stage") != stage:
+        raise PreflightError("preflight stage does not match")
+    required, rows = preflight.get("required"), preflight.get("results")
+    if not isinstance(required, list) or not all(isinstance(name, str) and name for name in required):
+        raise PreflightError("invalid preflight required set")
+    if len(set(required)) != len(required) or not floor <= set(required) or not isinstance(rows, list):
+        raise PreflightError("invalid preflight capability inventory")
+    indexed = {}
+    for row in rows:
+        name = row.get("capability") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not name or name in indexed:
+            raise PreflightError("invalid or duplicate preflight row")
+        indexed[name] = row
+    if set(indexed) != set(required):
+        raise PreflightError("preflight rows differ from required inventory")
+    return indexed
+
+
+def _validated_capability(name: str, row: dict[str, Any]) -> dict[str, Any]:
+    state, evidence = row.get("state"), row.get("evidence")
+    if state not in ("PASS", "FAIL", "UNKNOWN") or (state == "PASS" and (
+        not isinstance(evidence, str) or not evidence.strip()
+    )):
+        state = "UNKNOWN"
+    return {
+        "capability": name, "state": state, "evidence": evidence if isinstance(evidence, str) else "",
+        "impact": row.get("impact") or "", "fallback": row.get("fallback"), "source": "preflight",
+    }
+
+
+def _unobserved_capabilities(floor: set[str]) -> list[dict[str, Any]]:
+    return [{"capability": name, "state": "UNKNOWN", "evidence": "", "impact": "",
+             "fallback": None, "source": "declared"} for name in sorted(floor)]
+
+
+def capability_block(stage: str, config: dict[str, Any] | None, plan: dict[str, Any],
+                     preflight: dict[str, Any] | None, *,
+                     identity: dict[str, Any] | None = None,
+                     adapter: str | None = None) -> dict[str, Any]:
+    floor = set()
+    source = "preflight" if preflight is not None else "declared"
+    try:
+        stage = canonical_stage(stage)
+        floor = set(derive_required(stage, config or {}, plan, identity, adapter))
+        if preflight is None:
+            return {"status": "UNKNOWN", "source": source, "required": sorted(floor), "results": _unobserved_capabilities(floor)}
+        rows = _preflight_rows(preflight, stage, floor)
+        results = [_validated_capability(name, rows[name]) for name in sorted(rows)]
+        status = overall(results)
+        if status != "BLOCK" and preflight.get("status") != status:
+            status = "UNKNOWN"
+        return {"status": status, "source": source, "required": sorted(rows), "results": results}
+    except PreflightError:
+        return {"status": "UNKNOWN", "source": source, "required": sorted(floor), "results": _unobserved_capabilities(floor)}
 
 
 def requirements_of(closure: dict[str, Any] | None, stage: str) -> dict[str, Any]:
@@ -322,7 +358,8 @@ def requirements_of(closure: dict[str, Any] | None, stage: str) -> dict[str, Any
 
 
 def build_context(stage: str, context: dict[str, Any], plan: dict[str, Any], extra: dict[str, Any], version: str | None,
-                  capabilities_config: dict[str, Any] | None = None, preflight: dict[str, Any] | None = None) -> dict[str, Any]:
+                  capabilities_config: dict[str, Any] | None = None, preflight: dict[str, Any] | None = None,
+                  adapter: str | None = None) -> dict[str, Any]:
     spec = STAGES[stage]
     reasons = schema_reasons(context, "controller-context") + schema_reasons(plan, "execution-plan")
     for name, payload in extra.items():
@@ -342,7 +379,9 @@ def build_context(stage: str, context: dict[str, Any], plan: dict[str, Any], ext
     if stage == "remote" and checkpoint.get("last_terminal_stage") not in ("gate-final", "remediation"):
         reasons.append("remote-requires-terminal-checkpoint")
     missing = [name for name in spec["sources"] if extra.get(name) is None]
-    capabilities = capability_block(stage, capabilities_config, plan, preflight)
+    # Compute the PR capability floor from the controller/plan, never from the report.
+    scope = {"pull_request": identity_of(context, plan).get("pull_request_number")}
+    capabilities = capability_block(stage, capabilities_config, plan, preflight, identity=scope, adapter=adapter)
     if reasons:
         status = "BLOCK"
         reason = ";".join(reasons)
@@ -351,6 +390,10 @@ def build_context(stage: str, context: dict[str, Any], plan: dict[str, Any], ext
         status = "UNKNOWN"
         reason = "missing-required-source:" + ",".join(missing)
         next_action = "obtain-required-source:" + ",".join(missing)
+    elif stage != "preflight" and preflight is not None and adapter is None and capabilities["status"] != "BLOCK":
+        status = "UNKNOWN"
+        reason = "capability-preflight-adapter-unclassified"
+        next_action = "classify-runtime-adapter-from-preflight:" + stage
     elif stage != "preflight" and capabilities["status"] != "READY":
         status = "UNKNOWN" if capabilities["status"] != "BLOCK" else "BLOCK"
         reason = "capability-preflight-absent" if capabilities["source"] == "declared" else "capability-preflight-" + capabilities["status"].lower()
@@ -565,6 +608,7 @@ def main() -> int:
     derive.add_argument("--saturation")
     derive.add_argument("--handoff")
     derive.add_argument("--capability-preflight")
+    derive.add_argument("--preflight-adapter", choices=("local-git", "connector-only", "artifact-bundle"))
     derive.add_argument("--capabilities-config", default=str(DEFAULT_CAPABILITIES))
     derive.add_argument("--contracts-dir", default=str(Path(__file__).resolve().parents[1] / "contracts"))
     derive.add_argument("--out", required=True)
@@ -577,6 +621,7 @@ def main() -> int:
     result.add_argument("--saturation")
     result.add_argument("--handoff")
     result.add_argument("--capability-preflight")
+    result.add_argument("--preflight-adapter", choices=("local-git", "connector-only", "artifact-bundle"))
     result.add_argument("--capabilities-config", default=str(DEFAULT_CAPABILITIES))
     result.add_argument("--contracts-dir", default=str(Path(__file__).resolve().parents[1] / "contracts"))
     result.add_argument("--out", required=True)
@@ -591,7 +636,7 @@ def main() -> int:
         capabilities_config = load_object(Path(args.capabilities_config)) if args.capabilities_config else None
         version = contract_version(Path(args.contracts_dir))
         stage = resolve_stage(args.stage, context, plan)
-        stage_context = build_context(stage, context, plan, extra, version, capabilities_config, preflight)
+        stage_context = build_context(stage, context, plan, extra, version, capabilities_config, preflight, args.preflight_adapter)
     except Exception as exc:
         print(f"BLOCK: {exc}")
         return 2

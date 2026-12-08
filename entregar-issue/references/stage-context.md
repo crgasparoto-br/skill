@@ -62,7 +62,7 @@ O contexto nao armazena resultado de gate, findings, decisoes de auditoria ou es
 
 ## Derivacao
 
-Executar `scripts/stage_runtime.py derive-context --controller-context <controller-context.json> --plan <execution-plan.json> --capability-preflight <capability-preflight.json> --out <stage-context.json>` com as fontes opcionais da etapa (`--closure`, `--saturation`, `--handoff`). O script:
+Executar `scripts/stage_runtime.py derive-context --controller-context <controller-context.json> --plan <execution-plan.json> --capability-preflight <capability-preflight.json> --preflight-adapter <adaptador-classificado> --out <stage-context.json>` com as fontes opcionais da etapa (`--closure`, `--saturation`, `--handoff`). O script:
 
 1. resolve a etapa pelo argumento, pelo `next_stage` do envelope ou pelo `checkpoint.last_terminal_stage`, nunca pela primeira etapa;
 2. recusa `schema_version` de entrada fora do conjunto suportado (`controller-context` 1; `execution-plan` 1 e 2) e exige que a fase da etapa conste em `execution_order` quando o plano v2 a declara;
@@ -93,6 +93,8 @@ Nenhuma etapa pode ser iniciada sem contexto `READY` para a identidade corrente.
 
 As capacidades exigidas por etapa vem do mapa `stages` de `config/capabilities.json` e sao ampliadas pelo plano (`capabilities` global ou por etapa), pela identidade remota (PR ou CI presente exige `ci-read`) e pelo adaptador efetivo (`local-git`, `connector-only` ou `artifact-bundle`). O preflight nunca reduz o conjunto declarado.
 
+Passe nas duas chamadas o adaptador classificado no preflight unico da invocacao, o mesmo usado para produzir o relatorio. Ele nao vem do relatorio, nem e escolhido por tentativa para obter READY. Sem classificacao, a etapa operacional fica UNKNOWN; o diagnostico nao autoriza escrita. Na retomada com adaptador diferente, reclassifique e produza novo preflight; nao altere identidade ou owner para recuperar um verde.
+
 ## Retomada e divergencia
 
 Retomar sempre pela etapa indicada em `checkpoint.last_terminal_stage` mais o evento corrente, nunca pela primeira etapa. Divergencia entre contexto derivado e artefato canonico e `BLOCK`: reclassificar identidade e fingerprints, reconstruir apenas os artefatos afetados e derivar novamente. Persistir avanco apenas depois da pos-condicao verificada; novo material e observacao ou tentativa nao sao equivalentes.
@@ -101,7 +103,7 @@ Retomar sempre pela etapa indicada em `checkpoint.last_terminal_stage` mais o ev
 
 ## Emissao do resultado
 
-Antes do resultado terminal, executar `scripts/stage_runtime.py emit-result --controller-context <controller-context.json> --plan <execution-plan.json> --closure <requirement-closure.json> --capability-preflight <capability-preflight.json> --out <delivery-result.json>` para produzir a vista compacta com estado (`aprovado-operacionalmente-sem-ressalvas`, `aprovado-internamente-pendente-auditoria-independente` ou `bloqueado-por-impedimento-real`), identidade, requisitos fechados/abertos, work items aplicaveis, resultado, referencias de evidencia, impedimento, proxima acao autorizada, capacidades, dimensoes, arquivos, gates, evidencias, findings agrupados, SHA congelado, estado remoto e proximo gate real.
+Antes do resultado terminal, executar `scripts/stage_runtime.py emit-result --controller-context <controller-context.json> --plan <execution-plan.json> --closure <requirement-closure.json> --capability-preflight <capability-preflight.json> --preflight-adapter <adaptador-classificado> --out <delivery-result.json>` para produzir a vista compacta com estado (`aprovado-operacionalmente-sem-ressalvas`, `aprovado-internamente-pendente-auditoria-independente` ou `bloqueado-por-impedimento-real`), identidade, requisitos fechados/abertos, work items aplicaveis, resultado, referencias de evidencia, impedimento, proxima acao autorizada, capacidades, dimensoes, arquivos, gates, evidencias, findings agrupados, SHA congelado, estado remoto e proximo gate real.
 
 O resultado inclui `diagnostics`, uma entrada por componente (identidade, fechamento, plano, handoff e cada capacidade) com `identity`, `origin`, `result`, `cause`, `evidence`, `scope`, `missing`, `impact`, `next_action`, `frontier`, `hypothesis`, `control`, `cause_status` e `minimal_correction`, preservando observacao parcial sem converter ausencia em sucesso nem hipotese em causa comprovada. O bloco `dimensions` separa capacidade, implementacao, CI material, handoff pronto, parecer independente e integracao autorizada; `independent_review` permanece `PENDING` e `authorized_integration` permanece `NOT_AUTHORIZED` ate a autoridade externa correspondente.
 

@@ -71,6 +71,10 @@ O contexto nao armazena resultado de gate, findings, veredito, `rejection_id` ne
 
 A derivacao e executavel: `scripts/derive_stage_context.py --stage <numero> --identity <json> --sources <json>` le a matriz abaixo, exige identidade imutavel e fontes obrigatorias (tratando `ou` como alternativa) e emite `READY`, `BLOCK` ou `UNKNOWN` com `write_owner=auditar-issue-read-only`. Identidade congelada divergente, versao de contrato divergente ou fonte ausente reprovam sem escrever outro artefato.
 
+Para retomar a mesma etapa e rota, passar `--resume --resume-checkpoint <checkpoint.json> --resume-checkpoint-sha256 <digest-confiavel>` com o objeto `checkpoint` da ultima derivacao READY, obtido de uma fonte confiavel e preservado antes da interrupcao. Obter o digest de registro confiavel independente do arquivo; nao recalcula-lo da entrada corrente. Nao reconstruir o checkpoint a partir das fontes atuais. Prova ausente retorna UNKNOWN e divergencia material bloqueia. Uma derivacao malsucedida nao substitui o ultimo checkpoint utilizavel. O comparador nao autentica a origem do arquivo.
+
+Em nova etapa, incluindo a transicao de prepare para finalize, derivar o novo contexto com as fontes e gates proprios, preservando a identidade congelada aplicavel. Nao usar a entrada de nova etapa para retomar a mesma etapa.
+
 Na etapa 7, informar `--delivery-mode controller|independent` a partir da rota ja classificada pelo contrato. Somente o envelope da rota escolhida e obrigatorio, pelo nome literal do arquivo; modo ausente fica `UNKNOWN`. O argumento nao classifica a rota nem concede autoridade.
 
 A etapa 7 tem duas verificacoes: `--delivery-phase prepare` exige identidade reconsultada e o validador, permite apenas preparar parecer e envelope locais; `--delivery-phase finalize` (padrao) exige tambem parecer e envelope da rota antes de entregar. Nao entregar, publicar ou aprovar workflow com a prontidao de preparacao.

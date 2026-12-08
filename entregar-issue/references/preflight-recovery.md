@@ -82,6 +82,10 @@ Toda escrita material e tratada como possivelmente aplicada quando a resposta fo
 
 Executar `scripts/reconcile_write.py --operation <commit|comment|pull-request|blob|terminal> --expected <estado.json> --observed <leitura.json>` sobre o estado esperado e a nova leitura remota. Reconciliacao encontrada (`applied`) significa sucesso, nao repeticao. Reconciliacao ausente depois do deadline (`not-applied`) permite uma nova tentativa elegivel. Estado ambiguo apos reconciliacao (`ambiguous`) e `BLOCK`, sem retry.
 
+A confirmacao de commit exige repositorio, referencia remota, SHA do head e SHA da arvore nos dois lados. A de PR exige repositorio base, numero inteiro, referencia e SHA da base, repositorio de origem, referencia e SHA do head. A leitura precisa ser autenticada. Nao preencher expectativa ausente com a leitura. Criacao sem numero conhecido permanece ambigua ate prova autenticada que vincule a operacao ao alvo.
+
+Nestas duas operacoes o comparador nao declara ausencia a partir de divergencia, leitura incompleta ou mudanca concorrente. Qualquer via de nova tentativa exige primeiro prova autorizada de nao aplicacao e validacao de owner, idempotencia, prazo e orcamento; este CLI nao emite essa prova.
+
 ## Diagnostico por componente
 
 Registrar no relatorio da etapa uma entrada por componente que falhou, com os campos `identity`, `origin`, `result`, `cause`, `evidence`, `scope`, `missing`, `impact`, `next_action`, `frontier`, `hypothesis`, `control`, `cause_status` e `minimal_correction`, preservando observacao parcial de coleta. `scripts/stage_runtime.py emit-result` preenche a entrada `plan` a partir da validacao de work items. Componentes e evidencias objetivas:

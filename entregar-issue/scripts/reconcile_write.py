@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -42,15 +43,44 @@ def compare(expected: dict[str, Any], observed: dict[str, Any], fields: tuple[st
     return "not-applied"
 
 
+STRICT_FIELDS = {
+    "commit": ("repository", "ref", "head_sha", "tree_sha"),
+    "pull-request": ("repository", "pull_request_number", "base_ref", "base_sha",
+                     "head_repository", "head_ref", "head_sha"),
+}
+
+
+def strict_match(payload: dict[str, Any], fields: tuple[str, ...]) -> bool:
+    for field in fields:
+        value = payload.get(field)
+        if field == "pull_request_number":
+            if type(value) is not int or value < 1:
+                return False
+        elif field.endswith("_sha"):
+            if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{40}", value):
+                return False
+        elif not isinstance(value, str) or not value or value != value.strip():
+            return False
+    return True
+
+
+def compare_strict(expected, observed, fields):
+    # A different object (including a concurrent update) is not proof of absence.
+    # Leave retry blocked until trusted read-back can attest non-application.
+    if not strict_match(expected, fields) or not strict_match(observed, fields):
+        return "ambiguous"
+    return "applied" if all(expected[field] == observed[field] for field in fields) else "ambiguous"
+
+
 def reconcile(operation: str, expected: dict[str, Any], observed: dict[str, Any]) -> dict[str, Any]:
     fields = {
-        "commit": ("head_sha", "tree_sha"),
         "comment": ("marker", "fingerprint"),
-        "pull-request": ("head_ref", "head_sha"),
         "blob": ("digest",),
         "terminal": ("published_handoff_head_sha", "current_head_sha"),
-    }[operation]
-    status = compare(expected, observed, fields)
+    }
+    fields = STRICT_FIELDS[operation] if operation in STRICT_FIELDS else fields[operation]
+    comparator = compare_strict if operation in STRICT_FIELDS else compare
+    status = comparator(expected, observed, fields)
     action = {
         "applied": "confirm-success",
         "not-applied": "retry-eligible",
