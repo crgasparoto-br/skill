@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import difflib
 import hashlib
 import json
 import os
@@ -172,9 +173,143 @@ def _approved_pin_only_migration(
     return False
 
 
+def workflow_diff_digest(base_bytes: bytes, head_bytes: bytes, workflow: str) -> str:
+    """Digest the unified diff exactly as the neutral packet freezes it.
+
+    The packet builder (`verify_session_review.freeze_files`) diffs the decoded
+    base and head texts with `fromfile="base/<path>"` and `tofile="head/<path>"`;
+    the digest must reproduce that byte stream, or a review attesting a
+    different diff would pass.
+    """
+    try:
+        before_text = base_bytes.decode("utf-8")
+        after_text = head_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("workflow source is not valid UTF-8 text") from exc
+    diff = "".join(difflib.unified_diff(
+        before_text.splitlines(keepends=True),
+        after_text.splitlines(keepends=True),
+        fromfile="base/" + workflow, tofile="head/" + workflow))
+    return hashlib.sha256(diff.encode("utf-8"), usedforsecurity=False).hexdigest()
+
+
+def pr_changes_only_workflow(repo: str, number: int, workflow: str, token: str) -> bool:
+    """Atomicity: the PR must change exactly the one mandatory workflow."""
+    files = page_all(repo, f"pulls/{number}/files", token)
+    names = {item.get("filename") for item in files if isinstance(item, dict)}
+    return names == {workflow}
+
+
+def approved_explicit_workflow_change(
+        repo: str, number: int, workflow: str, token: str,
+        base_bytes: bytes, head_bytes: bytes, review_workflow_change: object) -> bool:
+    """Accept a workflow change only when an operator explicitly reviewed its diff.
+
+    The review block binds the exact new bytes (`head_sha256`) and the exact
+    unified diff (`diff_sha256`) of the changed workflow, and the PR must be
+    atomic: the workflow is its only changed file. A block naming another
+    path, stale digests, or a non-atomic PR does not authorize the change.
+    """
+    if (type(number) is not int or number <= 0
+            or not isinstance(review_workflow_change, dict)
+            or set(review_workflow_change) != {"path", "head_sha256", "diff_sha256"}):
+        return False
+    if review_workflow_change["path"] != workflow:
+        return False
+    head_digest = review_workflow_change["head_sha256"]
+    diff_digest = review_workflow_change["diff_sha256"]
+    if (not isinstance(head_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", head_digest)
+            or not isinstance(diff_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", diff_digest)):
+        return False
+    if hashlib.sha256(head_bytes, usedforsecurity=False).hexdigest() != head_digest:
+        return False
+    if workflow_diff_digest(base_bytes, head_bytes, workflow) != diff_digest:
+        return False
+    return pr_changes_only_workflow(repo, number, workflow, token)
+
+
+SESSION_REVIEW_POLICY_PATH = ".github/session-review-policy.json"
+SESSION_REVIEW_POLICY_FILE = Path(__file__).resolve().parents[1] / SESSION_REVIEW_POLICY_PATH
+SESSION_REVIEW_PREFIX = "SOLVERIT_SESSION_REVIEW_V1\n"
+
+
+def latest_operator_workflow_change(repo: str, number: int, base_sha: str, token: str) -> dict | None:
+    """Read the latest unedited operator review's explicit workflow-change block.
+
+    Mirrors `session_review.latest_review` for this one purpose: the author
+    must be on the session-review policy allowlist (the local policy file
+    must match the authenticated base policy), the comment must be the latest
+    operator-attested review and unedited. Identity/head binding of the review
+    is enforced by the session-review verifier, not here: the block's digests
+    already bind the exact workflow bytes under review.
+    """
+    try:
+        if SESSION_REVIEW_POLICY_FILE.is_symlink():
+            return None
+        local_policy = SESSION_REVIEW_POLICY_FILE.read_bytes()
+        remote_policy = github(
+            f"/repos/{repo}/contents/{SESSION_REVIEW_POLICY_PATH}?ref={base_sha}", token)
+        if _authenticated_blob_bytes(remote_policy) != local_policy:
+            return None
+        policy = json.loads(local_policy, object_pairs_hook=_unique_json_fields)
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    if (not isinstance(policy, dict) or policy.get("schema_version") != 1
+            or policy.get("mode") != "enabled"
+            or not isinstance(policy.get("operators"), list) or not policy["operators"]):
+        return None
+    operators = policy["operators"]
+    if any(not isinstance(user, dict) or set(user) != {"id", "login"}
+           or type(user["id"]) is not int or user["id"] <= 0
+           or not isinstance(user["login"], str)
+           or not re.fullmatch(r"[A-Za-z0-9-]+", user["login"])
+           for user in operators):
+        return None
+
+    def allowed(comment: dict) -> bool:
+        user = comment.get("user") or {}
+        return user.get("type") != "Bot" and any(
+            user.get("id") == item["id"]
+            and str(user.get("login", "")).casefold() == item["login"].casefold()
+            for item in operators)
+
+    try:
+        comments = page_all(repo, f"issues/{number}/comments", token)
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    candidates = [c for c in comments if isinstance(c, dict) and allowed(c)
+                  and isinstance(c.get("body"), str) and c["body"].startswith(SESSION_REVIEW_PREFIX)]
+    if not candidates:
+        return None
+    selected = max(candidates, key=lambda c: c["id"])
+    if selected.get("created_at") != selected.get("updated_at"):
+        return None
+    try:
+        report = json.loads(selected["body"][len(SESSION_REVIEW_PREFIX):],
+                            object_pairs_hook=_unique_json_fields)
+    except (ValueError, TypeError):
+        return None
+    block = report.get("workflow_change") if isinstance(report, dict) else None
+    return block if isinstance(block, dict) else None
+
+
 def verify_trusted_workflow_source(
-        repo: str, workflow: str, base_sha: str, head: str, token: str, *, allow_pin_migration: bool = True) -> None:
-    """Reject a PR-altered workflow even when Actions reports the official path."""
+        repo: str, workflow: str, base_sha: str, head: str, token: str, *,
+        allow_pin_migration: bool = True, review_workflow_change: object = None,
+        allow_atomic_workflow_change: bool = False, pr_number: int | None = None) -> None:
+    """Reject a PR-altered workflow even when Actions reports the official path.
+
+    Two narrow exceptions exist beyond an unchanged workflow:
+
+    - a preauthorized pin-only migration declared in the trusted base policy;
+    - an explicitly reviewed workflow change (P3): the PR is atomic (only
+      this workflow changes) and the operator's session review carries a
+      `workflow_change` block binding the exact new bytes and diff. At packet
+      build time no review can exist yet, so `allow_atomic_workflow_change`
+      permits the difference on atomicity alone; the packet is evidence, not
+      certification, and the verify and audit steps still require the block.
+      Main-targeted PRs keep the strict rule: no exception is granted there.
+    """
     source = [
         github(f"/repos/{repo}/contents/{workflow}?ref={ref}", token)
         for ref in (base_sha, head)
@@ -207,8 +342,21 @@ def verify_trusted_workflow_source(
         raise ValueError(
             f"required workflow differs from trusted base: {workflow} ({exc})"
         ) from exc
-    if not allowed:
-        raise ValueError(f"required workflow differs from trusted base: {workflow}")
+    if allowed:
+        return
+    try:
+        if (allow_atomic_workflow_change and pr_number is not None
+                and pr_changes_only_workflow(repo, pr_number, workflow, token)):
+            return
+        block = review_workflow_change() if callable(review_workflow_change) else review_workflow_change
+        if block is not None and approved_explicit_workflow_change(
+                repo, pr_number, workflow, token, base_bytes, head_bytes, block):
+            return
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise ValueError(
+            f"required workflow differs from trusted base: {workflow} ({exc})"
+        ) from exc
+    raise ValueError(f"required workflow differs from trusted base: {workflow}")
 
 
 def official_job_matches(
@@ -242,7 +390,9 @@ def official_job_matches(
 
 
 def trusted_workflow_check(repo: str, number: int, name: str, check: dict,
-                           head: str, base_sha: str, token: str) -> bool:
+                           head: str, base_sha: str, token: str, *,
+                           review_workflow_change: object = None,
+                           allow_atomic_workflow_change: bool = False) -> bool:
     """Authenticate the job and pin its workflow source to the trusted base."""
     details = check.get("details_url")
     if not isinstance(details, str):
@@ -271,15 +421,23 @@ def trusted_workflow_check(repo: str, number: int, name: str, check: dict,
 
     # A workflow reported by the Actions app can still have untrusted code.
     if name == MAIN_NATIVE_EVIDENCE:
+        # Main keeps the strict rule: workflow changes land via develop first.
         verify_trusted_workflow_source(
             repo, EXPECTED_WORKFLOWS[name], base_sha, head, token, allow_pin_migration=False)
     else:
-        verify_trusted_workflow_source(repo, EXPECTED_WORKFLOWS[name], base_sha, head, token)
+        verify_trusted_workflow_source(
+            repo, EXPECTED_WORKFLOWS[name], base_sha, head, token,
+            review_workflow_change=review_workflow_change,
+            allow_atomic_workflow_change=allow_atomic_workflow_change,
+            pr_number=number)
     if name in {HANDOFF, NATIVE_EVIDENCE}:
         # GitHub reports the caller path even if its reusable workflow is
         # modified by the candidate. Authenticate both executable layers.
         verify_trusted_workflow_source(
-            repo, ".github/workflows/reusable-handoff.yml", base_sha, head, token)
+            repo, ".github/workflows/reusable-handoff.yml", base_sha, head, token,
+            review_workflow_change=review_workflow_change,
+            allow_atomic_workflow_change=allow_atomic_workflow_change,
+            pr_number=number)
 
     # A failed official job must remain eligible for recency selection; filtering
     # by success here would let an older green run hide a newer red run.
@@ -419,7 +577,9 @@ def run(repo: str, number: int, base: str, base_sha: str, token: str) -> str:
         pr, reviews, commits, checks, base,
         lambda reviewer: is_authorized_reviewer(repo, reviewer, token),
         lambda name, check: trusted_workflow_check(
-            repo, number, name, check, head, base_sha, token),
+            repo, number, name, check, head, base_sha, token,
+            review_workflow_change=lambda: latest_operator_workflow_change(
+                repo, number, base_sha, token)),
     )
     current = github(f"/repos/{repo}/pulls/{number}", token)
     if (current.get("head", {}).get("sha") != head
@@ -435,7 +595,9 @@ def run(repo: str, number: int, base: str, base_sha: str, token: str) -> str:
         current, latest_reviews_snapshot, commits, latest_checks, base,
         lambda reviewer: is_authorized_reviewer(repo, reviewer, token),
         lambda name, check: trusted_workflow_check(
-            repo, number, name, check, head, base_sha, token),
+            repo, number, name, check, head, base_sha, token,
+            review_workflow_change=lambda: latest_operator_workflow_change(
+                repo, number, base_sha, token)),
     )
     if current_approval != approval:
         raise ValueError("independent approval changed while validating")

@@ -231,7 +231,7 @@ def test_pr_head_change_after_approval_rejected(monkeypatch):
             return {"permission": "write"}
         raise AssertionError(path)
     monkeypatch.setattr(gate, "github", github)
-    monkeypatch.setattr(gate, "trusted_workflow_check", lambda *args: True)
+    monkeypatch.setattr(gate, "trusted_workflow_check", lambda *args, **kwargs: True)
     with pytest.raises(ValueError, match="PR HEAD or trusted base SHA changed"):
         gate.run("org/repo", 3, "develop", BASE_SHA, "token")
 
@@ -322,7 +322,7 @@ def test_trusted_base_sha_drift_is_rejected(monkeypatch, phase):
         raise AssertionError(path)
 
     monkeypatch.setattr(gate, "github", github)
-    monkeypatch.setattr(gate, "trusted_workflow_check", lambda *args: True)
+    monkeypatch.setattr(gate, "trusted_workflow_check", lambda *args, **kwargs: True)
     with pytest.raises(ValueError, match=r"trusted .*base SHA changed"):
         gate.run("org/repo", 3, "develop", BASE_SHA, "token")
 
@@ -652,7 +652,7 @@ def test_recheck_rejects_midflight_review_or_ci_drift(monkeypatch, drift):
         raise AssertionError(path)
 
     monkeypatch.setattr(gate, "github", github)
-    monkeypatch.setattr(gate, "trusted_workflow_check", lambda *args: True)
+    monkeypatch.setattr(gate, "trusted_workflow_check", lambda *args, **kwargs: True)
     with pytest.raises(ValueError):
         gate.run("org/repo", 3, "develop", BASE_SHA, "token")
     assert seen["reviews"] == 2
@@ -678,7 +678,7 @@ def test_stable_live_review_recheck_can_approve(monkeypatch):
         raise AssertionError(path)
 
     monkeypatch.setattr(gate, "github", github)
-    monkeypatch.setattr(gate, "trusted_workflow_check", lambda *args: True)
+    monkeypatch.setattr(gate, "trusted_workflow_check", lambda *args, **kwargs: True)
     assert "pullrequestreview-1" in gate.run(
         "org/repo", 3, "develop", BASE_SHA, "token")
     assert seen["reviews"] == 2
@@ -721,3 +721,170 @@ def test_certification_job_requires_unmodified_reusable_workflow(
     else:
         with pytest.raises(ValueError, match="differs from trusted base"):
             gate.trusted_workflow_check("org/repo", 3, name, check, HEAD, BASE_SHA, "token")
+
+
+# --- Explicitly reviewed workflow change (P3, L4) ---
+
+WORKFLOW_PATH = ".github/workflows/validate.yml"
+WORKFLOW_BASE = b"name: Validate skills\njobs:\n  validate:\n    steps:\n      - run: make validate\n"
+WORKFLOW_HEAD = (b"name: Validate skills\njobs:\n  validate:\n    steps:\n      - run: make validate\n"
+                 b"      - run: make validate-docs\n")
+
+
+def _explicit_change_fixture(monkeypatch, *, files=None):
+    _, _, response = _approved_upgrade_fixture(monkeypatch)
+    response[f"/repos/org/repo/contents/{WORKFLOW_PATH}?ref={BASE_SHA}"] = _contents_blob(WORKFLOW_BASE)
+    response[f"/repos/org/repo/contents/{WORKFLOW_PATH}?ref={HEAD}"] = _contents_blob(WORKFLOW_HEAD)
+    response["/repos/org/repo/pulls/3/files?per_page=100&page=1"] = (
+        [{"filename": name} for name in (files or [WORKFLOW_PATH])])
+    monkeypatch.setattr(gate, "github", lambda path, token: response[path])
+    return {"path": WORKFLOW_PATH,
+            "head_sha256": hashlib.sha256(WORKFLOW_HEAD).hexdigest(),
+            "diff_sha256": gate.workflow_diff_digest(WORKFLOW_BASE, WORKFLOW_HEAD, WORKFLOW_PATH)}, response
+
+
+def test_explicit_workflow_change_passes_trusted_source(monkeypatch):
+    block, _ = _explicit_change_fixture(monkeypatch)
+    assert gate.verify_trusted_workflow_source(
+        "org/repo", WORKFLOW_PATH, BASE_SHA, HEAD, "token",
+        review_workflow_change=block, pr_number=3) is None
+
+
+def test_explicit_workflow_change_requires_atomic_pr(monkeypatch):
+    block, _ = _explicit_change_fixture(monkeypatch, files=[WORKFLOW_PATH, "scripts/other.py"])
+    with pytest.raises(ValueError, match="differs from trusted base"):
+        gate.verify_trusted_workflow_source(
+            "org/repo", WORKFLOW_PATH, BASE_SHA, HEAD, "token",
+            review_workflow_change=block, pr_number=3)
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda block: block.update(head_sha256="0" * 64),
+    lambda block: block.update(diff_sha256="0" * 64),
+    lambda block: block.update(path=".github/workflows/other.yml"),
+    lambda block: block.update(path="scripts/validate.py"),
+    lambda block: block.pop("diff_sha256"),
+    lambda block: block.update(extra="nope"),
+])
+def test_explicit_workflow_change_rejects_stale_or_foreign_block(monkeypatch, mutation):
+    block, _ = _explicit_change_fixture(monkeypatch)
+    mutation(block)
+    with pytest.raises(ValueError, match="differs from trusted base"):
+        gate.verify_trusted_workflow_source(
+            "org/repo", WORKFLOW_PATH, BASE_SHA, HEAD, "token",
+            review_workflow_change=block, pr_number=3)
+
+
+def test_explicit_workflow_change_requires_review_block(monkeypatch):
+    _explicit_change_fixture(monkeypatch)
+    with pytest.raises(ValueError, match="differs from trusted base"):
+        gate.verify_trusted_workflow_source(
+            "org/repo", WORKFLOW_PATH, BASE_SHA, HEAD, "token", pr_number=3)
+
+
+def test_explicit_workflow_change_is_denied_for_main(monkeypatch):
+    block, _ = _explicit_change_fixture(monkeypatch)
+    with pytest.raises(ValueError, match="differs from trusted base"):
+        gate.verify_trusted_workflow_source(
+            "org/repo", WORKFLOW_PATH, BASE_SHA, HEAD, "token",
+            allow_pin_migration=False, review_workflow_change=block, pr_number=3)
+
+
+def test_atomic_workflow_change_builds_packet_without_review(monkeypatch):
+    # Packet build runs before any review can exist: atomicity alone lets the
+    # packet freeze the diff for the operator to review.
+    _explicit_change_fixture(monkeypatch)
+    assert gate.verify_trusted_workflow_source(
+        "org/repo", WORKFLOW_PATH, BASE_SHA, HEAD, "token",
+        allow_atomic_workflow_change=True, pr_number=3) is None
+
+
+def test_atomic_build_exception_still_requires_atomic_pr(monkeypatch):
+    _explicit_change_fixture(monkeypatch, files=[WORKFLOW_PATH, "scripts/other.py"])
+    with pytest.raises(ValueError, match="differs from trusted base"):
+        gate.verify_trusted_workflow_source(
+            "org/repo", WORKFLOW_PATH, BASE_SHA, HEAD, "token",
+            allow_atomic_workflow_change=True, pr_number=3)
+
+
+def test_workflow_diff_digest_matches_frozen_packet_diff():
+    import difflib
+    expected = "".join(difflib.unified_diff(
+        WORKFLOW_BASE.decode().splitlines(keepends=True),
+        WORKFLOW_HEAD.decode().splitlines(keepends=True),
+        fromfile="base/" + WORKFLOW_PATH, tofile="head/" + WORKFLOW_PATH))
+    assert gate.workflow_diff_digest(WORKFLOW_BASE, WORKFLOW_HEAD, WORKFLOW_PATH) == (
+        hashlib.sha256(expected.encode()).hexdigest())
+    assert gate.workflow_diff_digest(WORKFLOW_BASE, WORKFLOW_BASE, WORKFLOW_PATH) == (
+        hashlib.sha256(b"").hexdigest())
+
+
+def _operator_policy(tmp_path):
+    policy = {"schema_version": 1, "mode": "enabled", "assurance": "operator-attested-session-review",
+              "acknowledgement": "separate-context-declared-not-cryptographically-proven",
+              "operators": [{"id": 123, "login": "owner"}]}
+    path = tmp_path / "session-review-policy.json"
+    path.write_bytes(json.dumps(policy).encode())
+    return path, json.dumps(policy).encode()
+
+
+def _review_comment(block, *, user=None, updated="2026-10-26T11:00:00Z"):
+    report = {"schema_version": 1, "workflow_change": block}
+    return {"id": 20, "user": user or {"id": 123, "login": "owner", "type": "User"},
+            "created_at": "2026-10-26T11:00:00Z", "updated_at": updated,
+            "body": "SOLVERIT_SESSION_REVIEW_V1\n" + json.dumps(report)}
+
+
+def _operator_change_fixture(monkeypatch, tmp_path, *, comments, policy_bytes=None):
+    policy_path, default_bytes = _operator_policy(tmp_path)
+    policy_bytes = default_bytes if policy_bytes is None else policy_bytes
+    monkeypatch.setattr(gate, "SESSION_REVIEW_POLICY_FILE", policy_path)
+    response = {
+        f"/repos/org/repo/contents/{gate.SESSION_REVIEW_POLICY_PATH}?ref={BASE_SHA}":
+            _contents_blob(policy_bytes),
+        "/repos/org/repo/issues/3/comments?per_page=100&page=1": comments,
+    }
+    monkeypatch.setattr(gate, "github", lambda path, token: response[path])
+    return {"path": WORKFLOW_PATH,
+            "head_sha256": hashlib.sha256(WORKFLOW_HEAD).hexdigest(),
+            "diff_sha256": gate.workflow_diff_digest(WORKFLOW_BASE, WORKFLOW_HEAD, WORKFLOW_PATH)}
+
+
+def test_latest_operator_workflow_change_returns_review_block(monkeypatch, tmp_path):
+    block = {"path": WORKFLOW_PATH,
+             "head_sha256": hashlib.sha256(WORKFLOW_HEAD).hexdigest(),
+             "diff_sha256": gate.workflow_diff_digest(WORKFLOW_BASE, WORKFLOW_HEAD, WORKFLOW_PATH)}
+    _operator_change_fixture(monkeypatch, tmp_path, comments=[_review_comment(block)])
+    assert gate.latest_operator_workflow_change("org/repo", 3, BASE_SHA, "token") == block
+
+
+@pytest.mark.parametrize("change", [
+    lambda comments: comments.__setitem__(0, _review_comment(
+        {"path": WORKFLOW_PATH, "head_sha256": "a" * 64, "diff_sha256": "b" * 64},
+        updated="2026-10-26T12:00:00Z")),
+    lambda comments: comments.__setitem__(0, _review_comment(
+        {"path": WORKFLOW_PATH, "head_sha256": "a" * 64, "diff_sha256": "b" * 64},
+        user={"id": 999, "login": "stranger", "type": "User"})),
+    lambda comments: comments.clear(),
+    lambda comments: comments.__setitem__(0, _review_comment(None)),
+])
+def test_latest_operator_workflow_change_rejects_untrusted_review(monkeypatch, tmp_path, change):
+    comments = [_review_comment(
+        {"path": WORKFLOW_PATH, "head_sha256": "a" * 64, "diff_sha256": "b" * 64})]
+    change(comments)
+    _operator_change_fixture(monkeypatch, tmp_path, comments=comments)
+    assert gate.latest_operator_workflow_change("org/repo", 3, BASE_SHA, "token") is None
+
+
+def test_latest_operator_workflow_change_rejects_policy_drift(monkeypatch, tmp_path):
+    policy_path, _ = _operator_policy(tmp_path)
+    drifted = json.dumps({"schema_version": 1, "mode": "disabled", "operators": []}).encode()
+    monkeypatch.setattr(gate, "SESSION_REVIEW_POLICY_FILE", policy_path)
+    response = {
+        f"/repos/org/repo/contents/{gate.SESSION_REVIEW_POLICY_PATH}?ref={BASE_SHA}":
+            _contents_blob(drifted),
+        "/repos/org/repo/issues/3/comments?per_page=100&page=1": [
+            _review_comment({"path": WORKFLOW_PATH, "head_sha256": "a" * 64, "diff_sha256": "b" * 64})],
+    }
+    monkeypatch.setattr(gate, "github", lambda path, token: response[path])
+    assert gate.latest_operator_workflow_change("org/repo", 3, BASE_SHA, "token") is None
