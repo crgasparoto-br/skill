@@ -24,6 +24,7 @@ PREVIEW = "c" * 40
 def sample(base_ref="develop"):
     identity = {"repository": REPO, "pull_request": 10, "issue": 9,
                 "base_ref": base_ref, "base_sha": BASE, "head_sha": HEAD,
+                "tree_sha": "7" * 40,
                 "merge_preview_sha": PREVIEW, "issue_sha256": "e" * 64}
     pr = {"number": 10, "state": "open", "draft": False,
           "title": "Trusted packet fix", "body": "Refs #9", "merge_commit_sha": PREVIEW,
@@ -252,7 +253,7 @@ def test_implementation_chain_requires_git_authenticated_linear_material_history
     rows = [{"sha": first}, {"sha": last}]
     objects = {
         first: {"sha": first, "parents": [{"sha": BASE}]},
-        last: {"sha": last, "parents": [{"sha": first}]},
+        last: {"sha": last, "parents": [{"sha": first}], "tree": {"sha": "7" * 40}},
     }
     if mutation == "missing-commit":
         rows.pop(0)
@@ -277,6 +278,7 @@ def test_implementation_chain_requires_git_authenticated_linear_material_history
         result = runner.authenticated_implementation_provenance(identity, metadata)
         assert result["commits"] == [first, last]
         assert result["head_sha"] == HEAD
+        assert result["tree_sha"] == "7" * 40
         assert result["handoff"]["artifact_id"] == 42
     else:
         with pytest.raises(ValueError):
@@ -293,9 +295,9 @@ def test_promoted_trusted_base_requires_rebased_material_commits_and_new_handoff
     new_rows = [{"sha": new_first}, {"sha": new_head}]
     objects = {
         old_first: {"sha": old_first, "parents": [{"sha": old_base}]},
-        old_head: {"sha": old_head, "parents": [{"sha": old_first}]},
+        old_head: {"sha": old_head, "parents": [{"sha": old_first}], "tree": {"sha": "5" * 40}},
         new_first: {"sha": new_first, "parents": [{"sha": new_base}]},
-        new_head: {"sha": new_head, "parents": [{"sha": new_first}]},
+        new_head: {"sha": new_head, "parents": [{"sha": new_first}], "tree": {"sha": "6" * 40}},
     }
     rows = [old_rows]
     monkeypatch.setattr(runner, "pages", lambda *_: copy.deepcopy(rows[0]))
@@ -303,6 +305,7 @@ def test_promoted_trusted_base_requires_rebased_material_commits_and_new_handoff
         runner, "api", lambda path, **_: copy.deepcopy(objects[path.rsplit("/", 1)[-1]])
     )
     metadata = {"artifact_id": 42, "artifact_digest": "sha256:" + "d" * 64}
+    identity["tree_sha"] = "5" * 40
     old_proof = runner.authenticated_implementation_provenance(identity, metadata)
 
     # Promotion changes the protected base, but old material objects stay
@@ -315,11 +318,13 @@ def test_promoted_trusted_base_requires_rebased_material_commits_and_new_handoff
     # exact-head certificate. Old provenance cannot be relabeled.
     rows[0] = new_rows
     identity["head_sha"] = new_head
+    identity["tree_sha"] = "6" * 40
     new_metadata = {"artifact_id": 43, "artifact_digest": "sha256:" + "e" * 64}
     refreshed = runner.authenticated_implementation_provenance(identity, new_metadata)
     assert refreshed["commits"] == [new_first, new_head]
     assert refreshed["provenance_base_sha"] == new_base
     assert refreshed["head_sha"] == new_head
+    assert refreshed["tree_sha"] == "6" * 40
     assert refreshed["handoff"]["artifact_id"] == 43
     assert refreshed != old_proof
 

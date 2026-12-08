@@ -689,6 +689,7 @@ class ReviewBackend:
         self.policy_path.write_bytes(runner.canonical(self.policy))
         self.packet["identity"].update(issue_sha256=runner.digest(self.issue["body"].encode()),
                                      policy_sha256=runner.digest(self.policy_path.read_bytes()))
+        self.tree_sha = self.packet["identity"]["tree_sha"]
         self.report["identity"] = copy.deepcopy(self.packet["identity"])
         comment["body"] = runner.PREFIX + json.dumps(self.report)
         comment["url"] = "https://example.org/repos/owner/repo/issues/comments/20"
@@ -736,6 +737,8 @@ class ReviewBackend:
             value = self.pr["base"]["ref"] = "main"
         elif field == "merge_preview_sha":
             self.pr["merge_commit_sha"] = value
+        elif field == "tree_sha":
+            self.tree_sha = value
         elif field == "issue_sha256":
             self.issue["body"] += "- Rejeitar evidencia obsoleta.\n"
             value = runner.digest(self.issue["body"].encode())
@@ -763,6 +766,9 @@ class ReviewBackend:
             return copy.deepcopy(check)
         if "/commits/" in path and path.endswith("/pulls"):
             return [copy.deepcopy(self.pr)]
+        if path.startswith("/repos/owner/repo/git/commits/"):
+            head = path.rsplit("/", 1)[1]
+            return {"sha": head, "tree": {"sha": self.tree_sha}}
         if "/commits/" in path:
             self.journal_reads.append(page)
             checks = sorted(self.checks, key=lambda c: c["id"], reverse=True)
@@ -835,7 +841,7 @@ def test_evaluate_blocks_shared_head_with_open_pr_outside_target_scope(review_ba
     assert not any(data.get("conclusion") == "success" for _, data in backend.writes)
 
 
-@pytest.mark.parametrize("field", ["head_sha", "base_sha", "base_ref", "merge_preview_sha", "issue_sha256", "policy_sha256"])
+@pytest.mark.parametrize("field", ["head_sha", "base_sha", "base_ref", "merge_preview_sha", "tree_sha", "issue_sha256", "policy_sha256"])
 def test_evaluate_rejects_changed_initial_identity(review_backend, field):
     backend = review_backend
     backend.on_prepare = lambda: backend.change_identity(field)
@@ -847,7 +853,7 @@ def test_evaluate_rejects_changed_initial_identity(review_backend, field):
     assert not any(body.get("conclusion") == "success" for _, body in backend.writes)
 
 
-@pytest.mark.parametrize("field", ["head_sha", "base_sha", "base_ref", "merge_preview_sha", "issue_sha256", "policy_sha256"])
+@pytest.mark.parametrize("field", ["head_sha", "base_sha", "base_ref", "merge_preview_sha", "tree_sha", "issue_sha256", "policy_sha256"])
 def test_evaluate_rejects_target_change_before_publication(review_backend, field):
     backend = review_backend
     backend.on_recheck = lambda: backend.change_identity(field)
@@ -1176,21 +1182,25 @@ def test_rest_diagnostic_preserves_complete_authenticated_api_sequence(
     assert backend.run() == 0
     assert capsys.readouterr().out.count("SESSION_REVIEW_REST_OBSERVATION ") == 1
     commit = "commits/" + backend.pr["head"]["sha"]
+    tree = "git/commits/" + backend.pr["head"]["sha"]
     assert observed == [
         ("GET", "pulls/10"),
         ("GET", f"{commit}/check-runs?check_name=Verify%20session%20review%20%28exact%20SHA%29&filter=all&per_page=100&page=1"),
         ("POST", "check-runs"),
         ("GET", f"{commit}/pulls?per_page=100&page=1"),
         ("GET", "issues/9"),
+        ("GET", tree),
         ("GET", "issues/10/comments?per_page=100&page=1"),
         ("GET", "issues/comments/20"),
         ("GET", "issues/10/comments?per_page=100&page=1"),
         ("GET", "pulls/10"),
         ("GET", "issues/9"),
+        ("GET", tree),
         ("GET", "issues/comments/20"),
         ("GET", "issues/10/comments?per_page=100&page=1"),
         ("GET", "pulls/10"),
         ("GET", "issues/9"),
+        ("GET", tree),
         ("GET", f"{commit}/pulls?per_page=100&page=1"),
         ("GET", "check-runs/1"),
         ("PATCH", "check-runs/1"),
@@ -1382,6 +1392,8 @@ def test_evaluate_stable_certified_preview_during_github_recreation(review_backe
     def read(endpoint, *, method="GET", data=None):
         if "/git/commits/" in endpoint and method == "GET":
             sha = endpoint.rsplit("/", 1)[-1]
+            if sha == backend.pr["head"]["sha"]:
+                return {"sha": sha, "parents": [{"sha": "b" * 40}], "tree": {"sha": "7" * 40}}
             result = {"sha": sha, "parents": [{"sha": "b" * 40}, {"sha": "a" * 40}],
                       "tree": {"sha": "1" * 40}}
             if mutation == "changed-tree" and sha == first_live:
@@ -1433,6 +1445,8 @@ def test_final_pr_identity_recheck_blocks_concurrent_tree_change(review_backend,
     def reader(endpoint, *, method="GET", data=None):
         if "/git/commits/" in endpoint and method == "GET":
             sha = endpoint.rsplit("/", 1)[-1]
+            if sha == backend.pr["head"]["sha"]:
+                return {"sha": sha, "parents": [{"sha": "b" * 40}], "tree": {"sha": "7" * 40}}
             return {"sha": sha, "parents": [{"sha": "b" * 40}, {"sha": "a" * 40}],
                     "tree": {"sha": ("f" if sha == changed else "2") * 40}}
         return original_api(endpoint, method=method, data=data)
@@ -1537,25 +1551,32 @@ def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, c
     assert backend.check["details_url"].endswith("/actions/runs/4321")
 
 
-@pytest.mark.parametrize("case", ["reviewed", "missing-independent-review", "review-for-other-head"])
+@pytest.mark.parametrize("case", ["reviewed", "missing-independent-review",
+                                   "review-for-other-head-same-tree", "review-for-other-head-new-tree"])
 def test_main_candidate_technical_evidence_does_not_grant_review_authority(review_backend, case):
     """Observe the actual protected verifier, not a real repository promotion."""
     backend = review_backend
     backend.change_identity("base_ref")
     if case == "missing-independent-review":
         backend.comments.clear()
-    elif case == "review-for-other-head":
+    elif case == "review-for-other-head-same-tree":
+        # P2: a review for another HEAD with the same material tree stays valid.
         foreign = copy.deepcopy(backend.report)
         foreign["identity"]["head_sha"] = "f" * 40
         backend.comments[0]["body"] = runner.PREFIX + json.dumps(foreign)
-    expected = "success" if case == "reviewed" else "failure"
-    assert backend.run() == (0 if case == "reviewed" else 2)
+    elif case == "review-for-other-head-new-tree":
+        foreign = copy.deepcopy(backend.report)
+        foreign["identity"]["head_sha"] = "f" * 40
+        foreign["identity"]["tree_sha"] = "6" * 40
+        backend.comments[0]["body"] = runner.PREFIX + json.dumps(foreign)
+    expected = "success" if case in {"reviewed", "review-for-other-head-same-tree"} else "failure"
+    assert backend.run() == (0 if expected == "success" else 2)
     terminal = backend.checks[-1]
     assert (terminal["head_sha"], terminal["status"], terminal["conclusion"]) == (
         backend.pr["head"]["sha"], "completed", expected,
     )
     successes = [data for _, data in backend.writes if data.get("conclusion") == "success"]
-    if case == "reviewed":
+    if expected == "success":
         assert len(successes) == 1
         assert json.loads(terminal["output"]["text"])["review_comment_id"] == backend.comments[0]["id"]
     else:

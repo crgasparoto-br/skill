@@ -181,7 +181,7 @@ def authenticated_implementation_provenance(identity: dict, metadata: dict, page
     repo, number = identity["repository"], identity["pull_request"]
     commits = pages(repo, f"pulls/{number}/commits")
     require(bool(commits) and len(commits) <= 2500, "material GitHub PR commits missing or truncated")
-    seen, shas = set(), []
+    seen, shas, head_tree = set(), [], None
     previous = None
     fork_point = None
     for row in commits:
@@ -205,16 +205,22 @@ def authenticated_implementation_provenance(identity: dict, metadata: dict, page
         else:
             require(parent_sha == previous,
                     "GitHub PR commits are not an authenticated linear material chain from the recorded fork point")
+        if sha == identity["head_sha"]:
+            tree = obj.get("tree")
+            require(isinstance(tree, dict) and isinstance(tree.get("sha"), str)
+                    and SHA.fullmatch(tree["sha"]), "authenticated material tree is missing")
+            head_tree = tree["sha"]
         seen.add(sha)
         shas.append(sha)
         previous = sha
     require(previous == identity["head_sha"], "GitHub PR commits do not terminate at material HEAD")
     require(isinstance(fork_point, str) and SHA.fullmatch(fork_point),
             "material chain has no authenticated fork point")
+    require(head_tree is not None, "authenticated material tree is missing")
     authenticated_fork_point_ancestor(repo, fork_point, identity["base_sha"], api)
     return {"type": PROVENANCE_TYPE, "repository": repo, "pull_request": number,
             "issue": identity["issue"], "provenance_base_sha": fork_point,
-            "head_sha": identity["head_sha"], "commits": shas,
+            "head_sha": identity["head_sha"], "tree_sha": head_tree, "commits": shas,
             "handoff": {"artifact_id": metadata["artifact_id"], "digest": metadata["artifact_digest"]}}
 
 
