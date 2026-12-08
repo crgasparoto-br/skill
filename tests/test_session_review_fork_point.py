@@ -44,7 +44,7 @@ def chain_facts(fork, commits, *, parents=None):
     previous = fork
     for sha in commits:
         parent_list = parents[sha] if parents else [{"sha": previous}]
-        objects[sha] = {"sha": sha, "parents": parent_list, "tree": {"sha": "t" * 40}}
+        objects[sha] = {"sha": sha, "parents": parent_list, "tree": {"sha": "7" * 40}}
         previous = sha
 
     def pages(repo, path):
@@ -86,8 +86,8 @@ def test_diverged_fork_point_rejected():
 
 
 def test_fork_point_equal_to_current_base_accepted_without_compare():
-    objects = {FIRST: {"sha": FIRST, "parents": [{"sha": OLD_BASE}]},
-               HEAD: {"sha": HEAD, "parents": [{"sha": FIRST}]}}
+    objects = {FIRST: {"sha": FIRST, "parents": [{"sha": OLD_BASE}], "tree": {"sha": "7" * 40}},
+               HEAD: {"sha": HEAD, "parents": [{"sha": FIRST}], "tree": {"sha": "7" * 40}}}
 
     def pages(repo, path):
         return [{"sha": FIRST}, {"sha": HEAD}]
