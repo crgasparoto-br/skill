@@ -322,7 +322,7 @@ def test_promoted_trusted_base_requires_rebased_material_commits_and_new_handoff
     new_metadata = {"artifact_id": 43, "artifact_digest": "sha256:" + "e" * 64}
     refreshed = runner.authenticated_implementation_provenance(identity, new_metadata)
     assert refreshed["commits"] == [new_first, new_head]
-    assert refreshed["base_sha"] == new_base
+    assert refreshed["provenance_base_sha"] == new_base
     assert refreshed["head_sha"] == new_head
     assert refreshed["tree_sha"] == "6" * 40
     assert refreshed["handoff"]["artifact_id"] == 43
@@ -460,7 +460,7 @@ def test_native_session_review_uses_real_exact_sha_evidence_without_legacy_certi
     monkeypatch.setattr(runner, "api", api)
     monkeypatch.setattr(runner, "authenticated_certificate_event", lambda *_: event)
     monkeypatch.setattr(runner, "authenticated_preview_reconciliation",
-                        lambda *_: {"mode": "exact"})
+                        lambda *_, **__: {"mode": "exact"})
     monkeypatch.setattr(verify_independent_pr_audit, "trusted_workflow_check",
                         lambda *_: True)
 

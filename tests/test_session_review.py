@@ -161,7 +161,7 @@ def recovered_fixture():
     packet["artifact_id"] = 42
     source = {"type": gate.PROVENANCE_TYPE, "repository": packet["identity"]["repository"],
               "pull_request": packet["identity"]["pull_request"], "issue": packet["identity"]["issue"],
-              "base_sha": packet["identity"]["base_sha"], "head_sha": packet["identity"]["head_sha"],
+              "provenance_base_sha": packet["identity"]["base_sha"], "head_sha": packet["identity"]["head_sha"],
               "tree_sha": packet["identity"]["tree_sha"],
               "commits": ["b" * 40, packet["identity"]["head_sha"]],
               "handoff": {"artifact_id": 42, "digest": packet["artifact_digest"]}}
@@ -221,7 +221,9 @@ def test_recovered_provenance_adversarial_mutations_block(mutation):
         elif mutation == "wrong-head":
             github["head_sha"] = "f" * 40
         elif mutation == "wrong-base":
-            github["base_sha"] = "f" * 40
+            github["provenance_base_sha"] = "f" * 40
+        elif mutation == "replaced-commit":
+            github["commits"][0] = "f" * 40
         elif mutation == "removed-commit":
             github["commits"].pop()
         elif mutation == "reordered-commits":

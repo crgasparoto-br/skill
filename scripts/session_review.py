@@ -151,21 +151,37 @@ def validate_identity(identity: dict) -> None:
                 for k in ("issue_sha256", "policy_sha256")), "immutable source digests required")
 
 
-def review_identity_compatible(report_identity: dict, packet_identity: dict) -> None:
-    """Bind the opinion to the material tree, not to the commit that carries it.
+def review_identity_compatible(report: dict, packet: dict) -> None:
+    """Bind the opinion to the material tree; tolerate a base advance only via fork-point provenance.
 
-    A rebase that preserves the tree (same content, new HEAD) does not void
-    the opinion: only the technical evidence is re-executed on the new HEAD.
-    head_sha and merge_preview_sha may therefore differ between the review
-    and the packet. Every other field must match exactly; a different tree,
-    base, repository, PR, issue or source digest voids the opinion.
+    tree_sha must always match: a rebase that preserves the tree (same
+    content, new HEAD) does not void the opinion — head_sha and
+    merge_preview_sha may differ with the same tree and same base, and only
+    the technical evidence is re-executed on the new HEAD. base_sha may
+    differ only on the fork-point route: the implementation chain must be
+    anchored at a fork point (provenance route active), and a
+    merge_preview_sha difference additionally requires the packet's certified
+    preview reconciliation to name the preview the reviewer approved. Any
+    other difference voids the opinion.
     """
+    report_identity, packet_identity = report["identity"], packet["identity"]
     require(report_identity["tree_sha"] == packet_identity["tree_sha"],
             "review identity is stale: material tree changed")
-    stable = {k: v for k, v in packet_identity.items()
-              if k not in {"head_sha", "merge_preview_sha"}}
-    require(all(report_identity[k] == value for k, value in stable.items()),
+    differing = {k for k in report_identity if report_identity[k] != packet_identity.get(k)}
+    require(differing <= {"head_sha", "merge_preview_sha", "base_sha"},
             "review identity is stale or belongs to another delivery")
+    if "base_sha" in differing:
+        sessions = report.get("sessions")
+        provenance_active = (isinstance(sessions, dict)
+                             and isinstance(sessions.get("implementation"), dict)
+                             and isinstance(packet.get("implementation_provenance"), dict))
+        require(provenance_active and differing <= {"base_sha", "merge_preview_sha"},
+                "review identity is stale or belongs to another delivery")
+        if "merge_preview_sha" in differing:
+            reconciliation = packet.get("merge_preview_reconciliation")
+            require(isinstance(reconciliation, dict)
+                    and reconciliation.get("certified_sha") == report_identity["merge_preview_sha"],
+                    "review identity is stale or belongs to another delivery")
 
 
 def verify_requirements(rows: list, requirements: list, files: dict[str, str], passed_tests: set[str]) -> None:
@@ -210,7 +226,7 @@ def _verify_declared_provenance(declared: dict, trusted: dict) -> None:
     only under a rebase that preserves the tree on the same base. The live
     proof is the authority for the current linear chain and the current
     artifact: a same-tree rebase is therefore tolerated here, while a
-    different tree, base, repository, PR or issue still voids the
+    different tree, fork point, repository, PR or issue still voids the
     declaration. The declared history must remain internally well-formed
     (commits ending at its own head, handoff with a well-formed digest); it
     is a historical record, not a substitute for the live chain.
@@ -218,7 +234,7 @@ def _verify_declared_provenance(declared: dict, trusted: dict) -> None:
     require(isinstance(declared, dict) and set(declared) == set(trusted)
             and declared["type"] == PROVENANCE_TYPE
             and all(declared[k] == trusted[k] for k in
-                    ("repository", "pull_request", "issue", "base_sha", "tree_sha")),
+                    ("repository", "pull_request", "issue", "provenance_base_sha", "tree_sha")),
             "GitHub provenance was forged, truncated or altered")
     require(isinstance(declared["head_sha"], str) and SHA.fullmatch(declared["head_sha"]),
             "GitHub provenance was forged, truncated or altered")
@@ -252,13 +268,15 @@ def verify_implementation_provenance(implementation: dict, packet: dict, policy:
             "explicit lost-session provenance declaration required")
     trusted = packet.get("implementation_provenance")
     require(isinstance(trusted, dict) and
-            set(trusted) == {"type", "repository", "pull_request", "issue", "base_sha",
+            set(trusted) == {"type", "repository", "pull_request", "issue", "provenance_base_sha",
                              "head_sha", "tree_sha", "commits", "handoff"},
             "authenticated GitHub provenance is missing")
     identity = packet["identity"]
     require(trusted["type"] == PROVENANCE_TYPE
             and all(trusted[k] == identity[k] for k in
-                    ("repository", "pull_request", "issue", "base_sha", "head_sha", "tree_sha")),
+                    ("repository", "pull_request", "issue", "head_sha", "tree_sha"))
+            and isinstance(trusted["provenance_base_sha"], str)
+            and SHA.fullmatch(trusted["provenance_base_sha"]),
             "GitHub provenance belongs to another delivery")
     commits = trusted["commits"]
     require(isinstance(commits, list) and len(commits) > 0
@@ -294,7 +312,7 @@ def verify_review(comment: dict, packet: dict, policy: dict, files: dict[str, st
     require(type(report["schema_version"]) is int and report["schema_version"] == 1, "unsupported review version")
     validate_identity(packet["identity"])
     validate_identity(report["identity"])
-    review_identity_compatible(report["identity"], packet["identity"])
+    review_identity_compatible(report, packet)
     require(report["assurance"] == ASSURANCE and report["acknowledgement"] == ACKNOWLEDGEMENT,
             "a session review must not claim independent cryptographic identity")
     sessions = report["sessions"]

@@ -56,15 +56,32 @@ def test_identity_compatibility_is_tree_keyed_not_head_keyed():
     same_tree = copy.deepcopy(base)
     same_tree["head_sha"] = "9" * 40
     same_tree["merge_preview_sha"] = "8" * 40
-    gate.review_identity_compatible(same_tree, base)
+    gate.review_identity_compatible({"identity": same_tree}, {"identity": base})
     changed_tree = copy.deepcopy(base)
     changed_tree["tree_sha"] = "6" * 40
     with pytest.raises(ValueError, match="material tree changed"):
-        gate.review_identity_compatible(changed_tree, base)
+        gate.review_identity_compatible({"identity": changed_tree}, {"identity": base})
     changed_base = copy.deepcopy(base)
     changed_base["base_sha"] = "6" * 40
     with pytest.raises(ValueError, match="stale"):
-        gate.review_identity_compatible(changed_base, base)
+        gate.review_identity_compatible({"identity": changed_base}, {"identity": base})
+
+
+def test_identity_compatibility_tolerates_base_advance_only_via_provenance():
+    packet, _, _, _, _ = fixtures()
+    base = copy.deepcopy(packet["identity"])
+    advanced = copy.deepcopy(base)
+    advanced["base_sha"] = "6" * 40
+    report = {"identity": advanced,
+              "sessions": {"implementation": {"type": gate.PROVENANCE_TYPE}, "audit": "x",
+                           "separate_context_attested": True}}
+    proven_packet = {"identity": base, "implementation_provenance": {"type": gate.PROVENANCE_TYPE}}
+    gate.review_identity_compatible(report, proven_packet)
+    preview_changed = copy.deepcopy(advanced)
+    preview_changed["merge_preview_sha"] = "8" * 40
+    with pytest.raises(ValueError, match="stale"):
+        gate.review_identity_compatible(
+            {"identity": preview_changed, "sessions": report["sessions"]}, proven_packet)
 
 
 def test_target_records_authenticated_material_tree(monkeypatch):
