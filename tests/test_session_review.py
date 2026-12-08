@@ -22,6 +22,7 @@ def fixtures():
     source = "def verify(value):\n    assert value == 'expected'\n"
     identity = {"repository": "owner/repo", "pull_request": 10, "issue": 9,
                 "base_ref": "develop", "base_sha": "b" * 40, "head_sha": "a" * 40,
+                "tree_sha": "7" * 40,
                 "merge_preview_sha": "c" * 40, "issue_sha256": "d" * 64, "policy_sha256": "e" * 64}
     packet = {"identity": identity, "requirements": [{"candidate_key": "f" * 64}],
               "certified_at": "2026-10-26T10:00:00Z", "artifact_digest": "sha256:" + "a" * 64,
@@ -73,7 +74,7 @@ def test_policy_cannot_silently_downgrade_existing_guarantee(field, value):
 
 @pytest.mark.parametrize("field,value", [
     ("repository", "other/repo"), ("pull_request", 11), ("issue", 10), ("base_ref", "main"),
-    ("base_sha", "f" * 40), ("head_sha", "f" * 40), ("merge_preview_sha", "f" * 40),
+    ("base_sha", "f" * 40), ("tree_sha", "f" * 40),
     ("issue_sha256", "f" * 64), ("policy_sha256", "f" * 64),
 ])
 def test_stale_or_foreign_report_fails(field, value):
@@ -161,6 +162,7 @@ def recovered_fixture():
     source = {"type": gate.PROVENANCE_TYPE, "repository": packet["identity"]["repository"],
               "pull_request": packet["identity"]["pull_request"], "issue": packet["identity"]["issue"],
               "base_sha": packet["identity"]["base_sha"], "head_sha": packet["identity"]["head_sha"],
+              "tree_sha": packet["identity"]["tree_sha"],
               "commits": ["b" * 40, packet["identity"]["head_sha"]],
               "handoff": {"artifact_id": 42, "digest": packet["artifact_digest"]}}
     packet["implementation_provenance"] = source
@@ -193,8 +195,7 @@ def test_recovered_github_provenance_requires_real_separate_audit_and_preserves_
     "absent-policy", "disabled-policy", "wrong-policy-type",
     "missing-source", "original-not-unavailable", "wrong-type",
     "wrong-issue", "wrong-pr", "wrong-head", "wrong-base",
-    "replaced-commit", "removed-commit", "reordered-commits",
-    "wrong-handoff-digest", "wrong-handoff-id", "extra-field",
+    "removed-commit", "reordered-commits", "extra-field",
     "missing-audit", "github-audit", "same-context", "unauthorized-author",
 ])
 def test_recovered_provenance_adversarial_mutations_block(mutation):
@@ -221,16 +222,10 @@ def test_recovered_provenance_adversarial_mutations_block(mutation):
             github["head_sha"] = "f" * 40
         elif mutation == "wrong-base":
             github["base_sha"] = "f" * 40
-        elif mutation == "replaced-commit":
-            github["commits"][0] = "f" * 40
         elif mutation == "removed-commit":
             github["commits"].pop()
         elif mutation == "reordered-commits":
             github["commits"].reverse()
-        elif mutation == "wrong-handoff-digest":
-            github["handoff"]["digest"] = "sha256:" + "0" * 64
-        elif mutation == "wrong-handoff-id":
-            github["handoff"]["artifact_id"] = 4
         elif mutation == "extra-field":
             declaration["claimed_original_chat_url"] = "https://example.com/c/fabricated"
         elif mutation == "missing-audit":
@@ -241,6 +236,67 @@ def test_recovered_provenance_adversarial_mutations_block(mutation):
             report["sessions"]["separate_context_attested"] = False
         elif mutation == "unauthorized-author":
             comment["user"]["id"] = 999
+
+    with pytest.raises(ValueError):
+        recovered_verify(change)
+
+
+@pytest.mark.parametrize("mutation", ["replaced-commit", "wrong-handoff-digest", "wrong-handoff-id"])
+def test_recovered_provenance_history_fields_are_records_not_bindings(mutation):
+    """A same-tree rebase rewrites intermediate commits and the handoff artifact.
+
+    The declaration's intermediate commits and handoff digest are therefore
+    historical records, not bindings: the opinion binds to the delivery
+    (repository, PR, issue, base, tree) plus the live linear chain and the
+    live artifact authenticated in the same run. These mutations are tolerated
+    only because the tree and base still match; see the rebase tests below.
+    """
+    def change(packet, report, comment, files, tests, active):
+        github = report["sessions"]["implementation"]["github"]
+        if mutation == "replaced-commit":
+            github["commits"][0] = "f" * 40
+        elif mutation == "wrong-handoff-digest":
+            github["handoff"]["digest"] = "sha256:" + "0" * 64
+        elif mutation == "wrong-handoff-id":
+            github["handoff"]["artifact_id"] = 4
+
+    receipt = recovered_verify(change)
+    assert receipt["implementation_provenance_type"] == gate.PROVENANCE_TYPE
+
+
+def rebase_same_tree(packet, report, comment, files, tests, active):
+    """Simulate a rebase that preserves the tree on the same base.
+
+    The packet (live state) moves to a new HEAD with new intermediate commits
+    and a new handoff artifact; the report keeps the reviewed HEAD, chain and
+    artifact. Only the tree and base stay identical.
+    """
+    new_head = "9" * 40
+    packet["identity"]["head_sha"] = new_head
+    proof = packet["implementation_provenance"]
+    proof["head_sha"] = new_head
+    proof["commits"] = ["8" * 40, new_head]
+    proof["handoff"] = {"artifact_id": 43, "digest": "sha256:" + "9" * 64}
+    packet["artifact_id"] = 43
+    packet["artifact_digest"] = "sha256:" + "9" * 64
+
+
+def test_same_tree_rebase_keeps_provenance_opinion_valid():
+    receipt = recovered_verify(rebase_same_tree)
+    assert receipt["implementation_provenance_type"] == gate.PROVENANCE_TYPE
+    assert receipt["identity"]["head_sha"] == "9" * 40
+
+
+@pytest.mark.parametrize("mutation", ["tree", "base"])
+def test_same_tree_rebase_blocks_on_new_tree_or_new_base(mutation):
+    def change(packet, report, comment, files, tests, active):
+        rebase_same_tree(packet, report, comment, files, tests, active)
+        if mutation == "tree":
+            packet["identity"]["tree_sha"] = "6" * 40
+            packet["implementation_provenance"]["tree_sha"] = "6" * 40
+        elif mutation == "base":
+            packet["identity"]["base_sha"] = "6" * 40
+            packet["implementation_provenance"]["base_sha"] = "6" * 40
 
     with pytest.raises(ValueError):
         recovered_verify(change)

@@ -25,7 +25,8 @@ TECHNICAL_DIGEST = "sha256:" + "0" * 64
 NEUTRAL_DIGEST = "sha256:" + "1" * 64
 IDENTITY = {
     "repository": REPOSITORY, "pull_request": 2, "issue": 1, "base_ref": "develop",
-    "base_sha": "a" * 40, "head_sha": "b" * 40, "merge_preview_sha": "c" * 40,
+    "base_sha": "a" * 40, "head_sha": "b" * 40, "tree_sha": "7" * 40,
+    "merge_preview_sha": "c" * 40,
     "issue_sha256": "d" * 64, "policy_sha256": "e" * 64,
 }
 PACKET = {

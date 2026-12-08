@@ -81,5 +81,8 @@ materiais em cadeia linear iniciada **no base_sha atual da PR**. Uma branch
 criada sobre uma base anterior precisa ser reconciliada por rebase linear
 autorizado, produzir novo HEAD, nova CI, novo handoff e novo parecer; nao
 pode reutilizar provas de outra base mediante `merge-base` ou compare
-reportado. Um eventual suporte a proveniencia por fork-point exigiria
+reportado. Quando o rebase preserva a arvore do material sobre a mesma base,
+o parecer permanece valido: o parecer vincula-se a `tree_sha`, nao ao HEAD;
+novo HEAD exige nova CI e novo handoff, mas nao novo parecer. Mudanca de
+conteudo (nova arvore) invalida o parecer. Um eventual suporte a proveniencia por fork-point exigiria
 contrato de confianca e testes adversariais adicionais, em entrega separada.

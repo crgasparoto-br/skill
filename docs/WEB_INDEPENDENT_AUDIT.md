@@ -188,7 +188,7 @@ Depositar um comentario na PR cujo corpo comece com `SOLVERIT_SESSION_REVIEW_V1`
 
 O JSON usa `schema_version=1`, `identity`, `assurance`, `acknowledgement`, `sessions`, `conclusion`, `blocking_findings`, `limitations` e `requirements`.
 
-Copiar `identity` do pacote autenticado: repositorio, PR, issue, base ref/SHA, HEAD, merge preview e digests de issue/politica. `assurance` e `operator-attested-session-review`; `acknowledgement` e `separate-context-declared-not-cryptographically-proven`.
+Copiar `identity` do pacote autenticado: repositorio, PR, issue, base ref/SHA, HEAD, arvore do material (`tree_sha`), merge preview e digests de issue/politica. O parecer vincula-se a arvore do material, nao ao commit HEAD: um rebase que preserve a arvore sobre a mesma base nao invalida o parecer; apenas a CI tecnica e re-executada no novo HEAD, com novo handoff. Qualquer mudanca de conteudo (nova `tree_sha`) ou de base invalida o parecer e exige nova auditoria e novo parecer. `assurance` e `operator-attested-session-review`; `acknowledgement` e `separate-context-declared-not-cryptographically-proven`.
 
 No contrato v1 original, `sessions.implementation` e `sessions.audit` sao
 referencias reais de conversas fornecidas pelo operador, diferentes entre si,
@@ -233,6 +233,11 @@ sem lacunas ou pais divergentes, mais o artifact de handoff autenticado,
 digest ZIP, certificados e checks tecnicos no SHA material. Merge commits ou
 historico nao linear nao sao automaticamente aceitos por essa via restrita;
 exigem uma evolucao explicitamente revisada da regra, nao inferencia.
+A prova de proveniencia registra tambem a `tree_sha` do HEAD: a declaracao
+do operador pode referir-se a cadeia anterior quando a arvore for a mesma e
+a base for a mesma, com a cadeia atual re-verificada como linear e os checks
+tecnicos re-executados no novo HEAD. Uma arvore diferente ou uma base
+diferente invalida a declaracao.
 Compara todos os campos do registro recuperado ao fato autenticado e repete
 a leitura antes de emitir sucesso. Nao confundir a identidade GitHub do autor
 com identidade de outro auditor, nem deduzir a existencia de sessao ChatGPT.

@@ -139,16 +139,33 @@ def review_snapshot(comment: dict, repo: str, pull_request: int) -> dict:
 
 def validate_identity(identity: dict) -> None:
     require(set(identity) == {"repository", "pull_request", "issue", "base_ref", "base_sha", "head_sha",
-                              "merge_preview_sha", "issue_sha256", "policy_sha256"}, "identity fields differ")
+                              "tree_sha", "merge_preview_sha", "issue_sha256", "policy_sha256"}, "identity fields differ")
     require(isinstance(identity["repository"], str) and
             re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", identity["repository"]), "invalid repository")
     require(all(type(identity[k]) is int and identity[k] > 0 for k in ("pull_request", "issue")),
             "positive PR and issue numbers required")
     require(identity["base_ref"] in {"develop", "main"}, "unsupported base")
     require(all(isinstance(identity[k], str) and SHA.fullmatch(identity[k])
-                for k in ("base_sha", "head_sha", "merge_preview_sha")), "exact SHAs required")
+                for k in ("base_sha", "head_sha", "tree_sha", "merge_preview_sha")), "exact SHAs required")
     require(all(isinstance(identity[k], str) and DIGEST.fullmatch(identity[k])
                 for k in ("issue_sha256", "policy_sha256")), "immutable source digests required")
+
+
+def review_identity_compatible(report_identity: dict, packet_identity: dict) -> None:
+    """Bind the opinion to the material tree, not to the commit that carries it.
+
+    A rebase that preserves the tree (same content, new HEAD) does not void
+    the opinion: only the technical evidence is re-executed on the new HEAD.
+    head_sha and merge_preview_sha may therefore differ between the review
+    and the packet. Every other field must match exactly; a different tree,
+    base, repository, PR, issue or source digest voids the opinion.
+    """
+    require(report_identity["tree_sha"] == packet_identity["tree_sha"],
+            "review identity is stale: material tree changed")
+    stable = {k: v for k, v in packet_identity.items()
+              if k not in {"head_sha", "merge_preview_sha"}}
+    require(all(report_identity[k] == value for k, value in stable.items()),
+            "review identity is stale or belongs to another delivery")
 
 
 def verify_requirements(rows: list, requirements: list, files: dict[str, str], passed_tests: set[str]) -> None:
@@ -185,6 +202,41 @@ def verify_requirements(rows: list, requirements: list, files: dict[str, str], p
                     "test relevance rationale missing")
 
 
+def _verify_declared_provenance(declared: dict, trusted: dict) -> None:
+    """Check the operator's historical provenance record against the live proof.
+
+    The declaration must name the same delivery and the same material tree;
+    its head, intermediate commits and handoff may differ from the live proof
+    only under a rebase that preserves the tree on the same base. The live
+    proof is the authority for the current linear chain and the current
+    artifact: a same-tree rebase is therefore tolerated here, while a
+    different tree, base, repository, PR or issue still voids the
+    declaration. The declared history must remain internally well-formed
+    (commits ending at its own head, handoff with a well-formed digest); it
+    is a historical record, not a substitute for the live chain.
+    """
+    require(isinstance(declared, dict) and set(declared) == set(trusted)
+            and declared["type"] == PROVENANCE_TYPE
+            and all(declared[k] == trusted[k] for k in
+                    ("repository", "pull_request", "issue", "base_sha", "tree_sha")),
+            "GitHub provenance was forged, truncated or altered")
+    require(isinstance(declared["head_sha"], str) and SHA.fullmatch(declared["head_sha"]),
+            "GitHub provenance was forged, truncated or altered")
+    declared_commits = declared["commits"]
+    require(isinstance(declared_commits, list) and len(declared_commits) > 0
+            and all(isinstance(sha, str) and SHA.fullmatch(sha) for sha in declared_commits)
+            and len(set(declared_commits)) == len(declared_commits)
+            and declared_commits[-1] == declared["head_sha"],
+            "GitHub provenance was forged, truncated or altered")
+    declared_handoff = declared["handoff"]
+    require(isinstance(declared_handoff, dict) and set(declared_handoff) == {"artifact_id", "digest"}
+            and type(declared_handoff["artifact_id"]) is int and declared_handoff["artifact_id"] > 0
+            and isinstance(declared_handoff["digest"], str)
+            and declared_handoff["digest"].startswith("sha256:")
+            and DIGEST.fullmatch(declared_handoff["digest"][len("sha256:"):]),
+            "GitHub provenance was forged, truncated or altered")
+
+
 def verify_implementation_provenance(implementation: dict, packet: dict, policy: dict) -> None:
     """Bind an operator declaration to immutable facts read by the trusted GitHub runner.
 
@@ -201,12 +253,12 @@ def verify_implementation_provenance(implementation: dict, packet: dict, policy:
     trusted = packet.get("implementation_provenance")
     require(isinstance(trusted, dict) and
             set(trusted) == {"type", "repository", "pull_request", "issue", "base_sha",
-                             "head_sha", "commits", "handoff"},
+                             "head_sha", "tree_sha", "commits", "handoff"},
             "authenticated GitHub provenance is missing")
     identity = packet["identity"]
     require(trusted["type"] == PROVENANCE_TYPE
             and all(trusted[k] == identity[k] for k in
-                    ("repository", "pull_request", "issue", "base_sha", "head_sha")),
+                    ("repository", "pull_request", "issue", "base_sha", "head_sha", "tree_sha")),
             "GitHub provenance belongs to another delivery")
     commits = trusted["commits"]
     require(isinstance(commits, list) and len(commits) > 0
@@ -219,7 +271,7 @@ def verify_implementation_provenance(implementation: dict, packet: dict, policy:
             and handoff["digest"] == packet["artifact_digest"]
             and handoff["artifact_id"] == packet["artifact_id"],
             "GitHub provenance handoff authentication mismatch")
-    require(implementation["github"] == trusted, "GitHub provenance was forged, truncated or altered")
+    _verify_declared_provenance(implementation["github"], trusted)
 
 
 def verify_review(comment: dict, packet: dict, policy: dict, files: dict[str, str],
@@ -242,7 +294,7 @@ def verify_review(comment: dict, packet: dict, policy: dict, files: dict[str, st
     require(type(report["schema_version"]) is int and report["schema_version"] == 1, "unsupported review version")
     validate_identity(packet["identity"])
     validate_identity(report["identity"])
-    require(report["identity"] == packet["identity"], "review identity is stale or belongs to another delivery")
+    review_identity_compatible(report["identity"], packet["identity"])
     require(report["assurance"] == ASSURANCE and report["acknowledgement"] == ACKNOWLEDGEMENT,
             "a session review must not claim independent cryptographic identity")
     sessions = report["sessions"]
