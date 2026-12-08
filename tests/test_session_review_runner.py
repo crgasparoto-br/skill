@@ -717,7 +717,7 @@ class ReviewBackend:
         self.on_prepare()
         return copy.deepcopy((self.packet, self.policy, self.files, self.passed))
 
-    def recheck(self, packet):
+    def recheck(self, packet, workflow_change=None):
         self.rechecks += 1
         self.on_recheck()
 

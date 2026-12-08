@@ -110,14 +110,14 @@ def test_main_cannot_accept_legacy_or_develop_workflow_check(source):
                 "conclusion": "success", "app": {"id": gate.APP_ID}}
     checks = {"check_runs": [check(name, i) for i, name in enumerate((*gate.TECHNICAL, source), start=1)]}
     if source == gate.MAIN_NATIVE_EVIDENCE:
-        gate.required_checks_green(checks, "a" * 40, "main", lambda *_: True,
+        gate.required_checks_green(checks, "a" * 40, "main", lambda *_, **__: True,
                                    audit_transport="native-github-audit")
     else:
         with pytest.raises(gate.RequiredChecksNotReadyError, match="main native audit evidence"):
-            gate.required_checks_green(checks, "a" * 40, "main", lambda *_: True,
+            gate.required_checks_green(checks, "a" * 40, "main", lambda *_, **__: True,
                                        audit_transport="native-github-audit")
     if source == gate.NATIVE_EVIDENCE:
-        gate.required_checks_green(checks, "a" * 40, "develop", lambda *_: True,
+        gate.required_checks_green(checks, "a" * 40, "develop", lambda *_, **__: True,
                                    audit_transport="native-github-audit")
 
 
@@ -244,7 +244,7 @@ def test_main_revalidates_artifact_policy_independently(tmp_path, monkeypatch, f
         return records[path]
 
     monkeypatch.setenv("GH_TOKEN", "offline-fixture")
-    monkeypatch.setattr(gate, "trusted_workflow_check", lambda *_: True)
+    monkeypatch.setattr(gate, "trusted_workflow_check", lambda *_, **__: True)
 
     def verify():
         return facts.certified_evidence(
@@ -311,7 +311,7 @@ def test_final_recheck_authenticates_the_artifact_producer_of_its_own_base(monke
         for i, name in enumerate((*gate.TECHNICAL, producer), start=1)]}
     monkeypatch.setattr(runner, "trusted_audit_transport", lambda _: transport)
     monkeypatch.setattr(runner, "target", lambda *_: (identity, {}))
-    monkeypatch.setattr(gate, "trusted_workflow_check", lambda *_: True)
+    monkeypatch.setattr(gate, "trusted_workflow_check", lambda *_, **__: True)
 
     def read(path):
         if path.endswith("check-runs?per_page=100"):

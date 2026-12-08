@@ -499,7 +499,11 @@ def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, un
     head, base = identity["head_sha"], identity["base_sha"]
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     require(bool(token), "GitHub credential missing")
-    trust = lambda name, check: trusted_workflow_check(repo, number, name, check, head, base, token)
+    # Packet build runs before any review can exist: a workflow change is
+    # tolerated here on atomicity alone. The packet is evidence, not
+    # certification; verify and audit still require the explicit review block.
+    trust = lambda name, check: trusted_workflow_check(
+        repo, number, name, check, head, base, token, allow_atomic_workflow_change=True)
     audit_transport = audit_transport or {"mode": "certified-handoff", "contract_sha256": None}
     mode = audit_transport.get("mode")
     require(mode in {"certified-handoff", "native-github-audit"}, "unknown audit transport")

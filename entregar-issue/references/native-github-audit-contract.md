@@ -97,3 +97,16 @@ HEAD exige nova CI e novo handoff, mas nao novo parecer. Mudanca de
 conteudo (nova arvore) invalida o parecer. O parecer de sessao continua
 exigindo controles independentes, e a simples equivalencia de merge
 preview nao altera SHA de HEAD/base nem autoriza merge.
+
+## Evolucao explicita de workflow obrigatorio
+
+Um workflow obrigatorio pode evoluir alem da migracao de pin, mas somente por
+PR atomica com diff explicitamente revisado: a PR altera exatamente aquele
+workflow e nenhum outro arquivo, e o parecer de sessao inclui o bloco
+`workflow_change` com o caminho, o SHA-256 dos bytes novos e o SHA-256 do diff
+unificado congelado no pacote. O verificador do parecer e a auditoria
+independente conferem os digests contra os bytes autenticados de base e HEAD
+antes de aceitar a fonte do workflow; sem o bloco, ou com bloco divergente ou
+PR nao atomica, o workflow alterado continua bloqueado. Apos o merge, os
+checks sao re-executados a partir da nova base e a mudanca e revertida se
+falharem. PRs para `main` mantem a regra estrita, sem excecao de workflow.

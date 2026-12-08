@@ -380,7 +380,7 @@ def event_review_id(policy: dict) -> int:
     return 0
 
 
-def recheck_inputs(packet: dict) -> None:
+def recheck_inputs(packet: dict, workflow_change: object = None) -> None:
     from verify_independent_pr_audit import (
         required_checks_green,
         trusted_workflow_check,
@@ -395,7 +395,8 @@ def recheck_inputs(packet: dict) -> None:
             "trusted audit transport changed during review")
     evidence_check = github_facts.session_evidence_check(ident["base_ref"], transport["mode"])
     required_checks_green(checks, head, ident["base_ref"], lambda name, check: trusted_workflow_check(
-        repo, ident["pull_request"], name, check, head, base, token),
+        repo, ident["pull_request"], name, check, head, base, token,
+        review_workflow_change=workflow_change),
         audit_transport=transport["mode"])
     ids = sorted(c["id"] for c in checks["check_runs"] if c.get("name") in {
         "Structure and tests", "Offline authorization tests", evidence_check})
@@ -602,7 +603,7 @@ def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None 
         selected_now = latest_review(pages(repo, f"issues/{number}/comments"), policy, watermark=selected["id"])
         require(review_snapshot(selected_now, repo, number) == snapshot,
                 "a newer review superseded this approval")
-        recheck_inputs(packet)
+        recheck_inputs(packet, report_hint.get("workflow_change"))
         refreshed, _ = target(repo, number, issue_number, (ROOT / POLICY_PATH).read_bytes())
         try:
             proof = reconcile_target(packet, refreshed)
