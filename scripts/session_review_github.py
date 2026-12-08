@@ -293,10 +293,12 @@ def _technical_producer(api, endpoint, run_id, head, attempt, producer_attempt, 
     steps = producer.get("steps")
     uploads = ([step for step in steps if isinstance(step, dict) and step.get("name") == upload_step]
                if isinstance(steps, list) else [])
-    require(producer.get("status") == "completed" and producer.get("conclusion") == "success"
-            and len(uploads) == 1 and uploads[0].get("status") == "completed"
-            and uploads[0].get("conclusion") == "success",
-            "trusted technical producer did not prove a successful upload")
+    upload_error = "trusted technical producer did not prove a successful upload"
+    require(producer.get("status") == "completed" and producer.get("conclusion") == "success",
+            f"{upload_error} [producer-not-successful]")
+    require(len(uploads) == 1, f"{upload_error} [upload-step-not-unique]")
+    require(uploads[0].get("status") == "completed", f"{upload_error} [upload-step-not-complete]")
+    require(uploads[0].get("conclusion") == "success", f"{upload_error} [upload-step-not-successful]")
     if protected_origin is not None:
         require(protected_origin["producer_job_id"] == producer["id"], "protected origin names another producer job")
     return producer["id"]
