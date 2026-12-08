@@ -200,13 +200,15 @@ def verify_implementation_provenance(implementation: dict, packet: dict, policy:
             "explicit lost-session provenance declaration required")
     trusted = packet.get("implementation_provenance")
     require(isinstance(trusted, dict) and
-            set(trusted) == {"type", "repository", "pull_request", "issue", "base_sha",
+            set(trusted) == {"type", "repository", "pull_request", "issue", "provenance_base_sha",
                              "head_sha", "commits", "handoff"},
             "authenticated GitHub provenance is missing")
     identity = packet["identity"]
     require(trusted["type"] == PROVENANCE_TYPE
             and all(trusted[k] == identity[k] for k in
-                    ("repository", "pull_request", "issue", "base_sha", "head_sha")),
+                    ("repository", "pull_request", "issue", "head_sha"))
+            and isinstance(trusted["provenance_base_sha"], str)
+            and SHA.fullmatch(trusted["provenance_base_sha"]),
             "GitHub provenance belongs to another delivery")
     commits = trusted["commits"]
     require(isinstance(commits, list) and len(commits) > 0
@@ -242,7 +244,25 @@ def verify_review(comment: dict, packet: dict, policy: dict, files: dict[str, st
     require(type(report["schema_version"]) is int and report["schema_version"] == 1, "unsupported review version")
     validate_identity(packet["identity"])
     validate_identity(report["identity"])
-    require(report["identity"] == packet["identity"], "review identity is stale or belongs to another delivery")
+    # A base advance does not invalidate a review whose implementation chain is
+    # anchored at a fork point: the report identity (written against the raw
+    # packet the reviewer saw) may differ from the packet identity (rebuilt
+    # from the live PR) in base_sha and merge_preview_sha only, and only
+    # while the provenance route is active. A preview difference additionally
+    # requires the packet's certified preview reconciliation to name the
+    # preview the reviewer approved. Every other identity field must match
+    # exactly.
+    if report["identity"] != packet["identity"]:
+        differing = {k for k in report["identity"] if report["identity"][k] != packet["identity"].get(k)}
+        provenance_active = (isinstance(report["sessions"].get("implementation"), dict)
+                             and isinstance(packet.get("implementation_provenance"), dict))
+        require(provenance_active and differing <= {"base_sha", "merge_preview_sha"},
+                "review identity is stale or belongs to another delivery")
+        if "merge_preview_sha" in differing:
+            reconciliation = packet.get("merge_preview_reconciliation")
+            require(isinstance(reconciliation, dict)
+                    and reconciliation.get("certified_sha") == report["identity"]["merge_preview_sha"],
+                    "review identity is stale or belongs to another delivery")
     require(report["assurance"] == ASSURANCE and report["acknowledgement"] == ACKNOWLEDGEMENT,
             "a session review must not claim independent cryptographic identity")
     sessions = report["sessions"]

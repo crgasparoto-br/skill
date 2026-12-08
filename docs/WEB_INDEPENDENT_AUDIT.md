@@ -228,10 +228,13 @@ indica uma conversa auditora real, efetivamente separada, com referencia
 fornecida por ele. A implementacao jamais emite a propria aprovacao.
 
 O leitor reconsulta a PR/issue, a lista integral de commits materiais e cada
-objeto Git de commit da base ao HEAD, exigindo cadeia linear ordenada,
+objeto Git de commit do fork point registrado ao HEAD, exigindo cadeia linear ordenada,
 sem lacunas ou pais divergentes, mais o artifact de handoff autenticado,
-digest ZIP, certificados e checks tecnicos no SHA material. Merge commits ou
-historico nao linear nao sao automaticamente aceitos por essa via restrita;
+digest ZIP, certificados e checks tecnicos no SHA material. O fork point
+precisa ser um ancestral autenticado da base atual, verificado pela API de
+compare do GitHub; um avanco de base nao invalida a cadeia enquanto o fork
+point permanecer ancestral da nova base e a cadeia material nao mudar.
+Merge commits ou historico nao linear nao sao automaticamente aceitos por essa via restrita;
 exigem uma evolucao explicitamente revisada da regra, nao inferencia.
 Compara todos os campos do registro recuperado ao fato autenticado e repete
 a leitura antes de emitir sucesso. Nao confundir a identidade GitHub do autor
@@ -315,27 +318,35 @@ O bootstrap e uma decisao administrativa unica: a politica antiga, que exige out
    conferir igualdade byte a byte entre runner/default/base; ler de volta
    regras efetivas em ambas as branches. O opt-in nao entra em vigor por
    existir somente numa branch candidata.
-4. Depois da promocao para `develop`, a PR #170 **nao pode reutilizar**
-   o HEAD `cddadea4...` ou a cadeia que comecava no parent `2ee50f7...`:
-   o primeiro commit material continua apontando para a antiga base e
-   `authenticated_implementation_provenance` exige que seu unico parent
-   seja a **nova** base autenticada da PR. A equivalencia de merge preview
-   nunca autoriza equivalencia de base/HEAD ou reutilizacao de certificados.
-   Conferir a nova base de `develop`; atualizar a branch da PR #170 por
-   **rebase linear sobre essa base** (com anuencia explicita para reescrever
-   a branch material), preservando o diff e as regras de negocio. Se houver
-   conflitos, resolve-los sem bypass; nao usar merge commit nao linear,
-   force-push silencioso ou commit vazio. Publicar o novo HEAD apenas pelo
+4. Depois da promocao para `develop`, a PR #170 **pode reutilizar** o HEAD
+   `cddadea4...` e a cadeia que comecava no parent `2ee50f7...` quando a
+   antiga base for um ancestral autenticado da nova base de `develop` e a
+   cadeia material nao tiver mudado: o pacote neutro registra o fork point
+   (`provenance_base_sha`) e a revalidacao autentica a ancestralidade pela
+   API de compare e a equivalencia da arvore do merge preview reconciliado.
+   A equivalencia de merge preview nunca autoriza equivalencia de base/HEAD
+   ou reutilizacao de certificados por si so. Se a antiga base nao for
+   ancestral da nova base (historico divergente), conferir a nova base de
+   `develop` e atualizar a branch da PR #170 por **rebase linear sobre essa
+   base** (com anuencia explicita para reescrever a branch material),
+   preservando o diff e as regras de negocio. Se houver conflitos,
+   resolve-los sem bypass; nao usar merge commit nao linear, force-push
+   silencioso ou commit vazio. Publicar o novo HEAD apenas pelo
    procedimento autorizado, com CAS/lease e comprovacao dos novos pais Git.
-5. No novo HEAD da PR #170, reexecutar testes, emitir **novo** handoff
-   semantico e pacote neutro vinculados ao novo base/HEAD, invalidando os
-   digests, evidencias e referencias exact-SHA anteriores. Em uma **nova
-   conversa auditora separada**, confrontar as 20 obrigacoes canonicas,
-   commits reescritos e controles reais; somente parecer completo do
-   operador pode autorizar o check. Executar controles positivos e negativos
-   reais de preview refeito, adulteracao/revogacao, issue/PR/HEAD, politica,
-   historico Git e permissao antes de aceitar M2. Quando `develop` avancar
-   novamente, repetir a certificacao em vez de reutilizar prova obsoleta.
+5. Com a cadeia reutilizada, revalidar o pacote neutro contra a nova base
+   (ancestralidade do fork point e reconciliacao do preview) e reconfirmar
+   que o parecer aprovado continua vinculado a mesma cadeia material; se a
+   arvore do merge preview reconciliado divergir, a prova e invalida e o
+   caminho completo de recertificacao se aplica: novo HEAD por rebase
+   linear, novos testes, **novo** handoff semantico e pacote neutro
+   vinculados ao novo base/HEAD, invalidando os digests, evidencias e
+   referencias exact-SHA anteriores. Em uma **nova conversa auditora
+   separada**, confrontar as 20 obrigacoes canonicas, commits reescritos e
+   controles reais; somente parecer completo do operador pode autorizar o
+   check. Executar controles positivos e negativos reais de preview refeito,
+   adulteracao/revogacao, issue/PR/HEAD, politica, historico Git e permissao
+   antes de aceitar M2. Quando `develop` avancar novamente, revalidar o
+   pacote contra a nova base em vez de reutilizar a validacao anterior.
    Nao fazer merge automatico da #170 nem fechar a #169 apenas por CI verde.
 
 **Rollback:** conservar snapshot de codigo, politica, rulesets e certificados.
