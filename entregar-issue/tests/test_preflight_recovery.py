@@ -273,17 +273,23 @@ class ReconcileWriteTests(unittest.TestCase):
             output = json.loads((temp / "out.json").read_text()) if (temp / "out.json").exists() else None
             return completed, output
 
-    def test_matching_head_is_applied(self):
-        completed, output = self.run_reconcile("commit", {"head_sha": "a" * 40}, {"head_sha": "a" * 40})
+    def test_matching_commit_identity_is_applied(self):
+        expected = {"repository": "owner/repo", "ref": "refs/heads/work",
+                    "head_sha": "a" * 40, "tree_sha": "c" * 40}
+        completed, output = self.run_reconcile("commit", expected, expected)
         self.assertEqual(completed.returncode, 0)
         self.assertEqual(output["status"], "applied")
         self.assertFalse(output["retry_allowed"])
 
-    def test_divergent_head_is_not_applied(self):
-        completed, output = self.run_reconcile("commit", {"head_sha": "a" * 40}, {"head_sha": "b" * 40})
+    def test_divergent_complete_commit_is_ambiguous_without_retry(self):
+        expected = {"repository": "owner/repo", "ref": "refs/heads/work",
+                    "head_sha": "a" * 40, "tree_sha": "c" * 40}
+        observed = dict(expected, head_sha="b" * 40, tree_sha="d" * 40)
+        completed, output = self.run_reconcile("commit", expected, observed)
         self.assertEqual(completed.returncode, 1)
-        self.assertEqual(output["status"], "not-applied")
-        self.assertTrue(output["retry_allowed"])
+        self.assertEqual(output["status"], "ambiguous")
+        self.assertFalse(output["retry_allowed"])
+        self.assertEqual(output["action"], "block")
 
     def test_unobserved_state_is_ambiguous(self):
         completed, output = self.run_reconcile("comment", {"marker": "solverit-review"}, {})

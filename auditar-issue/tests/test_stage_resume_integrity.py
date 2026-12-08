@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/derive_stage_context.py"
 IDENTITY = {"repository": "owner/repo", "head_sha": "a" * 40, "base_sha": "b" * 40}
@@ -31,10 +30,22 @@ class ResumeIntegrityTests(unittest.TestCase):
         output = root / "out.json"
         output.unlink(missing_ok=True)
         reply = subprocess.run(
-            [sys.executable, str(SCRIPT), "--stage", "1",
-             "--identity", str(root / "identity.json"), "--sources", str(root / "sources.json"),
-             "--out", str(output), *extra],
-            capture_output=True, text=True, check=False,
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--stage",
+                "1",
+                "--identity",
+                str(root / "identity.json"),
+                "--sources",
+                str(root / "sources.json"),
+                "--out",
+                str(output),
+                *extra,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
         )
         return reply, json.loads(output.read_text()) if output.exists() else None
 
@@ -59,8 +70,12 @@ class ResumeIntegrityTests(unittest.TestCase):
                 if changed:
                     sources["source-manifest.json"] = {"files": ["fixture"]}
                 reply, result = self.invoke(
-                    sources, "--resume", "--resume-checkpoint", str(checkpoint),
-                    "--resume-checkpoint-sha256", digest,
+                    sources,
+                    "--resume",
+                    "--resume-checkpoint",
+                    str(checkpoint),
+                    "--resume-checkpoint-sha256",
+                    digest,
                 )
                 self.assertEqual(reply.returncode, 0, reply.stderr)
                 self.assertEqual(result["status"], "BLOCK" if changed else "READY")
@@ -69,8 +84,12 @@ class ResumeIntegrityTests(unittest.TestCase):
         checkpoint, digest = self.frozen()
         checkpoint.write_bytes(checkpoint.read_bytes() + b"\n")
         reply, result = self.invoke(
-            SOURCES, "--resume", "--resume-checkpoint", str(checkpoint),
-            "--resume-checkpoint-sha256", digest,
+            SOURCES,
+            "--resume",
+            "--resume-checkpoint",
+            str(checkpoint),
+            "--resume-checkpoint-sha256",
+            digest,
         )
         self.assertNotEqual(reply.returncode, 0)
         self.assertIn("digest mismatch", reply.stderr)

@@ -14,7 +14,12 @@ import json
 from pathlib import Path
 from typing import Any
 
-from preflight_capabilities import PreflightError, canonical_stage, derive_required, overall
+from preflight_capabilities import (
+    PreflightError,
+    canonical_stage,
+    derive_required,
+    overall,
+)
 
 SUPPORTED_SCHEMA_VERSIONS: dict[str, frozenset[int]] = {
     "controller-context": frozenset({1}),
@@ -357,6 +362,18 @@ def requirements_of(closure: dict[str, Any] | None, stage: str) -> dict[str, Any
     }
 
 
+def _checkpoint_reasons(stage: str, checkpoint: dict[str, Any], head: Any) -> list[str]:
+    reasons = []
+    freeze = checkpoint.get("freeze_sha")
+    if freeze and head and str(freeze) != str(head):
+        reasons.append("checkpoint-freeze-diverges")
+    if checkpoint.get("material_dirty_since_freeze") and stage in ("gate-final", "remediation", "remote"):
+        reasons.append("material-dirty-since-freeze")
+    if stage == "remote" and checkpoint.get("last_terminal_stage") not in ("gate-final", "remediation"):
+        reasons.append("remote-requires-terminal-checkpoint")
+    return reasons
+
+
 def build_context(stage: str, context: dict[str, Any], plan: dict[str, Any], extra: dict[str, Any], version: str | None,
                   capabilities_config: dict[str, Any] | None = None, preflight: dict[str, Any] | None = None,
                   adapter: str | None = None) -> dict[str, Any]:
@@ -371,13 +388,7 @@ def build_context(stage: str, context: dict[str, Any], plan: dict[str, Any], ext
     reasons.extend(work_item_reasons(plan))
     checkpoint = context.get("checkpoint") or {}
     head = identity_of(context, plan).get("material_head_sha")
-    freeze = checkpoint.get("freeze_sha")
-    if freeze and head and str(freeze) != str(head):
-        reasons.append("checkpoint-freeze-diverges")
-    if checkpoint.get("material_dirty_since_freeze") and stage in ("gate-final", "remediation", "remote"):
-        reasons.append("material-dirty-since-freeze")
-    if stage == "remote" and checkpoint.get("last_terminal_stage") not in ("gate-final", "remediation"):
-        reasons.append("remote-requires-terminal-checkpoint")
+    reasons.extend(_checkpoint_reasons(stage, checkpoint, head))
     missing = [name for name in spec["sources"] if extra.get(name) is None]
     # Compute the PR capability floor from the controller/plan, never from the report.
     scope = {"pull_request": identity_of(context, plan).get("pull_request_number")}
