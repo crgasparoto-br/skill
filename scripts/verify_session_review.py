@@ -62,7 +62,8 @@ TRUSTED_PATHS = (WORKFLOW, POLICY_PATH, ".github/workflows/reusable-handoff.yml"
 
 def api(path: str, *, method: str = "GET", data: dict | None = None, binary: bool = False):
     """gh is used only for authenticated GitHub calls, never model inference."""
-    require(path.startswith("/repos/") and ".." not in path, "unexpected GitHub endpoint")
+    require(path.startswith("/repos/") and all(part != ".." for part in path.split("/")),
+            "unexpected GitHub endpoint")
     command = ["gh", "api", "--method", method, path]
     if data is not None:
         command.extend(["--input", "-"])
@@ -166,17 +167,22 @@ def authenticated_certificate_event(identity: dict) -> dict:
     return github_facts.authenticated_certificate_event(identity, api)
 
 
-def authenticated_preview_reconciliation(identity: dict, certified_sha: str) -> dict:
-    return github_facts.authenticated_preview_reconciliation(identity, certified_sha, api)
+def authenticated_preview_reconciliation(identity: dict, certified_sha: str, *,
+                                         recorded_base_sha: str | None = None) -> dict:
+    return github_facts.authenticated_preview_reconciliation(
+        identity, certified_sha, api, recorded_base_sha=recorded_base_sha)
 
 
 def reconcile_target(packet: dict, live_identity: dict) -> dict | None:
     return github_facts.reconcile_target(
-        packet, live_identity, authenticated_certificate_event, authenticated_preview_reconciliation)
+        packet, live_identity, authenticated_certificate_event, authenticated_preview_reconciliation,
+        api=api)
 
 
-def authenticated_implementation_provenance(identity: dict, metadata: dict) -> dict:
-    return github_facts.authenticated_implementation_provenance(identity, metadata, pages, api)
+def authenticated_implementation_provenance(identity: dict, metadata: dict, *,
+                                            provenance_base_sha: str | None = None) -> dict:
+    return github_facts.authenticated_implementation_provenance(
+        identity, metadata, pages, api, provenance_base_sha=provenance_base_sha)
 
 
 
@@ -391,7 +397,10 @@ def recheck_inputs(packet: dict) -> None:
     observed, _ = target(repo, ident["pull_request"], ident["issue"], (ROOT / POLICY_PATH).read_bytes())
     reconcile_target(packet, observed)
     if "implementation_provenance" in packet:
-        verified = authenticated_implementation_provenance(ident, packet)
+        recorded = packet["implementation_provenance"]
+        recorded_base = recorded.get("provenance_base_sha") if isinstance(recorded, dict) else None
+        verified = authenticated_implementation_provenance(
+            ident, packet, provenance_base_sha=recorded_base)
         require(verified == packet["implementation_provenance"],
                 "GitHub implementation history changed during review")
 
@@ -562,7 +571,10 @@ def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None 
         wants_provenance = isinstance(declared, dict) and isinstance(declared.get("implementation"), dict)
         if wants_provenance and policy.get("implementation_provenance") == {
                 "mode": "enabled", "type": PROVENANCE_TYPE}:
-            packet["implementation_provenance"] = authenticated_implementation_provenance(packet["identity"], packet)
+            recorded = packet.get("implementation_provenance")
+            recorded_base = recorded.get("provenance_base_sha") if isinstance(recorded, dict) else None
+            packet["implementation_provenance"] = authenticated_implementation_provenance(
+                packet["identity"], packet, provenance_base_sha=recorded_base)
         snapshot = review_snapshot(selected, repo, number)
         receipt["review_comment_id"] = selected["id"]
         # A write-capable, currently authorized operator is required in addition to

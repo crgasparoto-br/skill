@@ -250,7 +250,7 @@ def test_main_revalidates_artifact_policy_independently(tmp_path, monkeypatch, f
         return facts.certified_evidence(
             identity, checks, tmp_path, api=api, unpack=runner.unpack,
             authenticated_certificate_event=lambda _: event,
-            authenticated_preview_reconciliation=lambda *_: {"certified_sha": preview},
+            authenticated_preview_reconciliation=lambda *_, **__: {"certified_sha": preview},
             root=ROOT, audit_transport={"mode": "native-github-audit", "contract_sha256": contract_hash})
 
     rejected = {
@@ -280,7 +280,7 @@ def test_neutral_packet_keeps_fallback_optional_on_main_without_granting_it(monk
     def provenance(identity, metadata):
         assert identity is packet["identity"] and metadata is packet
         if not linear:
-            raise ValueError("GitHub PR commits are not an authenticated linear material chain from base")
+            raise ValueError("GitHub PR commits are not an authenticated linear material chain from the recorded fork point")
         return {"fixture": "material linear Git history verified"}
 
     monkeypatch.setattr(runner, "authenticated_implementation_provenance", provenance)
