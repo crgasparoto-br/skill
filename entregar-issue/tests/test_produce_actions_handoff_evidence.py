@@ -31,13 +31,17 @@ def git(root: Path, *args: str) -> str:
                           text=True, check=True).stdout.strip()
 
 
-def fixture(tmp_path: Path, *, dossier=True, skipped=False, location="legacy"):
+def fixture(tmp_path: Path, *, dossier=True, skipped=False, location="legacy", baseline_files=None):
     root = tmp_path / "repo"
     root.mkdir()
     git(root, "init", "-b", "develop")
     git(root, "config", "user.email", "ci@example.invalid")
     git(root, "config", "user.name", "CI Test")
     (root / "README.md").write_text("baseline\n")
+    for name, content in (baseline_files or {}).items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
     git(root, "add", ".")
     git(root, "commit", "-m", "baseline")
     start = git(root, "rev-parse", "HEAD")
@@ -196,6 +200,35 @@ def test_invalid_scoped_dossier_does_not_fallback_to_matching_legacy(tmp_path, m
     with pytest.raises(ValueError, match=expected):
         producer.produce(root, out, event, "develop")
     assert not (out / "certification-inputs.json").exists()
+
+
+@pytest.mark.parametrize(("location", "failure"), [
+    pytest.param("scoped", None, id="current-dossier"),
+    pytest.param("wrong-scoped", "targets a different PR", id="reject-foreign-scoped-dossier"),
+    pytest.param("historical-only", "pr-113", id="preserve-legacy-and-report-missing"),
+])
+def test_dossier_collection_preserves_policy_and_consumer_boundary(tmp_path, monkeypatch, location, failure):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    sentinel_files = {
+        ".github/workflows/fixture.yml": b"name: synthetic workflow fixture\n",
+        ".github/session-review-policy.json": b'{"synthetic": true}\n',
+        "config/consumer-pin.fixture": b"synthetic consumer pin\n",
+    }
+    root, out, event, legacy, head = fixture(tmp_path, location=location, baseline_files=sentinel_files)
+    paths = [*sentinel_files, (legacy / "manifest.json").relative_to(root).as_posix()]
+    before = {name: (root / name).read_bytes() for name in paths}
+    if failure is None:
+        producer.produce(root, out, event, "develop")
+        assert json.loads((out / "certification-inputs.json").read_text())["subject_sha"] == head
+    else:
+        expected = producer.MissingReviewedEvidenceError if location == "historical-only" else ValueError
+        with pytest.raises(expected, match=failure):
+            producer.produce(root, out, event, "develop")
+        assert not (out / "certification-inputs.json").exists()
+    assert git(root, "rev-parse", "HEAD") == head
+    assert git(root, "status", "--porcelain") == ""
+    assert {name: (root / name).read_bytes() for name in paths} == before
+    assert not (out / ".audit/entregar-issue/handoff-ready.json").exists()
 
 
 def test_missing_reviewed_evidence_is_blocked_with_candidate_inventory(tmp_path, monkeypatch):
