@@ -1,3 +1,4 @@
+import importlib
 import json
 import sys
 import unittest
@@ -5,8 +6,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from preflight_capabilities import PreflightError, derive_required
-from stage_runtime import capability_block
+preflight = importlib.import_module("preflight_capabilities")
+PreflightError = preflight.PreflightError
+derive_required = preflight.derive_required
+capability_block = importlib.import_module("stage_runtime").capability_block
 
 CONFIG = json.loads((ROOT.parent / "config/capabilities.json").read_text())
 IDENTITY = {"pull_request": 3}
@@ -40,7 +43,7 @@ class CanonicalPreflight(unittest.TestCase):
         base = derive_required("specialties", CONFIG, PLAN, IDENTITY, "connector-only")
         req = lambda n: {"capability": n, "state": "PASS", "evidence": "test fixture"}
         visual = {**PLAN, "required_gates": ["visual"]}
-        for plan, inventory in ((visual, base), (PLAN, base + ["visual-validation"])):
+        for plan, inventory in ((visual, base), (PLAN, [*base, "visual-validation"])):
             supplied = {"schema_version": 1, "stage": "specialties", "status": "READY",
                         "required": inventory, "results": [req(n) for n in inventory]}
             with self.subTest(plan=plan):
