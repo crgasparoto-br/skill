@@ -1,12 +1,13 @@
 """The trusted producer remains fail-closed and only reports static reason codes."""
+import importlib
+import sys
 from copy import deepcopy
 from pathlib import Path
-import sys
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from session_review_github import _technical_producer  # noqa: E402
+github_facts = importlib.import_module("session_review_github")
 
 REPO = "example/project"
 ENDPOINT = f"/repos/{REPO}/actions/runs/7"
@@ -28,7 +29,7 @@ CHECK_JOB = {
     **JOB,
     "id": 8,
     "name": CHECK["name"],
-    "check_run_url": f"https://api.github.com/repos/{REPO}/check-runs/8",
+    "check_run_url": f"{github_facts.technical_api_root()}/repos/{REPO}/check-runs/8",
 }
 
 
@@ -37,7 +38,7 @@ def evaluate(producer):
         assert path == f"{ENDPOINT}/attempts/1/jobs?per_page=100"
         return {"total_count": 2, "jobs": [CHECK_JOB, producer]}
 
-    return _technical_producer(
+    return github_facts._technical_producer(  # noqa: SLF001 - exercita o limite privado sem chamadas remotas
         read_only, ENDPOINT, 7, HEAD, 1, 1, 8, REPO, CHECK, "producer", UPLOAD, None
     )
 
