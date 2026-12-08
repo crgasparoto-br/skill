@@ -55,8 +55,45 @@ def authenticated_certificate_event(identity: dict, api) -> dict:
         "head": {"sha": identity["head_sha"], "repo": {"full_name": repo}}}}
 
 
-def authenticated_preview_reconciliation(identity: dict, certified_sha: str, api) -> dict:
-    """Reconcile GitHub synthetic merges only after authenticating both Git commits."""
+def authenticated_fork_point_ancestor(repo: str, fork_point: str, base_sha: str, api) -> None:
+    """Require the recorded fork point to be an ancestor of (or equal to) the live base.
+
+    The GitHub compare endpoint is the authenticated source: the merge base of
+    fork-point...base must be the fork point itself and the base must be ahead
+    of (or identical to) it. Any transport failure, divergence or foreign
+    history fails closed as an unauthenticated linear chain.
+    """
+    require(isinstance(fork_point, str) and SHA.fullmatch(fork_point)
+            and isinstance(base_sha, str) and SHA.fullmatch(base_sha),
+            "invalid fork-point or base identity")
+    if fork_point == base_sha:
+        return
+    try:
+        comparison = api(f"/repos/{repo}/compare/{fork_point}...{base_sha}")
+    except Exception as exc:
+        raise ValueError(
+            "recorded fork point is not an authenticated ancestor of the live base "
+            "(linear material chain cannot be rebound)"
+        ) from exc
+    merge_base = comparison.get("merge_base_commit") if isinstance(comparison, dict) else None
+    require(isinstance(comparison, dict) and isinstance(merge_base, dict)
+            and merge_base.get("sha") == fork_point
+            and comparison.get("status") in {"ahead", "identical"},
+            "recorded fork point is not an authenticated ancestor of the live base "
+            "(linear material chain cannot be rebound)")
+
+
+def authenticated_preview_reconciliation(identity: dict, certified_sha: str, api, *,
+                                         recorded_base_sha: str | None = None) -> dict:
+    """Reconcile GitHub synthetic merges only after authenticating both Git commits.
+
+    The certified preview was built against the recorded base; the current
+    preview is built against the live base. When the recorded base differs
+    from the live base, it must itself be an authenticated ancestor of the
+    live base (fork-point tolerance), and both previews must still share the
+    same material tree. The recorded base defaults to the live base, which
+    preserves the previous exact-base behaviour.
+    """
     current = identity["merge_preview_sha"]
     require(isinstance(certified_sha, str) and SHA.fullmatch(certified_sha)
             and isinstance(current, str) and SHA.fullmatch(current),
@@ -66,49 +103,87 @@ def authenticated_preview_reconciliation(identity: dict, certified_sha: str, api
         # The authenticated_certificate_event reader already validated parents.
         return {**proof, "mode": "exact"}
 
-    def checked_commit(sha: str) -> str:
+    recorded_base = recorded_base_sha if recorded_base_sha is not None else identity["base_sha"]
+    require(isinstance(recorded_base, str) and SHA.fullmatch(recorded_base),
+            "invalid recorded merge preview base")
+    if recorded_base != identity["base_sha"]:
+        authenticated_fork_point_ancestor(identity["repository"], recorded_base,
+                                          identity["base_sha"], api)
+
+    def checked_commit(sha: str, expected_base: str) -> str:
         obj = api(f"/repos/{identity['repository']}/git/commits/{sha}")
         parents = obj.get("parents") if isinstance(obj, dict) else None
         tree = obj.get("tree") if isinstance(obj, dict) else None
         require(isinstance(obj, dict) and obj.get("sha") == sha
                 and isinstance(parents, list) and len(parents) == 2
                 and all(isinstance(p, dict) for p in parents)
-                and [p.get("sha") for p in parents] == [identity["base_sha"], identity["head_sha"]],
+                and [p.get("sha") for p in parents] == [expected_base, identity["head_sha"]],
                 "merge preview has incorrect ordered base/HEAD parents")
         require(isinstance(tree, dict) and isinstance(tree.get("sha"), str)
                 and SHA.fullmatch(tree["sha"]), "authenticated merge preview tree is missing")
         return tree["sha"]
 
-    original_tree = checked_commit(certified_sha)
-    current_tree = checked_commit(current)
+    original_tree = checked_commit(certified_sha, recorded_base)
+    current_tree = checked_commit(current, identity["base_sha"])
     require(original_tree == current_tree, "merge preview tree differs from certified result")
     return {**proof, "mode": "equivalent-ordered-parents-and-tree", "tree_sha": original_tree,
             "ordered_parents": [identity["base_sha"], identity["head_sha"]]}
 
 
 def reconcile_target(packet: dict, live_identity: dict,
-                     authenticated_certificate_event, authenticated_preview_reconciliation) -> dict | None:
-    """Stabilize the certified preview without weakening the exact base/HEAD checks."""
+                     authenticated_certificate_event, authenticated_preview_reconciliation,
+                     api=None) -> dict | None:
+    """Stabilize the certified preview without weakening the exact base/HEAD checks.
+
+    The recorded base may advance while the packet is being reviewed, but only
+    when the packet carries fork-point provenance: the recorded fork point
+    must still be an authenticated ancestor of the live base, and every other
+    identity field must be unchanged. Any other drift still fails closed.
+    """
     original = packet["identity"]
     if "merge_preview_reconciliation" not in packet:
         require(live_identity == original, "PR or issue identity/preview changed")
         return None
     current_fields = {k: v for k, v in live_identity.items() if k != "merge_preview_sha"}
     stable_fields = {k: v for k, v in original.items() if k != "merge_preview_sha"}
-    require(current_fields == stable_fields, "PR or issue base/HEAD/source identity changed")
+    if current_fields != stable_fields:
+        differing = {k for k in current_fields if current_fields[k] != stable_fields.get(k)}
+        require(differing == {"base_sha"}, "PR or issue base/HEAD/source identity changed")
+        proof = packet.get("implementation_provenance")
+        require(isinstance(proof, dict) and isinstance(proof.get("provenance_base_sha"), str)
+                and SHA.fullmatch(proof["provenance_base_sha"]),
+                "PR or issue base/HEAD/source identity changed")
+        require(api is not None,
+                "recorded fork point cannot be authenticated without a GitHub transport")
+        authenticated_fork_point_ancestor(original["repository"], proof["provenance_base_sha"],
+                                          live_identity["base_sha"], api)
     authenticated_certificate_event(live_identity)
-    proof = authenticated_preview_reconciliation(live_identity, original["merge_preview_sha"])
+    proof = authenticated_preview_reconciliation(live_identity, original["merge_preview_sha"],
+                                                 recorded_base_sha=original["base_sha"])
     require(packet["merge_preview_reconciliation"]["certified_sha"] == proof["certified_sha"],
             "certification preview identity was replaced")
     return proof
 
 
-def authenticated_implementation_provenance(identity: dict, metadata: dict, pages, api) -> dict:
-    """Rebuild the linear material commit chain using only authenticated GitHub API."""
+def authenticated_implementation_provenance(identity: dict, metadata: dict, pages, api, *,
+                                            provenance_base_sha: str | None = None) -> dict:
+    """Rebuild the linear material commit chain using only authenticated GitHub API.
+
+    Fork-point provenance: the chain is anchored at the commit where the
+    material history starts (the fork point), not at the PR's current base.
+    The fork point must be an authenticated ancestor of the current base, so
+    a base advance does not invalidate a chain that was verified against an
+    older base. The proof records the fork point instead of the base, which
+    keeps it stable across base advances with an unchanged chain. When a
+    recorded fork point is supplied (re-verification), the derived chain
+    must start exactly there.
+    """
     repo, number = identity["repository"], identity["pull_request"]
     commits = pages(repo, f"pulls/{number}/commits")
     require(bool(commits) and len(commits) <= 2500, "material GitHub PR commits missing or truncated")
-    seen, previous, shas = set(), identity["base_sha"], []
+    seen, shas = set(), []
+    previous = None
+    fork_point = None
     for row in commits:
         sha = row.get("sha")
         require(isinstance(sha, str) and SHA.fullmatch(sha) and sha not in seen,
@@ -117,14 +192,28 @@ def authenticated_implementation_provenance(identity: dict, metadata: dict, page
         parents = obj.get("parents") if isinstance(obj, dict) else None
         require(isinstance(obj, dict) and obj.get("sha") == sha
                 and isinstance(parents, list) and len(parents) == 1
-                and isinstance(parents[0], dict) and parents[0].get("sha") == previous,
-                "GitHub PR commits are not an authenticated linear material chain from base")
+                and isinstance(parents[0], dict),
+                "GitHub PR commits are not an authenticated linear material chain from the recorded fork point")
+        parent_sha = parents[0].get("sha")
+        require(isinstance(parent_sha, str) and SHA.fullmatch(parent_sha),
+                "GitHub PR material commit has an invalid parent")
+        if previous is None:
+            fork_point = parent_sha
+            if provenance_base_sha is not None:
+                require(fork_point == provenance_base_sha,
+                        "GitHub PR commits are not an authenticated linear material chain from the recorded fork point")
+        else:
+            require(parent_sha == previous,
+                    "GitHub PR commits are not an authenticated linear material chain from the recorded fork point")
         seen.add(sha)
         shas.append(sha)
         previous = sha
     require(previous == identity["head_sha"], "GitHub PR commits do not terminate at material HEAD")
+    require(isinstance(fork_point, str) and SHA.fullmatch(fork_point),
+            "material chain has no authenticated fork point")
+    authenticated_fork_point_ancestor(repo, fork_point, identity["base_sha"], api)
     return {"type": PROVENANCE_TYPE, "repository": repo, "pull_request": number,
-            "issue": identity["issue"], "base_sha": identity["base_sha"],
+            "issue": identity["issue"], "provenance_base_sha": fork_point,
             "head_sha": identity["head_sha"], "commits": shas,
             "handoff": {"artifact_id": metadata["artifact_id"], "digest": metadata["artifact_digest"]}}
 
@@ -440,8 +529,25 @@ def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, un
     # may differ; all other bytes remain bound to the trusted PR/issue.
     expected = copy.deepcopy(event)
     expected["pull_request"]["merge_commit_sha"] = certified_sha
-    require(recorded == expected, "certification event altered or stale against authenticated PR")
-    proof = authenticated_preview_reconciliation(identity, certified_sha)
+    # Fork-point tolerance: the recorded event may be bound to an older base
+    # than the live one. Every other field must match exactly, and the
+    # recorded base must be an authenticated ancestor of the live base; a
+    # recorded base that is not is the same stale event as before.
+    recorded_base = (recorded_pr.get("base") or {}).get("sha")
+    live_base = (expected["pull_request"].get("base") or {}).get("sha")
+    if recorded_base != live_base:
+        try:
+            authenticated_fork_point_ancestor(repo, recorded_base, live_base, api)
+        except ValueError as exc:
+            raise ValueError("certification event altered or stale against authenticated PR") from exc
+        normalized_recorded = copy.deepcopy(recorded)
+        normalized_recorded["pull_request"]["base"]["sha"] = live_base
+        require(normalized_recorded == expected,
+                "certification event altered or stale against authenticated PR")
+    else:
+        require(recorded == expected, "certification event altered or stale against authenticated PR")
+    proof = authenticated_preview_reconciliation(identity, certified_sha,
+                                                 recorded_base_sha=recorded_base)
     # The original pre-test preview and the preview written into the handoff
     # may differ from GitHub's current synthetic merge without changing code.
     # Authenticate the third commit before giving the strict legacy verifier
@@ -453,8 +559,10 @@ def certified_evidence(identity: dict, checks: dict, directory: Path, *, api, un
             and preflight_snapshot["identity"].get("merge_preview_sha") == original_preview,
             "pre-test merge preview differs from authenticated snapshot")
     if mode == "certified-handoff":
+        reconcile = lambda ident, sha: authenticated_preview_reconciliation(
+            ident, sha, recorded_base_sha=recorded_base)
         certificate_reconciliation = _legacy_certificate_proof(
-            directory, identity, recorded, authenticated_preview_reconciliation)
+            directory, identity, recorded, reconcile)
     else:
         _native_contract_proof(directory, identity, audit_transport)
         certificate_reconciliation = None
