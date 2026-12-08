@@ -19,7 +19,7 @@ O contexto de etapa do auditor e uma **vista derivada**, nunca uma nova fonte de
 
 A derivacao e deterministica e idempotente: os mesmos insumos produzem o mesmo contexto, sem IA, sem julgamento subjetivo e sem chamada externa. Timestamps de observacao, ordem de mensagens e telemetria nao alteram o contexto; apenas identidade, fingerprints de fonte, politica, versao de contrato e checkpoint o fazem.
 
-Se a fonte obrigatoria da etapa nao existir ou nao puder ser lida, o contexto e `UNKNOWN`; se existir e contradizer o plano, a identidade ou a classificacao de transporte, o contexto e `BLOCK`. Em ambos os casos a etapa nao avanca.
+Se a fonte obrigatoria da etapa nao existir ou nao puder ser lida, o contexto e `UNKNOWN`; se existir e contradizer o plano, a identidade ou a classificacao de transporte, o contexto e `BLOCK`. Em ambos os casos a etapa nao avanca. Se uma divergencia de identidade ou contrato ja estiver estabelecida, ela prevalece sobre uma fonte ausente: bloquear e reclassificar antes de retomar.
 
 O contexto nunca autoriza escrita. `write_owner` no contexto do auditor e sempre a propria auditoria em modo somente leitura; o dono de remediacao continua sendo derivado de `delivery_origin` (`entregar-issue` em `direct-entregar-issue`, ninguem em `standalone-unknown`) e so age depois do parecer.
 
@@ -35,15 +35,16 @@ O contexto nunca autoriza escrita. `write_owner` no contexto do auditor e sempre
     "work_item_number": 246,
     "pull_request_number": 301,
     "base_ref": "develop",
-    "base_sha": "0000000",
-    "material_head_sha": "1111111",
-    "published_handoff_head_sha": "2222222"
+    "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "merge_preview_sha": "cccccccccccccccccccccccccccccccccccccccc",
+    "published_handoff_head_sha": "dddddddddddddddddddddddddddddddddddddddd"
   },
   "fingerprints": {"contract": "sha256:...", "certificate": "sha256:...", "diff": "sha256:...", "evidence": "sha256:..."},
   "policy": {"audit_transport": "certified-handoff", "evidence_profile": "standard", "validity": "independent", "blocker_bounded": false},
   "contract_version": "2026-08-20.3",
-  "checkpoint": {"last_terminal_stage": "identity-sources", "frozen_head_sha": "1111111", "identity_revalidated": false},
-  "required_sources": ["handoff-ready.json", "specification-snapshot.json", "requirement-closure.json", "runs/checks exact-head"],
+  "checkpoint": {"last_terminal_stage": "identity-sources", "frozen_head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "identity_revalidated": false},
+  "required_sources": ["runs/checks exact-head", "changed_files", "references/gate-preflight.md"],
   "gates": ["gate-preflight", "declared-reached-passed"],
   "write_owner": "auditar-issue (somente leitura)",
   "action": "classify-each-required-gate",
@@ -62,13 +63,17 @@ O contexto nao armazena resultado de gate, findings, veredito, `rejection_id` ne
 ## Derivacao
 
 1. resolver a etapa a partir do `checkpoint.last_terminal_stage`, do evento corrente (abertura, retorno de transporte, reauditoria, reconsulta final) ou da etapa indicada pelo `SKILL.md`;
-2. comparar `identity` com a identidade congelada na abertura e com a reconsultada no fim; qualquer divergencia de `material_head_sha`, `base_sha`, merge preview ou pacote material e `BLOCK`;
+2. comparar `identity` com a identidade congelada na abertura e com a reconsultada no fim; qualquer divergencia do HEAD material (`head_sha` na CLI), `base_sha`, merge preview ou pacote material e `BLOCK`;
 3. comparar `fingerprints` de contrato, certificado, diff e evidencia com os artefatos correntes;
 4. conferir `contract_version` contra `contracts/version.json`;
 5. listar `required_sources` e `gates` da etapa a partir da matriz abaixo e do modo classificado;
 6. emitir `status`, `reason` e `next_action`, sem executar a acao por conta propria.
 
 A derivacao e executavel: `scripts/derive_stage_context.py --stage <numero> --identity <json> --sources <json>` le a matriz abaixo, exige identidade imutavel e fontes obrigatorias (tratando `ou` como alternativa) e emite `READY`, `BLOCK` ou `UNKNOWN` com `write_owner=auditar-issue-read-only`. Identidade congelada divergente, versao de contrato divergente ou fonte ausente reprovam sem escrever outro artefato.
+
+Na etapa 7, informar `--delivery-mode controller|independent` a partir da rota ja classificada pelo contrato. Somente o envelope da rota escolhida e obrigatorio, pelo nome literal do arquivo; modo ausente fica `UNKNOWN`. O argumento nao classifica a rota nem concede autoridade.
+
+A etapa 7 tem duas verificacoes: `--delivery-phase prepare` exige identidade reconsultada e o validador, permite apenas preparar parecer e envelope locais; `--delivery-phase finalize` (padrao) exige tambem parecer e envelope da rota antes de entregar. Nao entregar, publicar ou aprovar workflow com a prontidao de preparacao.
 
 Nenhuma etapa pode ser iniciada sem contexto `READY` para a identidade corrente. Uma mudanca de identidade material (novo commit, nova base, novo certificado ou nova classificacao de transporte) invalida o contexto anterior e exige nova derivacao, mesmo que a etapa seja a mesma.
 

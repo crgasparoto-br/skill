@@ -219,6 +219,8 @@ No mesmo contexto: `Pre-auditoria com achados` ou `Pre-auditoria sem achados mat
 
 ### 7. Entregar
 
+Apos a reconsulta de somente leitura do passo 1 e antes de produzir os arquivos, derivar contexto da etapa 7 com `--delivery-mode controller|independent` da rota ja classificada e `--delivery-phase prepare`. Esse READY permite somente preparar os arquivos locais. Antes de devolver o resultado, derivar novamente com `--delivery-phase finalize` na mesma identidade e rota, incluindo o parecer e o envelope correspondente. A finalizacao nao muda as regras de validacao, assinatura ou autoridade.
+
 1. Reconsultar identidade e estado remoto relevante em modo somente leitura; nao disparar ou aprovar workflow. Em result-only child, confirmar novamente parent + allowlist e que o material head certificado nao mudou.
 2. Invalidar o parecer se head, base, merge preview ou input material mudar.
 3. Produzir relatorio humano com o resultado na primeira linha, conforme `references/report-template.md`. Em `independent` + `REPROVADA`, gerar um novo `rejection_id` somente para rejeicao nova; em `same-finding-still-open`, recuperar e reutilizar o ID anterior, preservando finding ID e `rejection_lineage.mode=continuation`. Incluir tambem o estado dos gates e a matriz `declared/reached/passed` quando houver suite abortada ou `blocker-bounded`.

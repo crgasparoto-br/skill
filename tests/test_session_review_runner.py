@@ -5,7 +5,9 @@ import copy
 import importlib
 import io
 import json
+import os
 import stat
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -1020,31 +1022,263 @@ def test_review_journal_rejects_inconsistent_pages(review_backend, monkeypatch, 
         runner.review_journal("owner/repo", "a" * 40)
 
 
-def test_review_accepts_only_presentation_differences_across_rest_forms(review_backend):
+def enable_origin_readback(backend, monkeypatch, tmp_path):
+    trace = tmp_path / "trace"
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("SESSION_REVIEW_ORIGIN_DIR", str(trace))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_RUN_ID", "4321")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+
+    def api(path, *, method="GET", data=None):
+        row = backend.api(path, method=method, data=data)
+        if method == "GET" and "/check-runs/" in path:
+            row["check_suite"] = {"id": 19}
+        return row
+
+    monkeypatch.setattr(runner, "api", api)
+    return trace, output
+
+
+def test_review_accepts_only_presentation_differences_across_rest_forms(review_backend, monkeypatch, tmp_path, capsys):
     backend = review_backend
+    enable_origin_readback(backend, monkeypatch, tmp_path)
     comment = backend.comments[0]
-    comment["user"]["avatar_url"] = "https://avatars.example/u/123?v=4"
-    comment["performed_via_github_app"] = {"id": 123, "name": "listed-app"}
+    comment["user"]["avatar_url"] = "https://avatars.example/synthetic-before"
 
     def single_form(value):
-        value["pin"] = None  # Absent in the listing, null in the individual GET.
-        value["user"]["avatar_url"] = "https://avatars.example/u/123?cache=one&v=4"
-        value["performed_via_github_app"] = {"id": 456, "name": "individual-app"}
+        # Initial selection differs only on pin. Final selection differs on
+        # avatar and app only; accidentally using the initial pair must fail.
+        if backend.rechecks == 0:
+            value["pin"] = None
+        else:
+            value["user"]["avatar_url"] = "https://avatars.example/synthetic-after"
+            value["performed_via_github_app"] = {"name": "synthetic-app"}
         return value
 
     backend.get_comment_form = single_form
-
-    def change_presentation_only():
-        comment["pin"] = {"ignored": True}
-        comment["user"]["avatar_url"] = "https://avatars.example/u/123?cache=two&v=4"
-        comment["performed_via_github_app"] = None
-
-    backend.on_recheck = change_presentation_only
+    backend.on_recheck = lambda: comment.update(pin=None)
     assert backend.run() == 0
-    assert backend.review_list_reads == 3  # Initial selection and two rereads.
-    assert backend.review_get_reads == 2  # Each selected review is fetched twice.
+    logs = capsys.readouterr().out.splitlines()
+    diagnostic = [line for line in logs if line.startswith("SESSION_REVIEW_REST_OBSERVATION ")]
+    assert len(diagnostic) == 1
+    assert json.loads(diagnostic[0].split(" ", 1)[1]) == {
+        "run_id": 4321, "run_attempt": 2, "check_id": backend.checks[-1]["id"],
+        "review_comment_id": comment["id"], "semantic_snapshot_equal": True,
+        "presentation_differences": {"pin": False, "avatar_url": True, "performed_via_github_app": True},
+    }
+    assert not any(value in diagnostic[0] for value in ("synthetic-before", "synthetic-after", "synthetic-app"))
+    assert runner.review_rest_presentation_differences(comment, copy.deepcopy(comment)) == {
+        "pin": False, "avatar_url": False, "performed_via_github_app": False,
+    }
+    assert backend.review_list_reads == 3
+    assert backend.review_get_reads == 2
     assert backend.rechecks == 1
     assert backend.checks[-1]["conclusion"] == "success"
+
+
+def test_rest_diagnostic_does_not_disclose_raw_comment_or_metadata(
+    review_backend, monkeypatch, tmp_path, capsys,
+):
+    backend = review_backend
+    enable_origin_readback(backend, monkeypatch, tmp_path)
+    listed = backend.comments[0]
+    listed["pin"] = "SYNTHETIC_LIST_PIN"
+    listed["user"]["avatar_url"] = "https://avatars.example/SYNTHETIC_LIST_AVATAR"
+    listed["performed_via_github_app"] = {"name": "SYNTHETIC_LIST_APP", "id": 5101}
+    listed["fixture_extension"] = {"opaque": "SYNTHETIC_RAW_EXTENSION"}
+
+    def individual_form(comment):
+        comment["pin"] = "SYNTHETIC_GET_PIN"
+        comment["user"]["avatar_url"] = "https://avatars.example/SYNTHETIC_GET_AVATAR"
+        comment["performed_via_github_app"] = {"name": "SYNTHETIC_GET_APP", "id": 5102}
+        return comment
+
+    backend.get_comment_form = individual_form
+    assert backend.run() == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 2
+    assert lines[0].startswith("SESSION_REVIEW_REST_OBSERVATION ")
+    assert lines[1] == "Verified evidence-bound session review. Session separation is operator-attested, NOT third-party identity."
+    assert json.loads(lines[0].split(" ", 1)[1]) == {
+        "run_id": 4321, "run_attempt": 2, "check_id": backend.checks[-1]["id"], "review_comment_id": 20,
+        "semantic_snapshot_equal": True,
+        "presentation_differences": {"pin": True, "avatar_url": True, "performed_via_github_app": True},
+    }
+    transcript = "\n".join(lines)
+    assert "SYNTHETIC_" not in transcript
+    assert listed["body"] not in transcript
+    assert "fixture_extension" not in transcript
+
+
+def test_rest_diagnostic_schema_distinguishes_absent_null_and_identical_pin(capsys):
+    proof = {"run_id": 30, "run_attempt": 2, "check_id": 40}
+    listed = {"user": {"avatar_url": "https://avatars.example/avatar"}, "performed_via_github_app": {"id": 90}}
+    for left, right, pin_changed in (
+        (listed, copy.deepcopy(listed), False),
+        (listed, {**copy.deepcopy(listed), "pin": None}, True),
+        ({**listed, "pin": None}, {**copy.deepcopy(listed), "pin": None}, False),
+    ):
+        runner.log_successful_review("summary", proof, 50, left, right)
+        diagnostic, summary = capsys.readouterr().out.splitlines()
+        assert summary == "summary"
+        assert diagnostic.startswith("SESSION_REVIEW_REST_OBSERVATION ")
+        observation = json.loads(diagnostic.split(" ", 1)[1])
+        assert observation == {
+            "run_id": 30, "run_attempt": 2, "check_id": 40, "review_comment_id": 50,
+            "semantic_snapshot_equal": True,
+            "presentation_differences": {"pin": pin_changed, "avatar_url": False, "performed_via_github_app": False},
+        }
+        assert observation["semantic_snapshot_equal"] is True
+        assert all(type(value) is bool for value in observation["presentation_differences"].values())
+
+
+def test_rest_diagnostic_cannot_start_transport_after_origin_is_durable(
+    review_backend, monkeypatch, tmp_path, capsys,
+):
+    backend = review_backend
+    trace, output = enable_origin_readback(backend, monkeypatch, tmp_path)
+    api = runner.api
+    unexpected = []
+    log = runner.log_successful_review
+
+    def guarded_api(path, *, method="GET", data=None):
+        if output.exists():
+            unexpected.append((method, path))
+            raise OSError("unexpected transport after authenticated publication")
+        return api(path, method=method, data=data)
+
+    def observed_log(*args):
+        assert list(trace.glob("*.json"))
+        assert output.read_text() == "review_origin_present=true\n"
+        return log(*args)
+
+    monkeypatch.setattr(runner, "api", guarded_api)
+    monkeypatch.setattr(runner, "log_successful_review", observed_log)
+    assert backend.run() == 0
+    assert unexpected == []
+    assert capsys.readouterr().out.count("SESSION_REVIEW_REST_OBSERVATION ") == 1
+
+
+def test_rest_diagnostic_preserves_complete_authenticated_api_sequence(
+    review_backend, monkeypatch, tmp_path, capsys,
+):
+    backend = review_backend
+    enable_origin_readback(backend, monkeypatch, tmp_path)
+    api = runner.api
+    observed = []
+
+    def recorded_api(path, *, method="GET", data=None):
+        observed.append((method, path.removeprefix("/repos/owner/repo/")))
+        return api(path, method=method, data=data)
+
+    monkeypatch.setattr(runner, "api", recorded_api)
+    assert backend.run() == 0
+    assert capsys.readouterr().out.count("SESSION_REVIEW_REST_OBSERVATION ") == 1
+    commit = "commits/" + backend.pr["head"]["sha"]
+    assert observed == [
+        ("GET", "pulls/10"),
+        ("GET", f"{commit}/check-runs?check_name=Verify%20session%20review%20%28exact%20SHA%29&filter=all&per_page=100&page=1"),
+        ("POST", "check-runs"),
+        ("GET", f"{commit}/pulls?per_page=100&page=1"),
+        ("GET", "issues/9"),
+        ("GET", "issues/10/comments?per_page=100&page=1"),
+        ("GET", "issues/comments/20"),
+        ("GET", "issues/10/comments?per_page=100&page=1"),
+        ("GET", "pulls/10"),
+        ("GET", "issues/9"),
+        ("GET", "issues/comments/20"),
+        ("GET", "issues/10/comments?per_page=100&page=1"),
+        ("GET", "pulls/10"),
+        ("GET", "issues/9"),
+        ("GET", f"{commit}/pulls?per_page=100&page=1"),
+        ("GET", "check-runs/1"),
+        ("PATCH", "check-runs/1"),
+        ("GET", "check-runs/1"),
+    ]
+
+
+@pytest.mark.parametrize(("failure", "persistent"), [
+    (OSError, False), (ValueError, False), (OSError, True), (ValueError, True),
+])
+def test_log_failure_cannot_revoke_authenticated_review(review_backend, monkeypatch, tmp_path, failure, persistent):
+    backend = review_backend
+    trace, output = enable_origin_readback(backend, monkeypatch, tmp_path)
+    attempts = []
+
+    def print_advisory(message):
+        attempts.append(message)
+        if persistent or message.startswith("SESSION_REVIEW_REST_OBSERVATION "):
+            raise failure("synthetic log unavailable")
+
+    monkeypatch.setattr(runner, "write_advisory_line", print_advisory)
+    assert backend.run() == 0
+    assert len(attempts) == 2
+    assert attempts[0].startswith("SESSION_REVIEW_REST_OBSERVATION ")
+    assert attempts[1].startswith("Verified evidence-bound session review")
+    assert [body.get("conclusion") for _, body in backend.writes] == [None, "success"]
+    check = backend.checks[-1]
+    receipt = json.loads(check["output"]["text"])
+    assert check["conclusion"] == "success"
+    assert check["external_id"] == receipt["fingerprint"]
+    assert json.loads((trace / f"{check['id']}.json").read_bytes()) == {
+        "schema_version": 2, "run_id": 4321, "run_attempt": 2, "check_id": check["id"],
+        "check_suite_id": 19, "receipt_sha256": runner.digest(runner.canonical(receipt)),
+    }
+    assert "presentation_differences" not in receipt
+    assert output.read_text() == "review_origin_present=true\n"
+
+
+@pytest.mark.parametrize("destination", ("working-pipe", "full-device", "closed-pipe"))
+def test_successful_review_cli_preserves_origin_at_process_exit(tmp_path, destination):
+    if destination == "full-device" and not Path("/dev/full").exists():
+        pytest.skip("/dev/full is unavailable")
+    script = r"""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from tests.test_session_review_runner import ReviewBackend, enable_origin_readback, runner
+
+destination = Path(sys.argv[1])
+with pytest.MonkeyPatch.context() as patch:
+    backend = ReviewBackend(patch, destination)
+    trace, output = enable_origin_readback(backend, patch, destination)
+    patch.setattr(sys, "argv", ["verify_session_review", "--repo", "owner/repo", "--pr", "10", "--issue", "9"])
+    result = runner.main()
+    check = backend.checks[-1]
+    receipt = json.loads(check["output"]["text"])
+    assert [data.get("conclusion") for _, data in backend.writes] == [None, "success"]
+    assert check["conclusion"] == "success"
+    assert check["external_id"] == receipt["fingerprint"]
+    assert json.loads((trace / f"{check['id']}.json").read_bytes()) == {
+        "schema_version": 2, "run_id": 4321, "run_attempt": 2, "check_id": check["id"],
+        "check_suite_id": 19, "receipt_sha256": runner.digest(runner.canonical(receipt)),
+    }
+    assert output.read_text() == "review_origin_present=true\n"
+    assert result == 0
+raise SystemExit(result)
+"""
+    command = [sys.executable, "-EB", "-c", script, str(tmp_path)]
+    options = {"cwd": runner.ROOT, "stderr": subprocess.PIPE, "text": True, "timeout": 15}
+    if destination == "working-pipe":
+        result = subprocess.run(command, stdout=subprocess.PIPE, check=False, **options)
+        assert result.stdout.count("SESSION_REVIEW_REST_OBSERVATION ") == 1
+        assert result.stdout.count("Verified evidence-bound session review") == 1
+    elif destination == "full-device":
+        with Path("/dev/full").open("wb", buffering=0) as stream:
+            result = subprocess.run(command, stdout=stream, check=False, **options)
+    else:
+        reader, writer = os.pipe()
+        os.close(reader)
+        try:
+            result = subprocess.run(command, stdout=writer, check=False, **options)
+        finally:
+            os.close(writer)
+    assert result.returncode == 0, result.stderr
+    assert "Exception ignored on flushing sys.stdout" not in result.stderr
+    assert (tmp_path / "outputs").read_text() == "review_origin_present=true\n"
 
 
 @pytest.mark.parametrize(("field", "value"), [
@@ -1253,7 +1487,7 @@ def test_native_audit_transport_is_read_only_from_authenticated_base(
 
 
 @pytest.mark.parametrize("changed_readback", [None, "fingerprint", "receipt-number", "check-number", "app-number"])
-def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, changed_readback):
+def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, capsys, changed_readback):
     head = "a" * 40
     backend = EventBackend(head, {})
     trace = tmp_path / "trace"
@@ -1290,10 +1524,12 @@ def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, c
             runner.publish_review_success("owner/repo", head, "done", receipt, None)
         assert not trace.exists()
         assert not output.exists()
+        assert "SESSION_REVIEW_REST_OBSERVATION" not in capsys.readouterr().out
         return
-    runner.publish_review_success("owner/repo", head, "done", receipt, None)
+    publication = runner.publish_review_success("owner/repo", head, "done", receipt, None)
     expected = {"schema_version": 2, "run_id": 4321, "run_attempt": 2, "check_id": 42,
                 "check_suite_id": 19, "receipt_sha256": runner.digest(runner.canonical(json.loads(observed_text)))}
+    assert publication == expected
     assert json.loads((trace / "42.json").read_bytes()) == expected
     assert output.read_text(encoding="utf-8") == "review_origin_present=true\n"
     assert backend.check["external_id"] == receipt["fingerprint"]

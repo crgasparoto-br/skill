@@ -238,7 +238,10 @@ class StageRuntimeTests(unittest.TestCase):
 
     def test_emit_result_blocks_when_requirement_open(self):
         closure = {"requirements": [{"id": "R1", "status": "passed"}, {"id": "R2", "status": "pending"}]}
-        _completed, output = self.run_cli("emit-result", controller_context(), execution_plan(), {"closure": closure, "saturation": {}, "handoff": {"terminal_handoff": "READY"}}, stage="gate-final", preflight=preflight_ready("gate-final"))
+        completed, output = self.run_cli("emit-result", controller_context(), execution_plan(), {"closure": closure, "saturation": {}, "handoff": {"terminal_handoff": "READY"}}, stage="gate-final", preflight=preflight_ready("gate-final"))
+        self.assertEqual(completed.returncode, 0)
+        self.assertEqual(completed.stdout.strip(), "READY")
+        self.assertEqual(output["stage_status"], "READY")
         self.assertEqual(output["state"], "bloqueado-por-impedimento-real")
         self.assertFalse(output["libera_auditoria"])
         self.assertEqual(output["requirements"]["open"], 1)
@@ -253,7 +256,10 @@ class StageRuntimeTests(unittest.TestCase):
     def test_emit_result_releases_only_with_terminal_handoff(self):
         closure = {"requirements": [{"id": "R1", "status": "passed"}]}
         context = controller_context(checkpoint={"last_terminal_stage": "gate-final", "freeze_sha": "a" * 40, "material_dirty_since_freeze": False})
-        _, output = self.run_cli("emit-result", context, execution_plan(), {"closure": closure, "saturation": {}, "handoff": {"terminal_handoff": "READY", "audit_transport": "certified-handoff"}}, stage="remote", preflight=preflight_ready("remote"))
+        completed, output = self.run_cli("emit-result", context, execution_plan(), {"closure": closure, "saturation": {}, "handoff": {"terminal_handoff": "READY", "audit_transport": "certified-handoff"}}, stage="remote", preflight=preflight_ready("remote"))
+        self.assertEqual(completed.returncode, 0)
+        self.assertEqual(completed.stdout.strip(), "READY")
+        self.assertEqual(output["stage_status"], "READY")
         self.assertEqual(output["state"], "aprovado-internamente-pendente-auditoria-independente")
         self.assertTrue(output["libera_auditoria"])
         self.assertEqual(output["next_gate"], "auditar-issue-independent")
@@ -287,7 +293,10 @@ class StageRuntimeTests(unittest.TestCase):
     def test_emit_result_does_not_release_without_handoff(self):
         closure = {"requirements": [{"id": "R1", "status": "passed"}]}
         context = controller_context(checkpoint={"last_terminal_stage": "gate-final", "freeze_sha": "a" * 40, "material_dirty_since_freeze": False})
-        _, output = self.run_cli("emit-result", context, execution_plan(), {"closure": closure, "saturation": {}, "handoff": {}}, stage="remote", preflight=preflight_ready("remote"))
+        completed, output = self.run_cli("emit-result", context, execution_plan(), {"closure": closure, "saturation": {}, "handoff": {}}, stage="remote", preflight=preflight_ready("remote"))
+        self.assertEqual(completed.returncode, 0)
+        self.assertEqual(completed.stdout.strip(), "READY")
+        self.assertEqual(output["stage_status"], "READY")
         self.assertFalse(output["libera_auditoria"])
         self.assertEqual(output["next_gate"], "terminal-handoff")
 

@@ -20,6 +20,12 @@ VERSION = ROOT / "contracts/version.json"
 ROW = re.compile(r"^\|\s*([0-9])\s+([a-z0-9-]+)\s*\|(.+)\|\s*$")
 WRITE_OWNER = "auditar-issue-read-only"
 IDENTITY_FIELDS = ("repository", "head_sha", "base_sha")
+FROZEN_IDENTITY_FIELDS = (*IDENTITY_FIELDS, "merge_preview_sha")
+DELIVERY_PHASES = ("prepare", "finalize")
+DELIVERY_SOURCES = {
+    "controller": "controller-audit-report.json",
+    "independent": "external-audit.json",
+}
 
 
 class ContextError(ValueError):
@@ -72,7 +78,9 @@ def valid_sha(value: Any) -> bool:
 
 
 def derive(stage: str, identity: dict[str, Any], sources: dict[str, Any],
-           frozen: dict[str, Any] | None, contract_version: str | None) -> dict[str, Any]:
+           frozen: dict[str, Any] | None, contract_version: str | None,
+           delivery_mode: str | None = None,
+           delivery_phase: str = "finalize") -> dict[str, Any]:
     rows = load_rows()
     row = rows.get(stage)
     if row is None:
@@ -84,36 +92,60 @@ def derive(stage: str, identity: dict[str, Any], sources: dict[str, Any],
         reasons.append("missing-identity:" + ",".join(missing))
     elif not valid_sha(identity.get("head_sha")) or not valid_sha(identity.get("base_sha")):
         reasons.append("identity-without-immutable-sha")
-    if frozen:
-        changed = [name for name in IDENTITY_FIELDS if frozen.get(name) != identity.get(name)]
+    if "merge_preview_sha" in identity and not valid_sha(identity["merge_preview_sha"]):
+        reasons.append("identity-without-immutable-merge-preview-sha")
+    if frozen is not None:
+        changed = [name for name in FROZEN_IDENTITY_FIELDS if frozen.get(name) != identity.get(name)]
         if changed:
             reasons.append("identity-diverges:" + ",".join(changed))
     if contract_version and contract_version != declared_version:
         reasons.append("contract-version-diverges")
-    absent = [group[0] for group in row["source_groups"] if not any(name in sources for name in group)]
-    if absent:
-        status, reason = "UNKNOWN", "missing-required-source:" + ",".join(absent)
-        next_action = "obtain-required-source:" + ",".join(absent)
-    elif reasons:
+    groups = row["source_groups"]
+    action = row["action"]
+    if stage == "7":
+        expected_conditional = [[name + " quando " + label] for name, label in (
+            ("controller-audit-report.json", "controller"), ("external-audit.json", "independente")
+        )]
+        if [group for group in groups if " quando " in group[0]] != expected_conditional:
+            raise ContextError("delivery conditional sources differ from the stage contract")
+        groups = [group for group in groups if group not in expected_conditional]
+        if delivery_phase not in DELIVERY_PHASES:
+            raise ContextError("unknown delivery phase")
+        if delivery_phase == "prepare":
+            groups = [group for group in groups if group != ["parecer"]]
+            action = "preparar-parecer-e-envelope-local-sem-entregar"
+        elif delivery_mode in DELIVERY_SOURCES:
+            groups.append([DELIVERY_SOURCES[delivery_mode]])
+    absent = [group[0] for group in groups if not any(sources.get(name) is not None for name in group)]
+    if stage == "7" and delivery_mode not in DELIVERY_SOURCES:
+        absent.append("delivery-mode")
+    if reasons:
         status, reason = "BLOCK", ";".join(reasons)
         next_action = "reclassify-identity-and-refingerprint"
+    elif absent:
+        status, reason = "UNKNOWN", "missing-required-source:" + ",".join(absent)
+        next_action = "obtain-required-source:" + ",".join(absent)
     else:
         status, reason = "READY", "audit-identity-and-sources-consistent"
-        next_action = row["action"]
+        next_action = action
     assert status in ("READY", "BLOCK", "UNKNOWN")
     return {
         "schema_version": 1,
         "stage": row["stage"],
+        **({"delivery_phase": delivery_phase, "delivery_mode": delivery_mode} if stage == "7" else {}),
         "phase": row["stage"],
-        "identity": {name: identity.get(name) for name in IDENTITY_FIELDS},
+        "identity": {
+            **{name: identity.get(name) for name in IDENTITY_FIELDS},
+            **({"merge_preview_sha": identity["merge_preview_sha"]} if "merge_preview_sha" in identity else {}),
+        },
         "fingerprints": {"identity": digest(identity), "sources": digest(sources), "contract": digest(declared_version)},
         "contract_version": declared_version,
         "policy": {"mode": "read-only", "write_owner": WRITE_OWNER, "audit_transport": "read-only"},
         "checkpoint": {"last_terminal_stage": None, "freeze_sha": identity.get("head_sha")},
-        "required_sources": [group[0] for group in row["source_groups"]],
+        "required_sources": [group[0] for group in groups],
         "gates": row["gates"],
         "write_owner": WRITE_OWNER,
-        "action": row["action"],
+        "action": action,
         "status": status,
         "reason": reason,
         "next_action": next_action,
@@ -127,6 +159,8 @@ def main() -> int:
     parser.add_argument("--sources", required=True)
     parser.add_argument("--frozen-identity")
     parser.add_argument("--contract-version")
+    parser.add_argument("--delivery-mode", choices=tuple(DELIVERY_SOURCES))
+    parser.add_argument("--delivery-phase", choices=DELIVERY_PHASES, default="finalize")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     identity = json.loads(Path(args.identity).read_text(encoding="utf-8"))
@@ -134,7 +168,7 @@ def main() -> int:
     frozen = json.loads(Path(args.frozen_identity).read_text(encoding="utf-8")) if args.frozen_identity else None
     if not isinstance(identity, dict) or not isinstance(sources, dict):
         raise ContextError("identity and sources must be JSON objects")
-    context = derive(args.stage, identity, sources, frozen, args.contract_version)
+    context = derive(args.stage, identity, sources, frozen, args.contract_version, args.delivery_mode, args.delivery_phase)
     out = Path(args.out).resolve()
     out.write_text(json.dumps(context, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"{out} status={context['status']} stage={context['stage']}")
