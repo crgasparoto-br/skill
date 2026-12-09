@@ -96,10 +96,21 @@ jobs:
   verify:
     name: Require main native audit evidence (exact SHA)
     needs: collect
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    # A skipped required check is not a fail-closed response to missing evidence.
+    if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Fail closed unless the same-repository collector succeeded
+        env:
+          COLLECT_RESULT: ${{ needs.collect.result }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" || "$COLLECT_RESULT" != "success" ]]; then
+            echo "::error::Native main evidence unavailable: a successful same-repository collector is required."
+            exit 1
+          fi
       - name: Checkout material Git objects, without execution
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

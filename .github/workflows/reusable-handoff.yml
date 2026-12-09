@@ -223,10 +223,33 @@ jobs:
   native_audit_evidence:
     name: Require native GitHub audit evidence (exact SHA)
     needs: evidence
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == inputs.base-ref && needs.evidence.outputs.audit_transport == 'native-github-audit' }}
+    # Only the official Skill develop route expects native evidence unconditionally.
+    # External consumers retain their existing transport-selection behavior.
+    if: >-
+      ${{ always() && github.event_name == 'pull_request' &&
+          github.event.pull_request.base.ref == inputs.base-ref &&
+          ((github.repository == 'crgasparoto-br/skill' && inputs.base-ref == 'develop') ||
+           (needs.evidence.result == 'success' && needs.evidence.outputs.audit_transport == 'native-github-audit')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Fail closed unless the collector selected native evidence successfully
+        env:
+          COLLECT_RESULT: ${{ needs.evidence.result }}
+          AUDIT_TRANSPORT: ${{ needs.evidence.outputs.audit_transport }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REPOSITORY" == "crgasparoto-br/skill" && "$BASE_REF" == "develop" &&
+                "$HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ]]; then
+            echo "::error::Official develop requires a same-repository source."
+            exit 1
+          fi
+          if [[ "$COLLECT_RESULT" != "success" || "$AUDIT_TRANSPORT" != "native-github-audit" ]]; then
+            echo "::error::Native evidence unavailable: successful collection and explicit native transport are required."
+            exit 1
+          fi
       - name: Download exact-SHA technical evidence
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

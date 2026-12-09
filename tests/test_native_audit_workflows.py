@@ -71,3 +71,46 @@ def test_trusted_publish_and_review_hooks_cannot_use_skipped_check_as_success():
     policy = workflow(SESSION)
     assert "Collect and certify exact-SHA handoff" in policy["on"]["workflow_run"]["workflows"]
     assert "checks: write" in SESSION.read_text(encoding="utf-8")
+
+
+def test_official_native_jobs_fail_closed_before_using_artifacts():
+    import os
+    import subprocess
+
+    main = workflow(ROOT / ".github/workflows/main-native-evidence.yml")["jobs"]["verify"]
+    native = workflow(HANDOFF)["jobs"]["native_audit_evidence"]
+    assert main["needs"] == "collect" and "always()" in main["if"]
+    assert "github.event.pull_request.base.ref == 'main'" in main["if"]
+    assert "github.event.pull_request.head.repo" not in main["if"]
+    assert "always()" in native["if"]
+    assert "github.repository == 'crgasparoto-br/skill' && inputs.base-ref == 'develop'" in native["if"]
+    assert "needs.evidence.result == 'success' && needs.evidence.outputs.audit_transport == 'native-github-audit'" in native["if"]
+    assert main["steps"][0]["env"]["COLLECT_RESULT"] == "${{ needs.collect.result }}"
+    assert native["steps"][0]["env"]["COLLECT_RESULT"] == "${{ needs.evidence.result }}"
+    assert native["steps"][0]["env"]["AUDIT_TRANSPORT"] == "${{ needs.evidence.outputs.audit_transport }}"
+    assert "if" not in main["steps"][0] and "if" not in native["steps"][0]
+    assert "continue-on-error" not in main and "continue-on-error" not in native
+    assert "continue-on-error" not in main["steps"][0] and "continue-on-error" not in native["steps"][0]
+    same = "crgasparoto-br/skill"
+    for job, branch in ((main, "main"), (native, "develop")):
+        guard = job["steps"][0]["run"]
+        cases = [
+            ("success", "native-github-audit", same, 0),
+            ("failure", "native-github-audit", same, 1),
+            ("cancelled", "native-github-audit", same, 1),
+            ("skipped", "", same, 1),
+            ("", "", same, 1),
+            ("success", "native-github-audit", "another/fork", 1),
+        ]
+        if branch == "develop":
+            cases.extend([("success", "certified-handoff", same, 1),
+                          ("success", "", same, 1)])
+        for result, mode, head_repo, code in cases:
+            env = dict(os.environ, GITHUB_REPOSITORY=same, BASE_REF=branch,
+                       COLLECT_RESULT=result, AUDIT_TRANSPORT=mode, HEAD_REPOSITORY=head_repo)
+            proc = subprocess.run(["bash", "-c", guard], env=env, capture_output=True, text=True, check=False)
+            assert proc.returncode == code, (branch, result, mode, head_repo, proc.stdout, proc.stderr)
+    ext = dict(os.environ, GITHUB_REPOSITORY="example/consumer", BASE_REF="develop",
+               COLLECT_RESULT="success", AUDIT_TRANSPORT="native-github-audit",
+               HEAD_REPOSITORY="example/fork")
+    assert subprocess.run(["bash", "-c", native["steps"][0]["run"]], env=ext, check=False).returncode == 0
