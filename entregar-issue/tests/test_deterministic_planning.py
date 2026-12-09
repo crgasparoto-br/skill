@@ -298,6 +298,8 @@ class PlanningTests(unittest.TestCase):
             )
             self.assertEqual(implementation["action"], "run")
             self.assertEqual(implementation["paths"], ["src/service.py"])
+            self.assertEqual(second["work_item_details"][0]["id"], "F-1")
+            self.assertEqual(second["work_item_details"][0]["severity"], "blocking")
 
     def test_fast_paths_skip_hygiene_and_runtime_suite_when_not_applicable(self):
         with tempfile.TemporaryDirectory() as temp_value:

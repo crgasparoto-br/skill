@@ -64,7 +64,10 @@
       "minimum": 1
     },
     "work_item_start_sha": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "base_ref": {
       "type": "string",
@@ -179,6 +182,32 @@
     },
     "source_manifest": {
       "type": "object"
+    },
+    "checkpoint": {
+      "type": "object",
+      "required": [
+        "last_terminal_stage",
+        "freeze_sha",
+        "material_dirty_since_freeze"
+      ],
+      "properties": {
+        "last_terminal_stage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "freeze_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "material_dirty_since_freeze": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
     },
     "metrics": {
       "type": "object",

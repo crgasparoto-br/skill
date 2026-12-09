@@ -538,7 +538,7 @@ A [épica #244](https://github.com/crgasparoto-br/skill/issues/244) coordena a f
 | Item | Entrega | Status | Dependência declarada |
 | --- | --- | --- | --- |
 | #245 | Baseline reproduzível de eficiência e contexto | `implemented` (mecanismo + medição local) | precede as intervenções #246–#248 |
-| #246 | Control planes compactos e contexto operacional por etapa | `planned` | consome a baseline #245 |
+| #246 | Control planes compactos e contexto operacional por etapa | `implemented` (control planes sob o padrão de contexto, matriz de equivalência e preflight por etapa) | consome a baseline #245 |
 | #247 | Replay, refutação adversarial e racionalização com prova de preservação | `planned` | consome #245/#246 e a política #112 |
 | #248 | Benchmark A/A/B com regra decisória pré-declarada | `implemented` (mecanismo + plano pré-declarado) | consome as coortes #245/#247 |
 
