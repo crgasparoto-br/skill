@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -90,8 +91,14 @@ def classify(failure: dict[str, Any], attempt: int, deadline: int, elapsed: int,
     status = failure.get("http_status")
     status = int(status) if isinstance(status, int) or (isinstance(status, str) and status.isdigit()) else None
     write_started = bool(failure.get("write_started", False))
-    retry_after = failure.get("retry_after")
-    retry_after = int(retry_after) if isinstance(retry_after, (int, float)) and retry_after >= 0 else None
+    raw_retry_after = failure.get("retry_after")
+    retry_after = None
+    if type(raw_retry_after) is int and raw_retry_after >= 0:
+        retry_after = raw_retry_after
+    elif type(raw_retry_after) is float and math.isfinite(raw_retry_after) and raw_retry_after >= 0:
+        retry_after = math.ceil(raw_retry_after)
+    elif isinstance(raw_retry_after, str) and raw_retry_after.isascii() and raw_retry_after.isdecimal():
+        retry_after = int(raw_retry_after)
     seed = str(failure.get("message") or kind or "unknown")
     owner = str(owner or "entregar-issue")
     owner_attempt = attempt if owner_attempt is None else owner_attempt
@@ -104,6 +111,18 @@ def classify(failure: dict[str, Any], attempt: int, deadline: int, elapsed: int,
         retryable = False
         action = "block"
         reason = "retry-budget-or-deadline-exhausted"
+    elif retryable and raw_retry_after is not None and retry_after is None:
+        retryable = False
+        action = "block"
+        reason = "retry-after-invalid"
+    elif retryable and retry_after is not None and retry_after >= deadline_left:
+        retryable = False
+        action = "block"
+        reason = "retry-after-exceeds-deadline"
+    elif retryable and deadline_left <= MIN_DELAY:
+        retryable = False
+        action = "block"
+        reason = "retry-budget-or-deadline-exhausted"
     elif retryable:
         reason = "retry-eligible"
     else:
@@ -111,11 +130,10 @@ def classify(failure: dict[str, Any], attempt: int, deadline: int, elapsed: int,
 
     delay = 0
     if retryable:
-        cap = min(BASE_DELAY * (2 ** max(attempt - 1, 0)), MAX_DELAY, deadline_left)
+        cap = min(BASE_DELAY * (2 ** max(attempt - 1, 0)), MAX_DELAY, deadline_left - 1)
         delay = max(MIN_DELAY, deterministic_jitter(seed, attempt, cap))
         if retry_after is not None:
-            delay = max(delay, min(retry_after, deadline_left))
-        delay = min(delay, deadline_left)
+            delay = max(delay, retry_after)
 
     return {
         "schema_version": 1,

@@ -67,7 +67,7 @@ Retry so vale para operacao elegivel (leitura, ou escrita idempotente com chave 
 
 - limite padrao de 3 tentativas por operacao, nunca por etapa inteira;
 - backoff exponencial com jitter completo (base 2 s, teto 30 s), piso de 1 s, respeitando `Retry-After` quando presente;
-- deadline explicito por operacao e por etapa; esgotado o deadline, a etapa registra impedimento real e nao continua tentando;
+- deadline explicito por operacao e por etapa; se o Retry-After for invalido ou nao deixar janela positiva para executar a tentativa, bloquear sem antecipar o retry; esgotado o deadline, registrar impedimento real;
 - nunca intercalar retry com polling de CI de outro owner;
 - nunca repetir escrita material (commit, comentario, PR, force-update) sem reconciliacao previa;
 - retry nao reabre etapa ja concluida, nao reinicia discovery e nao apaga evidencia de tentativas anteriores.
@@ -79,7 +79,7 @@ Toda escrita material e tratada como possivelmente aplicada quando a resposta fo
 - commit/push: reler o head remoto e comparar com o SHA material esperado ou com a arvore publicada;
 - comentario: procurar o marcador idempotente no comentario e no fingerprint da decisao;
 - PR: consultar PR aberta pela branch/head e comparar `headRefOid`, base e numero;
-- blobs/shards: reler o manifest publicado e comparar digests;
+- blobs/shards: reler o manifest publicado na origem remota confiavel, vincular repositorio, HEAD, caminho do manifest, caminho do blob e SHA-256; digest isolado, ausencia ou divergencia sao ambiguos e nao autorizam retry;
 - resultado terminal: reler `published_handoff_head_sha` e `current_head_sha` antes de qualquer nova publicacao.
 
 Executar `scripts/reconcile_write.py --operation <commit|comment|pull-request|blob|terminal> --expected <estado.json> --observed <leitura.json>` sobre o estado esperado e a nova leitura remota. Reconciliacao encontrada (`applied`) significa sucesso, nao repeticao. Ausencia em leitura parcial, divergencia ou autor desconhecido nao caracteriza `not-applied` para comentario ou entrega terminal. Para comentario confirme alvo, autor, marcador, hash e ID a partir de listagem confiavel e leitura por ID, rejeitando alteracao e correspondencias ambiguas. Para entrega terminal confirme repo/issue/PR/branch e material publicado `READY` coincidente com o HEAD atual. Nao use o comparador como fonte da identidade nem repita escrita nesses dois casos de incerteza. Em outra operacao elegivel, apenas comprovacao de nao-aplicacao habilita o retry permitido pelo contrato, nunca tempo expirado sozinho. Estado ambiguo apos reconciliacao (`ambiguous`) e `BLOCK`, sem retry.

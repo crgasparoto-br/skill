@@ -172,6 +172,26 @@ class ClassifyFailureTests(unittest.TestCase):
         self.assertTrue(output["retryable"])
         self.assertGreaterEqual(output["next_delay_seconds"], 7)
 
+    def test_retry_after_outside_deadline_is_blocked(self):
+        for retry_after in (60, 30, 29.1):
+            with self.subTest(retry_after=retry_after):
+                _, output = self.run_classify({"http_status": 429, "retry_after": retry_after}, deadline=40, elapsed=10)
+                self.assertFalse(output["retryable"])
+                self.assertEqual(output["action"], "block")
+                self.assertEqual(output["reason"], "retry-after-exceeds-deadline")
+                self.assertEqual(output["next_delay_seconds"], 0)
+
+    def test_retry_after_inside_deadline_is_not_truncated(self):
+        _, output = self.run_classify({"http_status": 429, "retry_after": 7.1}, deadline=10)
+        self.assertTrue(output["retryable"])
+        self.assertGreaterEqual(output["next_delay_seconds"], 8)
+        self.assertLess(output["next_delay_seconds"], 10)
+
+    def test_invalid_retry_after_does_not_authorize_early_retry(self):
+        _, output = self.run_classify({"http_status": 429, "retry_after": "unknown"}, deadline=30)
+        self.assertFalse(output["retryable"])
+        self.assertEqual(output["reason"], "retry-after-invalid")
+
     def test_permission_is_terminal(self):
         _, output = self.run_classify({"http_status": 403})
         self.assertEqual(output["class"], "permission")

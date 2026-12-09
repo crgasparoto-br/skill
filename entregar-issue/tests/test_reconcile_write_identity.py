@@ -97,8 +97,21 @@ class Contract(TestCase):
         drift = {**term, "current_head_sha": "2"*40}
         self.expect("terminal", drift, {**drift, "status": "READY"}, "ambiguous")
 
-    def test_blob_regression(self):
-        self.expect("blob", {"digest": "sample"}, {"digest": "sample"}, "applied")
+    def test_blob_requires_exact_scope_and_digest_without_retry(self):
+        blob = {
+            "repository": "example/project", "head_sha": "a" * 40,
+            "manifest_path": "evidence/manifest.json", "blob_path": "evidence/shard.json",
+            "digest": "b" * 64,
+        }
+        self.expect("blob", blob, blob, "applied")
+        self.expect("blob", {"digest": "sample"}, {"digest": "sample"}, "ambiguous")
+        self.expect("blob", blob, {**blob, "digest": "c" * 64}, "ambiguous")
+        for field in blob:
+            with self.subTest(field=field):
+                self.expect("blob", blob, {k: v for k, v in blob.items() if k != field}, "ambiguous")
+        for delta in ({"repository": "example/other"}, {"head_sha": "d" * 40},
+                      {"manifest_path": "another/manifest.json"}, {"blob_path": "other.json"}):
+            self.expect("blob", blob, {**blob, **delta}, "ambiguous")
 
 
 if __name__ == "__main__":

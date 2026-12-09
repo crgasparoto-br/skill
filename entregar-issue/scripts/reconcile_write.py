@@ -28,23 +28,9 @@ def load_object(path: Path) -> dict[str, Any]:
     return value
 
 
-def compare(expected: dict[str, Any], observed: dict[str, Any], fields: tuple[str, ...]) -> str:
-    known = [field for field in fields if expected.get(field) not in (None, "")]
-    if not known:
-        return "ambiguous"
-    missing = [field for field in known if observed.get(field) in (None, "")]
-    if missing:
-        return "ambiguous"
-    matches = [str(expected[field]) == str(observed[field]) for field in known]
-    if all(matches):
-        return "applied"
-    if any(matches) and not all(matches):
-        return "ambiguous"
-    return "not-applied"
-
-
 STRICT_FIELDS = {
     "commit": ("repository", "ref", "head_sha", "tree_sha"),
+    "blob": ("repository", "head_sha", "manifest_path", "blob_path", "digest"),
     "pull-request": ("repository", "pull_request_number", "base_ref", "base_sha",
                      "head_repository", "head_ref", "head_sha"),
     "comment": ("repository", "work_item_kind", "work_item_number", "author_id", "marker", "fingerprint"),
@@ -61,6 +47,9 @@ def strict_match(payload: dict[str, Any], fields: tuple[str, ...]) -> bool:
                 return False
         elif field.endswith("_sha"):
             if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{40}", value):
+                return False
+        elif field == "digest":
+            if not isinstance(value, str) or not re.fullmatch(r"(?:sha256:)?[a-f0-9]{64}", value):
                 return False
         elif not isinstance(value, str) or not value or value != value.strip():
             return False
@@ -88,14 +77,10 @@ def validate_postcondition(operation, expected, observed):
 
 
 def reconcile(operation: str, expected: dict[str, Any], observed: dict[str, Any]) -> dict[str, Any]:
-    fields = {
-        "comment": ("marker", "fingerprint"),
-        "blob": ("digest",),
-        "terminal": ("published_handoff_head_sha", "current_head_sha"),
-    }
-    fields = STRICT_FIELDS[operation] if operation in STRICT_FIELDS else fields[operation]
-    comparator = compare_strict if operation in STRICT_FIELDS else compare
-    status = comparator(expected, observed, fields)
+    fields = STRICT_FIELDS[operation]
+    status = compare_strict(expected, observed, fields)
+    # This comparator has no authenticated proof of non-application. A
+    # missing or different object is ambiguous; never authorize a retry.
     if status == "applied" and not validate_postcondition(operation, expected, observed):
         status = "ambiguous"
     action = {
