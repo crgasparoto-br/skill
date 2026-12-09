@@ -1,0 +1,39 @@
+name: Observe native evidence (advisory only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number
+        required: true
+        type: string
+      run_id:
+        description: GitHub Actions run ID
+        required: true
+        type: string
+      attempt:
+        description: Exact run attempt
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  observe:
+    if: github.repository == 'crgasparoto-br/skill' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout protected workflow source only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Inspect native evidence metadata without publishing any check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/observe_native_evidence.py --event "$GITHUB_EVENT_PATH"
