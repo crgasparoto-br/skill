@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -30,13 +31,17 @@ def git(root: Path, *args: str) -> str:
                           text=True, check=True).stdout.strip()
 
 
-def fixture(tmp_path: Path, *, dossier=True, skipped=False):
+def fixture(tmp_path: Path, *, dossier=True, skipped=False, location="legacy", baseline_files=None):
     root = tmp_path / "repo"
     root.mkdir()
     git(root, "init", "-b", "develop")
     git(root, "config", "user.email", "ci@example.invalid")
     git(root, "config", "user.name", "CI Test")
     (root / "README.md").write_text("baseline\n")
+    for name, content in (baseline_files or {}).items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
     git(root, "add", ".")
     git(root, "commit", "-m", "baseline")
     start = git(root, "rev-parse", "HEAD")
@@ -69,6 +74,21 @@ def fixture(tmp_path: Path, *, dossier=True, skipped=False):
                 "regression": ["suite::regression"],
             }},
         })
+    if dossier and location in {"scoped", "wrong-scoped", "linked-scoped"}:
+        current = source / "pr-113"
+        if location == "linked-scoped":
+            current.symlink_to(".", target_is_directory=True)
+        else:
+            current.mkdir()
+            for name in ("manifest.json", "reviewed-closure.json"):
+                shutil.copyfile(source / name, current / name)
+            if location == "wrong-scoped":
+                wrong = json.loads((current / "manifest.json").read_text())
+                put(current / "manifest.json", {**wrong, "pull_request_number": 114})
+    if dossier and location in {"scoped", "historical-only"}:
+        historical = json.loads((source / "manifest.json").read_text())
+        put(source / "manifest.json", {**historical, "pull_request_number": 100,
+                                      "head_ref": "feat/historical"})
     change = root / "docs" / "change.md"
     change.parent.mkdir()
     change.write_text("Changed contract text\n")
@@ -142,6 +162,72 @@ def test_stages_reviewed_light_bundle_without_declaring_certificate(tmp_path, mo
         "staged-for-independent-validation"
     assert json.loads((out / ".audit/entregar-issue/requirement-closure.json").read_text())[
         "obligations"][0]["disposition"] == "covered"
+    assert not (out / ".audit/entregar-issue/handoff-ready.json").exists()
+
+
+def test_scoped_dossier_preserves_historical_legacy_and_reports_selected_path(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    root, out, event, legacy, head = fixture(tmp_path, location="scoped")
+    original = (legacy / "manifest.json").read_bytes()
+    producer.produce(root, out, event, "develop")
+    scoped = ".github/handoff-evidence/issue-112/pr-113"
+    assert json.loads((out / "evidence-review-worklist.json").read_text())["reviewed_dossier_path"] == scoped
+    assert json.loads((out / "handoff-producer-status.json").read_text())["source"] == scoped
+    assert json.loads((out / "certification-inputs.json").read_text())["subject_sha"] == head
+    assert (legacy / "manifest.json").read_bytes() == original
+    assert not (out / ".audit/entregar-issue/handoff-ready.json").exists()
+
+
+def test_foreign_legacy_reports_missing_current_dossier(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    root, out, event, legacy, _ = fixture(tmp_path, location="historical-only")
+    original = (legacy / "manifest.json").read_bytes()
+    with pytest.raises(producer.MissingReviewedEvidenceError, match="pr-113"):
+        producer.produce(root, out, event, "develop")
+    worklist = json.loads((out / "evidence-review-worklist.json").read_text())
+    assert worklist["reviewed_dossier_path"].endswith("issue-112/pr-113")
+    assert (legacy / "manifest.json").read_bytes() == original
+    assert not (out / "certification-inputs.json").exists()
+
+
+@pytest.mark.parametrize(("location", "expected"), [
+    ("wrong-scoped", "targets a different PR"),
+    ("linked-scoped", "unsafe reviewed dossier directory"),
+])
+def test_invalid_scoped_dossier_does_not_fallback_to_matching_legacy(tmp_path, monkeypatch, location, expected):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    root, out, event, _, _ = fixture(tmp_path, location=location)
+    with pytest.raises(ValueError, match=expected):
+        producer.produce(root, out, event, "develop")
+    assert not (out / "certification-inputs.json").exists()
+
+
+@pytest.mark.parametrize(("location", "failure"), [
+    pytest.param("scoped", None, id="current-dossier"),
+    pytest.param("wrong-scoped", "targets a different PR", id="reject-foreign-scoped-dossier"),
+    pytest.param("historical-only", "pr-113", id="preserve-legacy-and-report-missing"),
+])
+def test_dossier_collection_preserves_policy_and_consumer_boundary(tmp_path, monkeypatch, location, failure):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    sentinel_files = {
+        ".github/workflows/fixture.yml": b"name: synthetic workflow fixture\n",
+        ".github/session-review-policy.json": b'{"synthetic": true}\n',
+        "config/consumer-pin.fixture": b"synthetic consumer pin\n",
+    }
+    root, out, event, legacy, head = fixture(tmp_path, location=location, baseline_files=sentinel_files)
+    paths = [*sentinel_files, (legacy / "manifest.json").relative_to(root).as_posix()]
+    before = {name: (root / name).read_bytes() for name in paths}
+    if failure is None:
+        producer.produce(root, out, event, "develop")
+        assert json.loads((out / "certification-inputs.json").read_text())["subject_sha"] == head
+    else:
+        expected = producer.MissingReviewedEvidenceError if location == "historical-only" else ValueError
+        with pytest.raises(expected, match=failure):
+            producer.produce(root, out, event, "develop")
+        assert not (out / "certification-inputs.json").exists()
+    assert git(root, "rev-parse", "HEAD") == head
+    assert git(root, "status", "--porcelain") == ""
+    assert {name: (root / name).read_bytes() for name in paths} == before
     assert not (out / ".audit/entregar-issue/handoff-ready.json").exists()
 
 

@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from handoff_merge_preview import require_event_merge_preview
+from reviewed_dossier_path import select_reviewed_dossier
 
 SCRIPTS = Path(__file__).resolve().parent
 ISSUE_REF = re.compile(r"\b(?:issue|refs|fixes|closes|resolves)\s*#(\d+)\b", re.IGNORECASE)
@@ -121,6 +122,9 @@ def prepare(args: argparse.Namespace) -> None:
     # trusted certification job independently revalidates its ordered parents.
     preview = require_event_merge_preview(args.event, repo, pr, head, base)
     original = json.loads(args.event.read_text(encoding="utf-8"))["pull_request"]
+    head_ref = (original.get("head") or {}).get("ref")
+    if not isinstance(head_ref, str) or not head_ref or head_ref != head_ref.strip():
+        fail("missing or invalid pull_request head ref")
     write_json(out / "certification-event.json", {
         "repository": {"full_name": repo},
         "pull_request": {
@@ -356,6 +360,24 @@ def verify_certificate_completion(audit: Path, inputs: dict) -> None:
         fail("complete certification cannot declare deferred obligations")
 
 
+def certification_dossier_event(event_path: Path, base_ref: str, expected_head_ref: str) -> Path:
+    """Use the runner event for branch binding without changing the wire format."""
+    event = json.loads(event_path.read_text(encoding="utf-8"))["pull_request"]
+    authenticated = event_path
+    if "ref" not in event["head"]:
+        original = os.environ.get("GITHUB_EVENT_PATH")
+        if not original:
+            fail("authenticated pull_request head ref is unavailable")
+        authenticated = Path(original)
+        if read_event(authenticated, base_ref) != read_event(event_path, base_ref):
+            fail("original GitHub event differs from normalized certification identity")
+        event = json.loads(authenticated.read_text(encoding="utf-8"))["pull_request"]
+    ref = event["head"].get("ref")
+    if not isinstance(ref, str) or not ref or ref != ref.strip() or ref != expected_head_ref:
+        fail("authenticated pull_request head ref differs from certification inputs")
+    return authenticated
+
+
 def certify(args: argparse.Namespace) -> None:
     """Certify only authenticated, complete evidence; NEVER perform a repository write."""
     if args.event is None:
@@ -378,8 +400,10 @@ def certify(args: argparse.Namespace) -> None:
         growth_args = ["--repo", str(args.root), "--base-sha", start,
                        "--comparison-base-sha", code_growth_comparison_base(args.root, start, base), "--head-sha", head,
                        "--out", str(resolved["code_growth"])]
-        justification_path = (args.root / ".github" / "handoff-evidence"
-                              / f"issue-{issue}" / "code-growth-justifications.json")
+        dossier_event = certification_dossier_event(args.event, args.base_ref, inputs["head_ref"])
+        dossier = select_reviewed_dossier(args.root, dossier_event, repository=repo,
+                                          issue=issue, pr=pr, base_ref=args.base_ref)
+        justification_path = dossier / "code-growth-justifications.json"
         if justification_path.is_file() and not justification_path.is_symlink():
             growth_args.extend(["--justifications", str(justification_path)])
         run_script("check_code_growth.py", *growth_args)
