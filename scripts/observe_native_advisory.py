@@ -30,10 +30,24 @@ class Target:
     base: str
     preview: str
 
+
+def _matches_target(pr, number, head, branch, repo_id):
+    current_head = pr.get("head") or {}
+    current_base = pr.get("base") or {}
+    return (
+        pr.get("state") == "open"
+        and pr.get("number") == number
+        and current_head.get("sha") == head
+        and current_base.get("ref") == branch
+        and (current_head.get("repo") or {}).get("id") == repo_id
+        and (current_base.get("repo") or {}).get("id") == repo_id
+        and _sha(current_base.get("sha"))
+        and _sha(pr.get("merge_commit_sha"))
+    )
+
+
 def observed_target(repo, repo_id, head, branch, event_prs, *, pages, get):
-    def sha(x):
-        return isinstance(x,str) and re.fullmatch(r"[0-9a-f]{40}",x) is not None
-    if not sha(head) or branch not in {"main","develop"}:
+    if not _sha(head) or branch not in {"main","develop"}:
         raise ValueError("invalid target scope")
     rows=pages(f"/repos/{repo}/commits/{head}/pulls")
     if not isinstance(rows,list):
@@ -50,15 +64,9 @@ def observed_target(repo, repo_id, head, branch, event_prs, *, pages, get):
     if not isinstance(event_prs,list) or (event_prs and event_prs!=[number]):
         raise ValueError("event disagrees with live association")
     pr=get(f"/repos/{repo}/pulls/{number}")
-    current_head=pr.get("head") or {}
-    current_base=pr.get("base") or {}
-    base,preview=current_base.get("sha"),pr.get("merge_commit_sha")
-    if (pr.get("state")!="open" or pr.get("number")!=number
-        or current_head.get("sha")!=head or current_base.get("ref")!=branch
-        or (current_head.get("repo") or {}).get("id")!=repo_id
-        or (current_base.get("repo") or {}).get("id")!=repo_id
-        or not sha(base) or not sha(preview)):
+    if not _matches_target(pr, number, head, branch, repo_id):
         raise ValueError("target identity diverged")
+    base, preview = pr["base"]["sha"], pr["merge_commit_sha"]
     git=get(f"/repos/{repo}/git/commits/{preview}")
     if git.get("sha")!=preview or [p.get("sha") for p in git.get("parents",[])]!=[base,head]:
         raise ValueError("preview parents diverged")
