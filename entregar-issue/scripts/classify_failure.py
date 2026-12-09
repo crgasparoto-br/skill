@@ -84,6 +84,29 @@ def select_class(kind: str, status: int | None, write_started: bool, retry_after
     return "unknown", False, "block"
 
 
+def parse_retry_after(raw: Any) -> int | None:
+    if type(raw) is int and raw >= 0:
+        return raw
+    if type(raw) is float and math.isfinite(raw) and raw >= 0:
+        return math.ceil(raw)
+    if isinstance(raw, str) and raw.isascii() and raw.isdecimal():
+        return int(raw)
+    return None
+
+
+def retry_block_reason(raw: Any, retry_after: int | None, attempts_left: int,
+                       owner_attempts_left: int, deadline_left: int) -> str | None:
+    if min(attempts_left, owner_attempts_left, deadline_left) <= 0:
+        return "retry-budget-or-deadline-exhausted"
+    if raw is not None and retry_after is None:
+        return "retry-after-invalid"
+    if retry_after is not None and retry_after >= deadline_left:
+        return "retry-after-exceeds-deadline"
+    if deadline_left <= MIN_DELAY:
+        return "retry-budget-or-deadline-exhausted"
+    return None
+
+
 def classify(failure: dict[str, Any], attempt: int, deadline: int, elapsed: int,
              owner: str = "entregar-issue", owner_attempt: int | None = None,
              max_attempts: int = MAX_ATTEMPTS) -> dict[str, Any]:
@@ -92,13 +115,7 @@ def classify(failure: dict[str, Any], attempt: int, deadline: int, elapsed: int,
     status = int(status) if isinstance(status, int) or (isinstance(status, str) and status.isdigit()) else None
     write_started = bool(failure.get("write_started", False))
     raw_retry_after = failure.get("retry_after")
-    retry_after = None
-    if type(raw_retry_after) is int and raw_retry_after >= 0:
-        retry_after = raw_retry_after
-    elif type(raw_retry_after) is float and math.isfinite(raw_retry_after) and raw_retry_after >= 0:
-        retry_after = math.ceil(raw_retry_after)
-    elif isinstance(raw_retry_after, str) and raw_retry_after.isascii() and raw_retry_after.isdecimal():
-        retry_after = int(raw_retry_after)
+    retry_after = parse_retry_after(raw_retry_after)
     seed = str(failure.get("message") or kind or "unknown")
     owner = str(owner or "entregar-issue")
     owner_attempt = attempt if owner_attempt is None else owner_attempt
@@ -107,24 +124,13 @@ def classify(failure: dict[str, Any], attempt: int, deadline: int, elapsed: int,
     attempts_left = max(max_attempts - attempt, 0)
     owner_attempts_left = max(max_attempts - owner_attempt, 0)
     deadline_left = max(deadline - elapsed, 0)
-    if retryable and (attempts_left <= 0 or owner_attempts_left <= 0 or deadline_left <= 0):
-        retryable = False
-        action = "block"
-        reason = "retry-budget-or-deadline-exhausted"
-    elif retryable and raw_retry_after is not None and retry_after is None:
-        retryable = False
-        action = "block"
-        reason = "retry-after-invalid"
-    elif retryable and retry_after is not None and retry_after >= deadline_left:
-        retryable = False
-        action = "block"
-        reason = "retry-after-exceeds-deadline"
-    elif retryable and deadline_left <= MIN_DELAY:
-        retryable = False
-        action = "block"
-        reason = "retry-budget-or-deadline-exhausted"
-    elif retryable:
-        reason = "retry-eligible"
+    if retryable:
+        block_reason = retry_block_reason(raw_retry_after, retry_after, attempts_left,
+                                          owner_attempts_left, deadline_left)
+        if block_reason:
+            retryable = False
+            action = "block"
+        reason = block_reason or "retry-eligible"
     else:
         reason = f"{klass}-not-retryable"
 
