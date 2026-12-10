@@ -85,6 +85,24 @@ def test_rejects_bad_objects_refs_history_or_inventory(tmp_path, monkeypatch, mu
         producer.build_bundle(source, destination, manifest, paths)
 
 
+@pytest.mark.parametrize("limit_offset", [0, -1], ids=["at-limit", "one-byte-over"])
+def test_manifest_byte_limit(tmp_path, monkeypatch, limit_offset):
+    source, destination, manifest = bare(tmp_path)
+    assert producer.MAX_MANIFEST == 64 * 1024
+    # Lower the cap to exercise both sides with a valid manifest and real Git objects.
+    encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    monkeypatch.setattr(producer, "MAX_MANIFEST", len(encoded) + limit_offset)
+
+    if limit_offset < 0:
+        with pytest.raises(ValueError, match="^manifest exceeds size limit$"):
+            producer.build_bundle(source, destination, manifest, ["candidate.txt"])
+        assert not (destination / "manifest.json").exists()
+    else:
+        producer.build_bundle(source, destination, manifest, ["candidate.txt"])
+        assert (destination / "manifest.json").read_bytes() == encoded
+        assert {path.name for path in destination.iterdir()} == {"manifest.json", "repository.bundle"}
+
+
 def test_restorer_refuses_additional_advertised_ref(tmp_path):
     bundle, base, head, manifest = fixture(tmp_path)
     source = tmp_path / "source"
