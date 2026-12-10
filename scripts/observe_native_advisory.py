@@ -6,6 +6,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from hashlib import sha256
+from io import BytesIO
+from zipfile import BadZipFile, ZipFile
+
+from session_review import MAX_BODY, strict_json
 
 from session_review_github import bind_technical_artifact
 
@@ -228,6 +232,31 @@ def read_bound_zip(candidate, validator_id, branch, *, get, download) -> BoundZi
     return BoundZip(artifact_id, digest, raw)
 
 
+def require_frozen_event(raw, candidate, branch):
+    """Confirm the archived run is about this exact live PR snapshot, read-only."""
+    with ZipFile(BytesIO(raw)) as archive:
+        members = [entry for entry in archive.infolist() if entry.filename == "certification-event.json"]
+        if len(members) != 1 or not 0 < members[0].file_size <= MAX_BODY:
+            raise ValueError("missing, duplicate or oversized frozen event")
+        with archive.open(members[0]) as event_file:
+            payload = event_file.read(MAX_BODY + 1)
+        if len(payload) != members[0].file_size:
+            raise ValueError("frozen event length mismatch")
+    event = strict_json(payload.decode("utf-8"))
+    repository, pr = event["repository"], event["pull_request"]
+    if not isinstance(repository, dict) or not isinstance(pr, dict):
+        raise ValueError("invalid frozen event")
+    base, head, number = pr.get("base"), pr.get("head"), pr.get("number")
+    if not isinstance(base, dict) or not isinstance(head, dict) or type(number) is not int:
+        raise ValueError("invalid frozen pull request identity")
+    actual = (repository.get("full_name"), number, base.get("ref"), base.get("sha"),
+              head.get("sha"), pr.get("merge_commit_sha"))
+    expected = (SLUG, candidate.pull_request_number, branch, candidate.base_sha,
+                candidate.head_sha, candidate.preview_sha)
+    if actual != expected:
+        raise ValueError("frozen event describes a different pull request snapshot")
+
+
 def advisory(candidate, branch, *, get, pages, download):
     def snapshot():
         observed = observe(branch, candidate.head_sha, get=get, pages=pages)
@@ -243,9 +272,10 @@ def advisory(candidate, branch, *, get, pages, download):
         if before is None:
             return {"status": "ORIGIN_UNPROVEN"}
         bound = read_bound_zip(candidate, before[1], branch, get=get, download=download)
+        require_frozen_event(bound.raw, candidate, branch)
         if snapshot() != before:
             return {"status": "ORIGIN_CHANGED"}
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, BadZipFile, RuntimeError):
         return {"status": "EVIDENCE_UNPROVEN"}
 
     return {
