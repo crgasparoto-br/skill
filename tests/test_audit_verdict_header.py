@@ -1,4 +1,5 @@
 """Regression tests for the audit report verdict and evidence triage."""
+import hashlib
 import importlib.util
 import subprocess
 import sys
@@ -1058,3 +1059,183 @@ def test_issue110_inline_code_example_is_not_a_finding_but_wrapped_id_is(identif
     assert module.validate(report("APROVADA", sections="## Exemplos\n" + example)) == []
     errors = module.validate(report("APROVADA", sections="## Exemplos\n" + visible))
     assert any(identifier in error for error in errors)
+
+
+# Issue 304: a non-operational experiment, not a migration of the verdict gate.
+# The source locator, target and digest below are synthetic test inputs.
+
+
+def _historical_scope(origin):
+    _, repository, number, head = origin
+    tick = chr(96)
+    return (
+        "\n## Escopo auditado\n"
+        f"- repositório: {tick}{repository}{tick}\n"
+        f"- branch/PR: {tick}#{number}{tick}\n"
+        f"- commit auditado: {tick}{head}{tick}\n"
+    ).encode()
+
+
+def _historical_case():
+    origin = ("synthetic://original/42", "example/project", 42, "a" * 40)
+    sections = (
+        "## Achados bloqueantes\n" + blocker() + "- **Disposição:** aberto\n"
+        + "## Riscos inferidos nao confirmados\n" + risk()
+        + "## Limitacoes exclusivas do auditor\n" + limitation()
+    )
+    derived = report("REPROVADA", blockers=1, merge="NAO", risks=1,
+                     limitations=1, sections=sections).encode("utf-8") + _historical_scope(origin)
+    first, separator, rest = derived.partition(b"\n")
+    original = first + b" #" + separator + rest
+    return original, derived, origin
+
+
+def _probe_historical_presentation(original, proposed, *, expected_origin, observed_origin, expected_digest):
+    """Test one reversible byte edit; never authenticate a real source or authorize a verdict."""
+    original_digest = hashlib.sha256(original).hexdigest()
+    if not expected_origin or observed_origin != expected_origin or original_digest != expected_digest:
+        raise ValueError("origin mismatch")
+    first, separator, _ = original.partition(b"\n")
+    if not separator or not first.endswith(b" #") or not module.HEADER.fullmatch(first[:-2].decode("utf-8")):
+        raise ValueError("unsupported presentation")
+    if original.count(b"## Escopo auditado\n") != 1 or not original.endswith(_historical_scope(expected_origin)):
+        raise ValueError("synthetic scope mismatch")
+    original_errors = module.validate(original.decode("utf-8"))
+    if not original_errors:
+        raise ValueError("original already valid")
+    offset = len(first) - 2
+    if proposed != original[:offset] + original[offset + 2:]:
+        raise ValueError("not a presentation-only change")
+    if module.validate(proposed.decode("utf-8")):
+        raise ValueError("derived report invalid")
+    return {
+        "rule": "synthetic-atx-closing-marker-v1",
+        "original_sha256": original_digest,
+        "derived_sha256": hashlib.sha256(proposed).hexdigest(),
+        "original_errors": tuple(original_errors),
+        "offset": offset,
+        "removed": b" #",
+    }
+
+
+def _probe_historical_case(original, proposed, origin):
+    return _probe_historical_presentation(
+        original, proposed, expected_origin=origin, observed_origin=origin,
+        expected_digest=hashlib.sha256(original).hexdigest(),
+    )
+
+
+def test_issue304_reversible_presentation_and_unchanged_revision_gate(tmp_path):
+    original, derived, origin = _historical_case()
+    record = _probe_historical_case(original, derived, origin)
+    assert record["rule"] == "synthetic-atx-closing-marker-v1"
+    assert record["original_sha256"] == hashlib.sha256(original).hexdigest()
+    assert record["derived_sha256"] == hashlib.sha256(derived).hexdigest()
+    assert record["original_sha256"] != record["derived_sha256"]
+    assert record["original_errors"] == (
+        "primeira linha deve conter exatamente # RESULTADO: <veredito valido>",
+    )
+    offset = record["offset"]
+    assert derived[:offset] + record["removed"] + derived[offset:] == original
+    assert module.validate(derived.decode("utf-8")) == []
+    assert _probe_historical_case(original, derived, origin) == record
+    original_path = tmp_path / "original.md"
+    derived_path = tmp_path / "derived.md"
+    original_path.write_bytes(original)
+    derived_path.write_bytes(derived)
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), str(derived_path), "--revision", "--previous", str(original_path)],
+        capture_output=True, text=True, check=False,
+    )
+    assert proc.returncode == 1
+    assert "parecer anterior invalido" in proc.stdout
+    assert original_path.read_bytes() == original
+    assert derived_path.read_bytes() == derived
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    (b"A-001", b"A-002"),
+    (b"[ALTO]", b"[MEDIO]"),
+    (b"workout.py:104", b"workout.py:105"),
+    (b"aberto\n", b"resolvido\n"),
+    (b"RISK-001", b"RISK-002"),
+    (b"LIM-001", b"LIM-002"),
+    (b"example/project", b"example/other"),
+    (b"#42", b"#43"),
+    (b"a" * 40, b"b" * 40),
+])
+def test_issue304_rejects_semantic_change_even_if_structurally_valid(before, after):
+    original, derived, origin = _historical_case()
+    assert before in derived
+    proposed = derived.replace(before, after)
+    assert proposed != derived
+    assert module.validate(proposed.decode("utf-8")) == []
+    with pytest.raises(ValueError, match="not a presentation-only change"):
+        _probe_historical_case(original, proposed, origin)
+
+
+@pytest.mark.parametrize(("verdict", "blockers"), [("REPROVADA", 2), ("INCONCLUSIVA", 0)])
+def test_issue304_rejects_alternative_valid_counts_or_verdict(verdict, blockers):
+    original, _, origin = _historical_case()
+    proposed = report(verdict, blockers=blockers, merge="NAO", risks=1,
+                      limitations=1).encode("utf-8") + _historical_scope(origin)
+    assert module.validate(proposed.decode("utf-8")) == []
+    with pytest.raises(ValueError, match="not a presentation-only change"):
+        _probe_historical_case(original, proposed, origin)
+
+
+@pytest.mark.parametrize(("prefix", "error"), [
+    (b"**Triagem:**", "derived report invalid"),
+    ("- **Evidência:**".encode(), "derived report invalid"),
+    (b"- commit auditado:", "synthetic scope mismatch"),
+])
+def test_issue304_missing_original_field_cannot_be_invented(prefix, error):
+    original, derived, origin = _historical_case()
+    original = b"".join(line for line in original.splitlines(keepends=True) if not line.startswith(prefix))
+    derived = b"".join(line for line in derived.splitlines(keepends=True) if not line.startswith(prefix))
+    with pytest.raises(ValueError, match=error):
+        _probe_historical_case(original, derived, origin)
+
+
+@pytest.mark.parametrize(("index", "replacement"), [
+    (0, "synthetic://different/42"),
+    (1, "example/other"),
+    (2, 43),
+    (3, "b" * 40),
+])
+def test_issue304_rejects_wrong_origin_with_matching_digest(index, replacement):
+    original, derived, origin = _historical_case()
+    observed = list(origin)
+    observed[index] = replacement
+    with pytest.raises(ValueError, match="origin mismatch"):
+        _probe_historical_presentation(
+            original, derived, expected_origin=origin, observed_origin=tuple(observed),
+            expected_digest=hashlib.sha256(original).hexdigest(),
+        )
+
+
+def test_issue304_rejects_changed_original_with_same_origin():
+    original, derived, origin = _historical_case()
+    with pytest.raises(ValueError, match="origin mismatch"):
+        _probe_historical_presentation(
+            original + b"\n", derived, expected_origin=origin, observed_origin=origin,
+            expected_digest=hashlib.sha256(original).hexdigest(),
+        )
+
+
+@pytest.mark.parametrize("marker", [b"", b" ##", b"#", b" \\#"])
+def test_issue304_other_presentation_rules_remain_unsupported(marker):
+    _, derived, origin = _historical_case()
+    first, separator, rest = derived.partition(b"\n")
+    original = first + marker + separator + rest
+    with pytest.raises(ValueError, match="unsupported presentation"):
+        _probe_historical_case(original, derived, origin)
+
+
+def test_issue304_normal_reclassification_still_requires_evidence():
+    original, derived, origin = _historical_case()
+    new = report("INCONCLUSIVA", merge="NAO", risks=1, limitations=1)
+    new += _historical_scope(origin).decode("utf-8")
+    assert revision(derived.decode("utf-8"), new, with_proof=False)
+    assert revision(derived.decode("utf-8"), new, with_proof=True) == []
+    assert revision(original.decode("utf-8"), new, with_proof=True)[0].startswith("parecer anterior invalido:")
