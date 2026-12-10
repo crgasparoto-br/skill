@@ -44,7 +44,7 @@ def canonical(obj: dict) -> bytes:
 def git_read(root: Path, *args: str) -> bytes:
     return subprocess.run(
         ["git", "--no-replace-objects", *args], cwd=root, check=True,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        capture_output=True,
     ).stdout
 
 def read_base_policy(root: Path, base: str) -> bytes:
@@ -101,7 +101,7 @@ def eligibility(root: Path, event: Path, base_ref: str = "develop") -> dict:
         "head_sha": head,
         "merge_preview_sha": preview,
         "historical_audit": "indeterminate",
-        "protected_obligations": {item: "open-until-independently-proven" for item in protected},
+        "protected_obligations": dict.fromkeys(protected, "open-until-independently-proven"),
         "certification_authorized": False,
         "publication_authorized": False,
         "terminal_ready": False,
