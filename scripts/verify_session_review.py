@@ -429,26 +429,40 @@ def exact_actions_check(row: dict, check_id: int) -> bool:
             and type(app_id) is int and app_id == 15368)
 
 
-def publish(repo: str, sha: str, conclusion: str, summary: str, receipt: dict, run_id: str,
-            check_id: int | None = None) -> dict:
+def publication_body(repo: str, sha: str, conclusion: str, summary: str, receipt: dict,
+                     run_id: str) -> dict:
     require(run_id.isdecimal(), "authenticated Actions run required for publication")
     require(conclusion in {"success", "failure"}, "invalid check conclusion")
     require(conclusion != "success" or (receipt.get("identity") or {}).get("head_sha") == sha,
             "approved evidence does not authorize this check SHA")
-    body = {"name": CHECK_NAME, "head_sha": sha, "status": "completed", "conclusion": conclusion,
+    return {"name": CHECK_NAME, "head_sha": sha, "status": "completed", "conclusion": conclusion,
             "external_id": receipt.get("fingerprint", "blocked"),
             "details_url": f"https://github.com/{repo}/actions/runs/{run_id}",
             "output": {"title": "Operator-attested session review", "summary": summary,
                        "text": json.dumps(receipt, sort_keys=True)}}
+
+
+def matches_publication_target(row: object, sha: str, check_id: int) -> bool:
+    return (isinstance(row, dict) and isinstance(row.get("app"), dict)
+            and exact_actions_check(row, check_id)
+            and row.get("head_sha") == sha and row.get("name") == CHECK_NAME)
+
+
+def authenticate_publication_target(repo: str, sha: str, check_id: int) -> None:
+    require(type(check_id) is int and check_id > 0, "existing check id is not an integer")
+    current = api(f"/repos/{repo}/check-runs/{check_id}")
+    require(matches_publication_target(current, sha, check_id),
+            "existing check belongs to another target or publisher")
+
+
+def publish(repo: str, sha: str, conclusion: str, summary: str, receipt: dict, run_id: str,
+            check_id: int | None = None) -> dict:
+    body = publication_body(repo, sha, conclusion, summary, receipt, run_id)
     # Failure publication must remain possible when reading the journal failed.
     if check_id is None:
         result = api(f"/repos/{repo}/check-runs", method="POST", data=body)
     else:
-        require(type(check_id) is int and check_id > 0, "existing check id is not an integer")
-        current = api(f"/repos/{repo}/check-runs/{check_id}")
-        require(exact_actions_check(current, check_id)
-                and current.get("head_sha") == sha and current.get("name") == CHECK_NAME,
-                "existing check belongs to another target or publisher")
+        authenticate_publication_target(repo, sha, check_id)
         body.pop("head_sha")
         result = api(f"/repos/{repo}/check-runs/{check_id}", method="PATCH", data=body)
     require(result.get("head_sha") == sha and result.get("conclusion") == conclusion,
@@ -483,21 +497,48 @@ def publish_review_success(repo: str, sha: str, summary: str, receipt: dict,
     origin = {"schema_version": 2, "run_id": int(run_id), "run_attempt": int(attempt)}
     receipt["publication_origin"] = origin
     receipt["fingerprint"] = digest(canonical({k: v for k, v in receipt.items() if k != "fingerprint"}))
-    result = publish(repo, sha, "success", summary, receipt, run_id, check_id)
-    returned_id = result.get("id")
-    require(type(returned_id) is int and returned_id > 0
-            and (check_id is None or check_id == returned_id), "published check id mismatch")
-    # Fixed field names only: the terminal failure path records this reason.
-    # Never include a response body, receipt, credential or observed value.
+    # V2 uses the existing preflight check. Authenticate its immutable ID and
+    # target before any success PATCH; never select a recovery target from a
+    # malformed terminal response or create a competing check.
+    require(check_id is not None, "existing preflight check required for V2 publication")
+    authenticate_publication_target(repo, sha, check_id)
+    body = publication_body(repo, sha, "success", summary, receipt, run_id)
+    body.pop("head_sha")
     reason = "terminal review check could not be authenticated"
     try:
-        observed = api(f"/repos/{repo}/check-runs/{returned_id}")
-    except (ValueError, TypeError, OSError, subprocess.SubprocessError):
+        try:
+            result = api(f"/repos/{repo}/check-runs/{check_id}", method="PATCH", data=body)
+        except (ValueError, TypeError, OSError, subprocess.SubprocessError, RecursionError):
+            raise ValueError(f"{reason} (success-patch-api)") from None
+        require(matches_publication_target(result, sha, check_id)
+                and result.get("conclusion") == "success", f"{reason} (success-patch-response)")
+        proof = terminal_review_origin(repo, sha, receipt, origin, check_id)
+        persist_review_origin(artifact_dir, check_id, proof)
+    except ValueError as exc:
+        # The success PATCH may have taken effect even when its response was
+        # lost. A GET-dependent failure publication is unsafe here. The ID was
+        # authenticated before the write, under the serialized trusted writer.
+        # Use exactly one failure PATCH, never another POST or a blind retry.
+        disposition = revoke_terminal_publication(repo, sha, receipt, run_id, check_id, str(exc))
+        raise TerminalPublicationBlocked(f"{exc}; {disposition}") from None
+    return proof
+
+
+class TerminalPublicationBlocked(ValueError):
+    """The terminal publication failed; its single compensation has been attempted."""
+
+
+def terminal_review_origin(repo: str, sha: str, receipt: dict, origin: dict, check_id: int) -> dict:
+    # Fixed field names only: never expose raw API values, receipt or credentials.
+    reason = "terminal review check could not be authenticated"
+    try:
+        observed = api(f"/repos/{repo}/check-runs/{check_id}")
+    except (ValueError, TypeError, OSError, subprocess.SubprocessError, RecursionError):
         raise ValueError(f"{reason} (readback-api)") from None
     require(isinstance(observed, dict), f"{reason} (response-shape)")
     observed_id = observed.get("id")
-    require(type(observed_id) is int and observed_id == returned_id, f"{reason} (check-id)")
-    require(isinstance(observed.get("app"), dict) and exact_actions_check(observed, returned_id),
+    require(type(observed_id) is int and observed_id == check_id, f"{reason} (check-id)")
+    require(isinstance(observed.get("app"), dict) and exact_actions_check(observed, check_id),
             f"{reason} (app-id)")
     for field, expected in (("name", CHECK_NAME), ("head_sha", sha), ("status", "completed"),
                             ("conclusion", "success"), ("external_id", receipt["fingerprint"])):
@@ -513,15 +554,50 @@ def publish_review_success(repo: str, sha: str, summary: str, receipt: dict,
     check_suite = observed.get("check_suite")
     suite = check_suite.get("id") if isinstance(check_suite, dict) else None
     require(type(suite) is int and suite > 0, f"{reason} (suite)")
-    proof = {**origin, "check_id": returned_id, "check_suite_id": suite,
-             "receipt_sha256": digest(observed_receipt)}
+    return {**origin, "check_id": check_id, "check_suite_id": suite,
+            "receipt_sha256": digest(observed_receipt)}
+
+
+def persist_review_origin(artifact_dir: str, check_id: int, proof: dict) -> None:
     destination = Path(artifact_dir)
-    destination.mkdir(parents=True, exist_ok=True)
-    with (destination / f"{returned_id}.json").open("xb") as record:
-        record.write(canonical(proof))
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-        output.write("review_origin_present=true\n")
-    return proof
+    path = destination / f"{check_id}.json"
+    created = False
+    try:
+        destination.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as record:
+            created = True
+            record.write(canonical(proof))
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+            output.write("review_origin_present=true\n")
+    except (ValueError, KeyError, TypeError, OSError):
+        if created:
+            with suppress(OSError):
+                path.unlink()
+        raise ValueError("terminal review check could not be authenticated (origin-storage)") from None
+
+
+def revoke_terminal_publication(repo: str, sha: str, receipt: dict, run_id: str,
+                                check_id: int, reason: str) -> str:
+    """Compensate only the previously authenticated check, without a dependent GET.
+
+    A failed or ambiguous write cannot prove that GitHub removed the green check.
+    Report UNKNOWN rather than assert enforcement; no automatic retry.
+    """
+    body = publication_body(repo, sha, "failure", f"BLOCK: {reason}", receipt, run_id)
+    body.pop("head_sha")
+    try:
+        result = api(f"/repos/{repo}/check-runs/{check_id}", method="PATCH", data=body)
+        require(matches_publication_target(result, sha, check_id)
+                and result.get("status") == "completed" and result.get("conclusion") == "failure"
+                and result.get("external_id") == receipt["fingerprint"],
+                "revocation response not authenticated")
+        output = result.get("output")
+        raw_receipt = output.get("text") if isinstance(output, dict) else None
+        require(isinstance(raw_receipt, str) and canonical(strict_json(raw_receipt)) == canonical(receipt),
+                "revocation receipt not authenticated")
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, RecursionError):
+        return "revocation-unknown"
+    return "revocation-patch-confirmed"
 
 
 def write_advisory_line(message: str) -> None:
@@ -662,6 +738,11 @@ def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None 
         # later workflow_run will re-evaluate when all required jobs are terminal.
         print(f"DEFERRED: {exc}; exact-SHA review remains in progress")
         return 0
+    except TerminalPublicationBlocked as exc:
+        # Already compensated once using the authenticated check ID. Do not
+        # re-enter the generic publisher or conceal an uncertain remote state.
+        print(f"BLOCK: {exc}", file=sys.stderr)
+        return 2
     except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         reason = f"BLOCK: {type(exc).__name__}: {exc}"
         if not packet_out and head is not None:
