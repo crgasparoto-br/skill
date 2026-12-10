@@ -3,6 +3,7 @@ import sys
 import unittest
 from copy import deepcopy
 from io import BytesIO
+from os import environ
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -97,7 +98,7 @@ class AdvisoryTransportTest(unittest.TestCase):
         check = {
             "id": JOBS, "name": validator, "head_sha": HEAD, "app": {"id": subject.APP_ID},
             "check_suite": {"id": 10}, "status": "completed", "conclusion": "success",
-            "details_url": f"https://github.com/{subject.SLUG}/actions/runs/8/job/{JOBS}",
+            "details_url": f"https://github.example/{subject.SLUG}/actions/runs/8/job/{JOBS}",
         }
         common = {"status": "completed", "conclusion": "success", "run_id": 8, "run_attempt": 1, "head_sha": HEAD}
         jobs = [
@@ -105,7 +106,7 @@ class AdvisoryTransportTest(unittest.TestCase):
                 {"name": "Upload evidence and blocking diagnostics", "status": "completed", "conclusion": "success"}
             ]),
             dict(common, id=JOBS, name=validator,
-                 check_run_url=f"https://api.github.com/repos/{subject.SLUG}/check-runs/{JOBS}"),
+                 check_run_url=f"https://api.github.example/repos/{subject.SLUG}/check-runs/{JOBS}"),
         ]
         data = BytesIO()
         with ZipFile(data, "w") as archive:
@@ -160,7 +161,11 @@ class AdvisoryTransportTest(unittest.TestCase):
             self.assertEqual((slug, endpoint), (subject.SLUG, f"commits/{HEAD}/pulls"))
             return [deepcopy(pr)]
 
-        report = subject.inspect_pull_request(5, api=api, paginate=paginate)
+        with patch.dict(environ, {
+            "GITHUB_SERVER_URL": "https://github.example",
+            "GITHUB_API_URL": "https://api.github.example",
+        }):
+            report = subject.inspect_pull_request(5, api=api, paginate=paginate)
         self.assertEqual(traffic.count(meta_url + "/zip"), 1)
         return report, traffic, original_digest, meta_url
 
