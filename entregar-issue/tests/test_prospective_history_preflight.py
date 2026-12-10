@@ -1,12 +1,12 @@
 """Focused contract tests for read-only prospective history preflight."""
 import hashlib
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import prospective_history_preflight as preflight
@@ -27,17 +27,18 @@ class PreflightTests(unittest.TestCase):
         pm.check_checkout = lambda root, head: None
         pm.read_event = lambda event, ref: live
         hm = types.ModuleType("handoff_merge_preview")
-        hm._event_identity = lambda *args: ("d" * 40, "develop")
         def require_live(*args):
             if isinstance(preview, Exception):
                 raise preview
             return preview
-        hm._live_preview = require_live
-        with patch.dict(sys.modules, {pm.__name__: pm, hm.__name__: hm}):
-            with patch.object(preflight, "read_base_policy", return_value=raw) as read:
-                result = preflight.eligibility(ROOT, EVENT)
-                read.assert_called_once_with(ROOT, BASE)
-                return result
+        vars(hm).update({"_event_identity": lambda *args: ("d" * 40, "develop"), "_live_preview": require_live})
+        with (
+            patch.dict(sys.modules, {pm.__name__: pm, hm.__name__: hm}),
+            patch.object(preflight, "read_base_policy", return_value=raw) as read,
+        ):
+            result = preflight.eligibility(ROOT, EVENT)
+            read.assert_called_once_with(ROOT, BASE)
+            return result
 
     def test_eligible_receipt_is_never_certification(self):
         result = self.run_eligible()
@@ -65,12 +66,16 @@ class PreflightTests(unittest.TestCase):
             git.assert_called_once_with(ROOT, "ls-tree", "-z", BASE, "--", preflight.POLICY_PATH)
 
     def test_rejects_symlink_and_mismatched_blob_bytes(self):
-        with patch.object(preflight, "git_read", return_value=ENTRY.replace(b"100644", b"120000")):
-            with self.assertRaisesRegex(ValueError, "regular tracked"):
-                preflight.read_base_policy(ROOT, BASE)
-        with patch.object(preflight, "git_read", side_effect=[ENTRY, RAW + b" "]):
-            with self.assertRaisesRegex(ValueError, "do not match"):
-                preflight.read_base_policy(ROOT, BASE)
+        with (
+            patch.object(preflight, "git_read", return_value=ENTRY.replace(b"100644", b"120000")),
+            self.assertRaisesRegex(ValueError, "regular tracked"),
+        ):
+            preflight.read_base_policy(ROOT, BASE)
+        with (
+            patch.object(preflight, "git_read", side_effect=[ENTRY, RAW + b" "]),
+            self.assertRaisesRegex(ValueError, "do not match"),
+        ):
+            preflight.read_base_policy(ROOT, BASE)
 
     def test_base_read_uses_exact_tree_and_blob(self):
         with patch.object(preflight, "git_read", side_effect=[ENTRY, RAW]) as git:
