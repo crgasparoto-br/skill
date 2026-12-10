@@ -94,7 +94,7 @@ def test_manifest_byte_limit(tmp_path, monkeypatch, limit_offset):
     monkeypatch.setattr(producer, "MAX_MANIFEST", len(encoded) + limit_offset)
 
     if limit_offset < 0:
-        with pytest.raises(ValueError, match="^manifest exceeds size limit$"):
+        with pytest.raises(ValueError, match=r"^manifest exceeds size limit$"):
             producer.build_bundle(source, destination, manifest, ["candidate.txt"])
         assert not (destination / "manifest.json").exists()
     else:
