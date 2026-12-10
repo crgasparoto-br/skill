@@ -10,7 +10,6 @@ from io import BytesIO
 from zipfile import BadZipFile, ZipFile
 
 from session_review import MAX_BODY, strict_json
-
 from session_review_github import bind_technical_artifact
 
 
