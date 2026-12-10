@@ -18,6 +18,7 @@ Ler quando for produzir ou consumir o certificado de handoff independente, inclu
 - [Integridade dos enderecos de evidencia](#integridade-dos-enderecos-de-evidencia)
 - [Gate pre-publicacao do produtor](#gate-pre-publicacao-do-produtor)
 - [Gate terminal do produtor](#gate-terminal-do-produtor)
+- [Diagnostico de elegibilidade para revisao prospectiva](#diagnostico-de-elegibilidade-para-revisao-prospectiva)
 - [Transporte de artefatos grandes](#transporte-de-artefatos-grandes)
 
 ## Objetivo
