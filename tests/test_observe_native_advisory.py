@@ -1,4 +1,5 @@
 import importlib
+import json
 import sys
 import unittest
 from copy import deepcopy
@@ -6,6 +7,7 @@ from io import BytesIO
 from os import environ
 from pathlib import Path
 from unittest.mock import patch
+from warnings import catch_warnings, simplefilter
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -18,9 +20,26 @@ CANDIDATE = subject.Suite(subject.REPOSITORY_ID, 5, 393517739, HEAD, BASE,
 JOBS = 12
 
 
+def event_json(*, branch="develop", base=BASE, preview=PREVIEW, number=5):
+    return json.dumps({
+        "repository": {"full_name": subject.SLUG},
+        "pull_request": {"number": number, "merge_commit_sha": preview,
+                         "base": {"ref": branch, "sha": base}, "head": {"sha": HEAD}},
+    })
+
+
+def event_zip(values):
+    data = BytesIO()
+    with catch_warnings(), ZipFile(data, "w") as archive:
+        simplefilter("ignore", UserWarning)
+        for value in values:
+            archive.writestr("certification-event.json", value)
+    return data.getvalue()
+
+
 class AdvisoryTest(unittest.TestCase):
     def check(self, origins, sources, archive=None):
-        archive = archive or subject.BoundZip(1, "sha256:"+"2"*64, b"fixture")
+        archive = archive or subject.BoundZip(1, "sha256:"+"2"*64, event_zip([event_json()]))
         with patch.object(subject, "observe", side_effect=origins), \
              patch.object(subject, "unchanged_workflow_sources", side_effect=sources) as source, \
              patch.object(subject, "read_bound_zip", return_value=archive) as transport:
@@ -33,6 +52,21 @@ class AdvisoryTest(unittest.TestCase):
         self.assertEqual(out["status"], "TRANSPORT_OBSERVED_ONLY")
         self.assertEqual([out[k] for k in ("merge_authority", "independent_review", "semantic_certification")], ["NOT_ASSERTED"]*3)
         self.assertEqual((sources, transports), (2, 1))
+
+    def test_requires_one_bounded_unambiguous_event(self):
+        origin = (CANDIDATE, JOBS)
+        valid = event_json()
+        for members in ([], [valid, valid], ["x" * (subject.MAX_BODY + 1)],
+                        [valid.replace('"number": 5', '"number": 5, "number": 5')], [event_json(number=True)]):
+            with self.subTest(count=len(members)):
+                blob = event_zip(members)
+                out, _, _ = self.check([origin], [True], subject.BoundZip(1, "sha256:"+"2"*64, blob))
+                self.assertEqual(out, {"status": "EVIDENCE_UNPROVEN"})
+
+    def test_main_uses_the_same_identity_envelope(self):
+        subject.require_frozen_event(event_zip([event_json(branch="main")]), CANDIDATE, "main")
+        with self.assertRaises(ValueError):
+            subject.require_frozen_event(event_zip([event_json()]), CANDIDATE, "main")
 
     def test_source_change_rejects_before_transport(self):
         self.assertEqual(self.check([(CANDIDATE,JOBS)], [False]),
@@ -110,7 +144,10 @@ class AdvisoryTransportTest(unittest.TestCase):
         ]
         data = BytesIO()
         with ZipFile(data, "w") as archive:
-            archive.writestr("fixture.txt", "technical evidence")
+            archive.writestr("certification-event.json", event_json(
+                base="0" * 40 if change == "archive-base" else BASE,
+                preview="9" * 40 if change == "archive-preview" else PREVIEW,
+            ))
         original = data.getvalue()
         original_digest = "sha256:" + subject.sha256(original).hexdigest()
         artifact = {
@@ -143,6 +180,13 @@ class AdvisoryTransportTest(unittest.TestCase):
             f"{prefix}/git/trees/{base_github}": tree(base_github, "workflows", workflow_tree),
             f"{prefix}/git/trees/{preview_github}": tree(preview_github, "workflows", workflow_tree),
         }
+        if change in {"run-failure", "run-cancelled", "run-skipped"}:
+            run["conclusion"] = change.removeprefix("run-")
+        if change in {"collector-failure", "collector-cancelled", "collector-skipped"}:
+            jobs[0]["conclusion"] = change.removeprefix("collector-")
+        if change in {"validator-failure", "validator-skipped"}:
+            check["conclusion"] = jobs[1]["conclusion"] = change.removeprefix("validator-")
+
         traffic = []
 
         def api(endpoint, *, method="GET", binary=False):
@@ -166,7 +210,8 @@ class AdvisoryTransportTest(unittest.TestCase):
             "GITHUB_API_URL": "https://api.github.example",
         }):
             report = subject.inspect_pull_request(5, api=api, paginate=paginate)
-        self.assertEqual(traffic.count(meta_url + "/zip"), 1)
+        unsuccessful = change is not None and change.startswith(("run-", "collector-", "validator-"))
+        self.assertEqual(traffic.count(meta_url + "/zip"), 0 if unsuccessful else 1)
         return report, traffic, original_digest, meta_url
 
     def test_real_digest_accepts_original_zip_with_no_authority(self):
@@ -179,6 +224,22 @@ class AdvisoryTransportTest(unittest.TestCase):
         read = traffic.index(meta_url + "/zip")
         self.assertIn(meta_url, traffic[:read])
         self.assertIn(meta_url, traffic[read + 1:])
+
+    def test_incomplete_native_evidence_never_opens_artifact(self):
+        for change in ("run-failure", "run-cancelled", "run-skipped", "collector-failure",
+                       "collector-cancelled", "collector-skipped", "validator-failure", "validator-skipped"):
+            with self.subTest(change=change):
+                report, traffic, _, meta_url = self.exercise(change)
+                expected = "ORIGIN_UNPROVEN" if change.startswith("run-") else "EVIDENCE_UNPROVEN"
+                self.assertEqual(report, {"status": expected})
+                self.assertNotIn(meta_url + "/zip", traffic)
+
+    def test_old_base_or_preview_denied_even_with_authentic_digest(self):
+        for change in ("archive-base", "archive-preview"):
+            with self.subTest(change=change):
+                report, traffic, _, meta_url = self.exercise(change)
+                self.assertEqual(report, {"status": "EVIDENCE_UNPROVEN"})
+                self.assertIn(meta_url, traffic[traffic.index(meta_url + "/zip") + 1:])
 
     def test_real_digest_rejects_tampered_zip_with_unchanged_metadata(self):
         report, traffic, _, meta_url = self.exercise("digest")
