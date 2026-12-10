@@ -1,17 +1,18 @@
 """Independent local CLI controls; no network, GitHub writes or receipts."""
-from contextlib import redirect_stdout, redirect_stderr
-from hashlib import sha256
 import io
 import json
-from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import types
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import prospective_history_preflight as cli
+
 
 class ProspectiveCliControls(unittest.TestCase):
     def invoke(self, with_policy):
@@ -48,8 +49,13 @@ class ProspectiveCliControls(unittest.TestCase):
                         sha256(event.read_bytes()).hexdigest())
             before = snapshot()
             fm = types.ModuleType("handoff_merge_preview")
-            fm._event_identity = lambda *a: ("e" * 40, "develop")
-            fm._live_preview = lambda *a: preview
+            def event_identity(*_args):
+                return ("e" * 40, "develop")
+
+            def live_preview(*_args):
+                return preview
+
+            vars(fm).update({"_event_identity": event_identity, "_live_preview": live_preview})
             pm = types.ModuleType("prepare_actions_handoff")
             pm.read_event = lambda *a: ("fixture/local", 323, 324, head, base)
             def checkout_checked(candidate_root, candidate_head):
