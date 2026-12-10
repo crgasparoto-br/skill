@@ -48,7 +48,7 @@ Usar quando um checkout Git confiavel e obrigatorio para `validate_audit_complet
 O workflow existente `prepare-neutral-audit-packet.yml` publica um segundo
 artefato de transporte, separado do ZIP tecnico e do pacote neutro. O nome
 inclui PR, HEAD e tentativa do produtor; nao e ancora de confianca. O manifesto
-mantem schemaVersion 1 e o runId do **run tecnico original exact-HEAD**, nao
+mantem `schemaVersion` 1 e o `runId` do **run tecnico original exact-HEAD**, nao
 o run do produtor protegido (cujo HEAD e o commit do workflow default).
 O recibo do job protegido identifica ambos os runs, attempts, jobs, IDs e
 digests oficiais. Nao aceitar artefato sem recibo confirmado; verificar

@@ -10,11 +10,11 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from tests.test_restore_ci_git_bundle import command, fixture, archive, restore
+from tests.test_restore_ci_git_bundle import archive, command, fixture, restore
 from tests.test_session_review_runner import runner
 
 # Import the existing runner to load the same trusted script path.
-assert runner.ROOT == Path(__file__).resolve().parents[1]
+assert Path(__file__).resolve().parents[1] == runner.ROOT
 
 producer = importlib.import_module("produce_offline_git_bundle")
 ROOT = Path(__file__).resolve().parents[1]

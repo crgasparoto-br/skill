@@ -62,9 +62,8 @@ def text_git(root, *args):
 
 def source_identity(packet, repo, runner):
     """Reread the current PR and the exact existing technical evidence origin."""
-    from verify_independent_pr_audit import required_checks_green, trusted_workflow_check
     from session_review import POLICY_PATH
-    import session_review_github as facts
+
 
     ident = packet["identity"]
     number, issue = ident["pull_request"], ident["issue"]
@@ -81,6 +80,20 @@ def source_identity(packet, repo, runner):
     require(preview["sha"] == ident["merge_preview_sha"]
             and [p["sha"] for p in preview["parents"]] == [base, head],
             "technical preview not bound to exact base and HEAD")
+    observed = technical_origin(packet, ident, runner)
+    paths = changed_paths(ident, runner)
+    manifest = {"schemaVersion": 1, "repository": repo, "baseRef": ref,
+                "baseSha": base, "headSha": head, "runId": str(observed["run_id"])}
+    return manifest, paths, observed
+
+
+def technical_origin(packet, ident, runner):
+    """Bind the current technical checks and official artifact to the same run."""
+    import session_review_github as facts
+    from verify_independent_pr_audit import required_checks_green, trusted_workflow_check
+
+    repo, number = ident["repository"], ident["pull_request"]
+    head, base, ref = ident["head_sha"], ident["base_sha"], ident["base_ref"]
     transport = runner.trusted_audit_transport(ident)
     require(transport["mode"] == packet["audit_transport"]
             and transport["contract_sha256"] == packet.get("native_contract_sha256"),
@@ -91,6 +104,7 @@ def source_identity(packet, repo, runner):
     require(bool(token), "authenticated API token missing")
     checks = runner.api(f"/repos/{repo}/commits/{head}/check-runs?per_page=100")
     require(checks["total_count"] == len(checks["check_runs"]), "incomplete check inventory")
+
     def trust(name, check):
         return trusted_workflow_check(repo, number, name, check, head, base, token,
                                       allow_atomic_workflow_change=True)
@@ -117,6 +131,13 @@ def source_identity(packet, repo, runner):
             and run["run_attempt"] == observed["run_attempt"]
             and run["event"] == "pull_request" and run["status"] == "completed"
             and run["conclusion"] == "success", "technical run not successful at exact HEAD")
+    return observed
+
+
+def changed_paths(ident, runner):
+    """Reconcile the complete remote changed-path inventory, including renames."""
+    repo, number = ident["repository"], ident["pull_request"]
+    base, head, ref = ident["base_sha"], ident["head_sha"], ident["base_ref"]
     rows = runner.pages(repo, f"pulls/{number}/files")
     pr = runner.api(f"/repos/{repo}/pulls/{number}")
     require(pr["base"]["sha"] == base and pr["head"]["sha"] == head
@@ -131,9 +152,7 @@ def source_identity(packet, repo, runner):
         if row["status"] == "renamed":
             paths.add(row["previous_filename"])
     require(bool(paths), "empty file inventory")
-    manifest = {"schemaVersion": 1, "repository": repo, "baseRef": ref,
-                "baseSha": base, "headSha": head, "runId": str(run_id)}
-    return manifest, sorted(paths), observed
+    return sorted(paths)
 
 
 def protected_origin(repo, api, *, uploaded=False):
