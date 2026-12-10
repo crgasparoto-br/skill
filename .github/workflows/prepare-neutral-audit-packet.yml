@@ -106,3 +106,41 @@ jobs:
           NEUTRAL_DIGEST: ${{ steps.neutral.outputs.artifact-digest }}
           PACKET_ROOT: ${{ runner.temp }}/audit-packet
         run: python -B scripts/summarize_audit_pair.py
+      - name: Prepare offline exact-SHA Git bundle
+        if: ${{ steps.collect.outputs.state == 'ready' }}
+        id: bundle
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PACKET_ROOT: ${{ runner.temp }}/audit-packet
+          BUNDLE_ROOT: ${{ runner.temp }}/offline-git-bundle
+        run: python -B scripts/produce_offline_git_bundle.py prepare
+      - name: Upload offline exact-SHA Git bundle
+        if: ${{ steps.bundle.outcome == 'success' }}
+        id: bundle_upload
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.bundle.outputs.name }}
+          path: ${{ runner.temp }}/offline-git-bundle/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Authenticate official offline bundle receipt
+        id: bundle_receipt
+        continue-on-error: true
+        if: ${{ steps.bundle_upload.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PACKET_ROOT: ${{ runner.temp }}/audit-packet
+          BUNDLE_ROOT: ${{ runner.temp }}/offline-git-bundle
+          BUNDLE_ID: ${{ steps.bundle_upload.outputs.artifact-id }}
+          BUNDLE_DIGEST: ${{ steps.bundle_upload.outputs.artifact-digest }}
+        run: python -B scripts/produce_offline_git_bundle.py readback
+      - name: Report offline transport limitation without changing neutral evidence
+        if: ${{ !cancelled() && steps.collect.outputs.state == 'ready' && steps.bundle_receipt.outcome != 'success' }}
+        run: |
+          printf '%s\n' '## Offline Git transport limitation' '' \
+            'No authenticated offline bundle receipt. Preserve the audit limitation; do not use an unconfirmed artifact.' \
+            'The neutral packet remains a separate transport. No readiness or approval asserted.' >> "$GITHUB_STEP_SUMMARY"
