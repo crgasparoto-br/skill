@@ -487,16 +487,32 @@ def publish_review_success(repo: str, sha: str, summary: str, receipt: dict,
     returned_id = result.get("id")
     require(type(returned_id) is int and returned_id > 0
             and (check_id is None or check_id == returned_id), "published check id mismatch")
-    observed = api(f"/repos/{repo}/check-runs/{returned_id}")
-    require(exact_actions_check(observed, returned_id) and observed.get("name") == CHECK_NAME
-            and observed.get("head_sha") == sha and observed.get("status") == "completed"
-            and observed.get("conclusion") == "success"
-            and observed.get("external_id") == receipt["fingerprint"],
-            "terminal review check could not be authenticated")
-    observed_receipt = canonical(strict_json((observed.get("output") or {}).get("text") or "{}"))
-    require(observed_receipt == canonical(receipt), "terminal review check could not be authenticated")
-    suite = (observed.get("check_suite") or {}).get("id")
-    require(type(suite) is int and suite > 0, "published check suite missing")
+    # Fixed field names only: the terminal failure path records this reason.
+    # Never include a response body, receipt, credential or observed value.
+    reason = "terminal review check could not be authenticated"
+    try:
+        observed = api(f"/repos/{repo}/check-runs/{returned_id}")
+    except (ValueError, TypeError, OSError, subprocess.SubprocessError):
+        raise ValueError(f"{reason} (readback-api)") from None
+    require(isinstance(observed, dict), f"{reason} (response-shape)")
+    observed_id = observed.get("id")
+    require(type(observed_id) is int and observed_id == returned_id, f"{reason} (check-id)")
+    require(isinstance(observed.get("app"), dict) and exact_actions_check(observed, returned_id),
+            f"{reason} (app-id)")
+    for field, expected in (("name", CHECK_NAME), ("head_sha", sha), ("status", "completed"),
+                            ("conclusion", "success"), ("external_id", receipt["fingerprint"])):
+        require(observed.get(field) == expected, f"{reason} ({field})")
+    output = observed.get("output")
+    raw_receipt = output.get("text") if isinstance(output, dict) else None
+    require(isinstance(raw_receipt, str), f"{reason} (receipt)")
+    try:
+        observed_receipt = canonical(strict_json(raw_receipt))
+    except (ValueError, TypeError, RecursionError):
+        raise ValueError(f"{reason} (receipt)") from None
+    require(observed_receipt == canonical(receipt), f"{reason} (receipt)")
+    check_suite = observed.get("check_suite")
+    suite = check_suite.get("id") if isinstance(check_suite, dict) else None
+    require(type(suite) is int and suite > 0, f"{reason} (suite)")
     proof = {**origin, "check_id": returned_id, "check_suite_id": suite,
              "receipt_sha256": digest(observed_receipt)}
     destination = Path(artifact_dir)

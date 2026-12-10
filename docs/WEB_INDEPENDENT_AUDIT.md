@@ -613,6 +613,13 @@ permitidos apenas sem conclusao. Estados `completed/success`,
 identidades divergentes sao sempre recusados. O diagnóstico expõe apenas
 a classe do estado, nao corpo de API, token ou entrada do operador.
 
+No read-back terminal, o diagnostico identifica somente o campo ou etapa
+rejeitada: ID do check, App, nome, HEAD, status, conclusao, fingerprint,
+recibo, suite, formato da resposta ou falha de API. A identidade e a
+comparacao canonica do recibo continuam obrigatorias. Uma divergencia
+bloqueia a origem V2 e conserva o tratamento de falha do journal existente;
+nenhum retry automatico e habilitado sem prova de transitoriedade.
+
 
 ### Read-back pos-push do publicador confiavel
 

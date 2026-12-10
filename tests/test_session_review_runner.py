@@ -1500,8 +1500,26 @@ def test_native_audit_transport_is_read_only_from_authenticated_base(
     assert seen[0][2] == identity["base_sha"]
 
 
-@pytest.mark.parametrize("changed_readback", [None, "fingerprint", "receipt-number", "check-number", "app-number"])
-def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, capsys, changed_readback):
+@pytest.mark.parametrize(("changed_readback", "expected_field"), [
+    (None, None),
+    ("fingerprint", "external_id"),
+    ("receipt-number", "receipt"),
+    ("check-number", "check-id"),
+    ("app-number", "app-id"),
+    ("app-shape", "app-id"),
+    ("name", "name"),
+    ("head_sha", "head_sha"),
+    ("status", "status"),
+    ("conclusion", "conclusion"),
+    ("receipt-malformed", "receipt"),
+    ("receipt-missing", "receipt"),
+    ("suite", "suite"),
+    ("suite-shape", "suite"),
+    ("api", "readback-api"),
+    ("response", "response-shape"),
+])
+def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, capsys,
+                                                         changed_readback, expected_field):
     head = "a" * 40
     backend = EventBackend(head, {})
     trace = tmp_path / "trace"
@@ -1517,6 +1535,10 @@ def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, c
         nonlocal observed_text
         response = backend.api(path, method=method, data=data)
         if method == "GET":
+            if changed_readback == "api":
+                raise ValueError("secret-value")
+            if changed_readback == "response":
+                return ["secret-value"]
             response["details_url"] = "https://github.com/owner/repo/runs/42"
             response["check_suite"] = {"id": 19}
             observed_receipt = json.loads(response["output"]["text"])
@@ -1528,14 +1550,31 @@ def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, c
                 response["id"] = 42.0
             elif changed_readback == "app-number":
                 response["app"]["id"] = 15368.0
+            elif changed_readback == "app-shape":
+                response["app"] = "secret-value"
+            elif changed_readback in {"name", "head_sha", "status", "conclusion"}:
+                response[changed_readback] = "secret-value"
+            elif changed_readback == "receipt-malformed":
+                response["output"]["text"] = '{"secret-value":}'
+                return response
+            elif changed_readback == "receipt-missing":
+                response["output"].pop("text")
+                return response
+            elif changed_readback == "suite":
+                response["check_suite"]["id"] = 19.0
+            elif changed_readback == "suite-shape":
+                response["check_suite"] = "secret-value"
             observed_text = response["output"]["text"] = json.dumps(observed_receipt, indent=2)
         return response
 
     monkeypatch.setattr(runner, "api", api)
     receipt = {"schema_version": 1, "identity": {"head_sha": head}, "review_comment_id": 8}
     if changed_readback:
-        with pytest.raises(ValueError, match="terminal review check could not be authenticated"):
+        with pytest.raises(ValueError) as raised:
             runner.publish_review_success("owner/repo", head, "done", receipt, None)
+        assert str(raised.value) == f"terminal review check could not be authenticated ({expected_field})"
+        assert "secret-value" not in str(raised.value)
+        assert [method for _, method, _ in backend.writes] == ["POST", "GET"]
         assert not trace.exists()
         assert not output.exists()
         assert "SESSION_REVIEW_REST_OBSERVATION" not in capsys.readouterr().out
