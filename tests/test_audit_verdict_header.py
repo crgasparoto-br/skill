@@ -1073,7 +1073,7 @@ def _historical_scope(origin):
         f"- repositório: {tick}{repository}{tick}\n"
         f"- branch/PR: {tick}#{number}{tick}\n"
         f"- commit auditado: {tick}{head}{tick}\n"
-    ).encode("utf-8")
+    ).encode()
 
 
 def _historical_case():
@@ -1186,7 +1186,7 @@ def test_issue304_rejects_alternative_valid_counts_or_verdict(verdict, blockers)
 
 @pytest.mark.parametrize(("prefix", "error"), [
     (b"**Triagem:**", "derived report invalid"),
-    ("- **Evidência:**".encode("utf-8"), "derived report invalid"),
+    ("- **Evidência:**".encode(), "derived report invalid"),
     (b"- commit auditado:", "synthetic scope mismatch"),
 ])
 def test_issue304_missing_original_field_cannot_be_invented(prefix, error):
