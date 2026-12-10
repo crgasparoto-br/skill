@@ -520,11 +520,11 @@ def publish_review_success(repo: str, sha: str, summary: str, receipt: dict,
         # authenticated before the write, under the serialized trusted writer.
         # Use exactly one failure PATCH, never another POST or a blind retry.
         disposition = revoke_terminal_publication(repo, sha, receipt, run_id, check_id, str(exc))
-        raise TerminalPublicationBlocked(f"{exc}; {disposition}") from None
+        raise TerminalPublicationBlockedError(f"{exc}; {disposition}") from None
     return proof
 
 
-class TerminalPublicationBlocked(ValueError):
+class TerminalPublicationBlockedError(ValueError):
     """The terminal publication failed; its single compensation has been attempted."""
 
 
@@ -632,6 +632,12 @@ def log_successful_review(summary: str, proof: dict | None, comment_id: int,
         write_advisory_line(summary)
 
 
+def bind_preview_reconciliation(receipt: dict, proof: dict | None) -> None:
+    if proof is not None:
+        receipt["merge_preview_reconciliation"] = proof
+        receipt["fingerprint"] = digest(canonical({k: v for k, v in receipt.items() if k != "fingerprint"}))
+
+
 def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None = None,
              preflight: tuple[str, int] | None = None, *, defer_pending_packet: bool = False) -> int:
     receipt = {"third_party_identity_proven": False}
@@ -701,9 +707,7 @@ def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None 
             proof = reconcile_target(packet, refreshed)
         except ValueError as exc:
             raise ValueError("target changed before publication") from exc
-        if proof is not None:
-            receipt["merge_preview_reconciliation"] = proof
-            receipt["fingerprint"] = digest(canonical({k: v for k, v in receipt.items() if k != "fingerprint"}))
+        bind_preview_reconciliation(receipt, proof)
         require(authorized_operator(repo, selected["user"]), "reviewer permission changed")
         # Repeat the mutable-review check after every other revalidation. A review
         # edited, deleted, rejected or superseded while the target/evidence checks
@@ -721,9 +725,7 @@ def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None 
         # the base/HEAD; neither change may silently authorize publication.
         terminal, _ = target(repo, number, issue_number, (ROOT / POLICY_PATH).read_bytes())
         terminal_proof = reconcile_target(packet, terminal)
-        if terminal_proof is not None:
-            receipt["merge_preview_reconciliation"] = terminal_proof
-            receipt["fingerprint"] = digest(canonical({k: v for k, v in receipt.items() if k != "fingerprint"}))
+        bind_preview_reconciliation(receipt, terminal_proof)
         require_unique_open_head(repo, number, head)
         summary = "Verified evidence-bound session review. Session separation is operator-attested, NOT third-party identity."
         publication = publish_review_success(repo, head, summary, receipt, check_id)
@@ -738,7 +740,7 @@ def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None 
         # later workflow_run will re-evaluate when all required jobs are terminal.
         print(f"DEFERRED: {exc}; exact-SHA review remains in progress")
         return 0
-    except TerminalPublicationBlocked as exc:
+    except TerminalPublicationBlockedError as exc:
         # Already compensated once using the authenticated check ID. Do not
         # re-enter the generic publisher or conceal an uncertain remote state.
         print(f"BLOCK: {exc}", file=sys.stderr)

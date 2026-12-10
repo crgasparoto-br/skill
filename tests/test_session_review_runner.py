@@ -1572,7 +1572,7 @@ def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, c
     monkeypatch.setattr(runner, "api", api)
     receipt = {"schema_version": 1, "identity": {"head_sha": head}, "review_comment_id": 8}
     if changed_readback:
-        with pytest.raises(runner.TerminalPublicationBlocked) as raised:
+        with pytest.raises(runner.TerminalPublicationBlockedError) as raised:
             runner.publish_review_success("owner/repo", head, "done", receipt, check_id)
         assert str(raised.value) == (
             f"terminal review check could not be authenticated ({expected_field}); revocation-patch-confirmed"
@@ -1599,6 +1599,8 @@ def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, c
 @pytest.mark.parametrize(("fault", "expected_reason", "expected_remote", "disposition"), [
     ("persistent-get", "readback-api", "failure", "revocation-patch-confirmed"),
     ("lost-success-response", "success-patch-api", "failure", "revocation-patch-confirmed"),
+    ("untrusted-success-response", "success-patch-response", "failure", "revocation-patch-confirmed"),
+    ("origin-storage", "origin-storage", "failure", "revocation-patch-confirmed"),
     ("persistent-api", "readback-api", "success", "revocation-unknown"),
     ("untrusted-revocation-response", "readback-api", "failure", "revocation-unknown"),
 ])
@@ -1610,6 +1612,8 @@ def test_evaluate_compensates_terminal_failure_on_same_authenticated_check(
     underlying = runner.api
     terminal_operations = []
     success_attempted = False
+    if fault == "origin-storage":
+        monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "missing" / "outputs"))
 
     def api(path, *, method="GET", data=None):
         nonlocal success_attempted
@@ -1620,10 +1624,14 @@ def test_evaluate_compensates_terminal_failure_on_same_authenticated_check(
                 result = underlying(path, method=method, data=data)
                 if fault == "lost-success-response":
                     raise OSError("secret-value")
+                if fault == "untrusted-success-response":
+                    result["id"] = 99
                 return result
             if success_attempted:
                 terminal_operations.append((method, path, (data or {}).get("conclusion")))
                 if method == "GET":
+                    if fault == "origin-storage":
+                        return underlying(path, method=method, data=data)
                     raise OSError("secret-value")
                 if fault == "persistent-api":
                     raise OSError("secret-value")
@@ -1637,13 +1645,13 @@ def test_evaluate_compensates_terminal_failure_on_same_authenticated_check(
     assert backend.run() == 2
     path = "/repos/owner/repo/check-runs/1"
     expected = [("PATCH", path, "success")]
-    if fault != "lost-success-response":
+    if fault not in {"lost-success-response", "untrusted-success-response"}:
         expected.append(("GET", path, None))
     expected.append(("PATCH", path, "failure"))
     assert terminal_operations == expected
     assert len(backend.checks) == 1
     assert backend.checks[0]["conclusion"] == expected_remote
-    assert not trace.exists()
+    assert not list(trace.glob("*.json"))
     assert not output.exists()
     logs = capsys.readouterr()
     assert logs.out == ""
