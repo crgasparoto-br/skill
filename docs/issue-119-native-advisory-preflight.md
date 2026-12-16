@@ -20,3 +20,16 @@ Execução em checkout confiável, com a conexão GitHub já autorizada e apenas
 leituras: `python scripts/observe_native_advisory.py NUMERO_PR`. O comando
 reusa o cliente GitHub existente; não exige novos tokens ou permissões. Retorno
 confirmado significa apenas que a observação de transporte pôde ser refeita.
+
+
+## Recorte reaproveitado da PR #316
+
+Falha, cancelamento ou ausência de execução bem-sucedida do coletor/verificador
+não contam como evidência observada. O diagnóstico não baixa o ZIP nesses casos.
+Mesmo com digest válido, o evento arquivado deve existir uma única vez e
+corresponder ao repositório, PR, branch de destino, base, HEAD e prévia vivos.
+
+Os testes com respostas GitHub simuladas verificam essa recusa e a ausência de
+download; não demonstram o comportamento do agendador do GitHub nem que
+o ruleset bloqueia o merge. As mudanças de workflows da #316 não fazem parte
+deste recorte. Não há instalação de gate, certificação retroativa ou cutover.
