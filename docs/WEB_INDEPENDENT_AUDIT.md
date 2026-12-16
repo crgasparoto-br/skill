@@ -613,6 +613,30 @@ permitidos apenas sem conclusao. Estados `completed/success`,
 identidades divergentes sao sempre recusados. O diagnóstico expõe apenas
 a classe do estado, nao corpo de API, token ou entrada do operador.
 
+No read-back terminal, o diagnostico identifica somente o campo ou etapa
+rejeitada: ID do check, App, nome, HEAD, status, conclusao, fingerprint,
+recibo, suite, formato da resposta ou falha de API. A identidade e a
+comparacao canonica do recibo continuam obrigatorias. Uma divergencia
+bloqueia a origem V2. A publicacao V2 exige um check de preflight existente
+e autenticado antes do PATCH de sucesso. Se o PATCH de sucesso tiver
+resposta ambigua, o read-back terminal falhar ou a origem nao puder ser
+persistida, o publicador tenta uma unica compensacao PATCH para failure
+no mesmo ID previamente autenticado, sem depender de outro GET e sem
+criar check concorrente. A resposta dessa escrita deve confirmar ID, App,
+nome, HEAD, status, conclusao, fingerprint e recibo. Nenhum retry
+automatico e habilitado sem prova de transitoriedade.
+
+`revocation-patch-confirmed` identifica resposta autenticada da escrita,
+nao read-back independente nem prova de enforcement. Se a escrita tambem
+falhar ou a resposta nao puder ser autenticada, `revocation-unknown`
+significa que o estado remoto pode ainda ser success; o executor falha,
+nao publica origem V2 e nao autoriza merge. A API de checks nao oferece
+uma transacao atomica entre publicacao, read-back e upload da origem;
+a protecao baseada apenas na conclusao remota nao garante bloqueio
+durante uma indisponibilidade total de leitura/escrita. A estabilizacao
+permanece BLOCKED ate reconciliacao autenticada e prova de enforcement
+protegido; nao presumir que uma falha local revogou o check.
+
 
 ### Read-back pos-push do publicador confiavel
 

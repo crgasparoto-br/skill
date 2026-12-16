@@ -1500,8 +1500,26 @@ def test_native_audit_transport_is_read_only_from_authenticated_base(
     assert seen[0][2] == identity["base_sha"]
 
 
-@pytest.mark.parametrize("changed_readback", [None, "fingerprint", "receipt-number", "check-number", "app-number"])
-def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, capsys, changed_readback):
+@pytest.mark.parametrize(("changed_readback", "expected_field"), [
+    (None, None),
+    ("fingerprint", "external_id"),
+    ("receipt-number", "receipt"),
+    ("check-number", "check-id"),
+    ("app-number", "app-id"),
+    ("app-shape", "app-id"),
+    ("name", "name"),
+    ("head_sha", "head_sha"),
+    ("status", "status"),
+    ("conclusion", "conclusion"),
+    ("receipt-malformed", "receipt"),
+    ("receipt-missing", "receipt"),
+    ("suite", "suite"),
+    ("suite-shape", "suite"),
+    ("api", "readback-api"),
+    ("response", "response-shape"),
+])
+def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, capsys,
+                                                         changed_readback, expected_field):
     head = "a" * 40
     backend = EventBackend(head, {})
     trace = tmp_path / "trace"
@@ -1511,12 +1529,18 @@ def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, c
     monkeypatch.setenv("GITHUB_RUN_ID", "4321")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
 
+    monkeypatch.setattr(runner, "api", backend.api)
+    check_id = runner.begin_check("owner/repo", head, {}, [])
     observed_text = ""
 
     def api(path, *, method="GET", data=None):
         nonlocal observed_text
         response = backend.api(path, method=method, data=data)
-        if method == "GET":
+        if method == "GET" and response.get("conclusion") == "success":
+            if changed_readback == "api":
+                raise ValueError("secret-value")
+            if changed_readback == "response":
+                return ["secret-value"]
             response["details_url"] = "https://github.com/owner/repo/runs/42"
             response["check_suite"] = {"id": 19}
             observed_receipt = json.loads(response["output"]["text"])
@@ -1528,19 +1552,40 @@ def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, c
                 response["id"] = 42.0
             elif changed_readback == "app-number":
                 response["app"]["id"] = 15368.0
+            elif changed_readback == "app-shape":
+                response["app"] = "secret-value"
+            elif changed_readback in {"name", "head_sha", "status", "conclusion"}:
+                response[changed_readback] = "secret-value"
+            elif changed_readback == "receipt-malformed":
+                response["output"]["text"] = '{"secret-value":}'
+                return response
+            elif changed_readback == "receipt-missing":
+                response["output"].pop("text")
+                return response
+            elif changed_readback == "suite":
+                response["check_suite"]["id"] = 19.0
+            elif changed_readback == "suite-shape":
+                response["check_suite"] = "secret-value"
             observed_text = response["output"]["text"] = json.dumps(observed_receipt, indent=2)
         return response
 
     monkeypatch.setattr(runner, "api", api)
     receipt = {"schema_version": 1, "identity": {"head_sha": head}, "review_comment_id": 8}
     if changed_readback:
-        with pytest.raises(ValueError, match="terminal review check could not be authenticated"):
-            runner.publish_review_success("owner/repo", head, "done", receipt, None)
+        with pytest.raises(runner.TerminalPublicationBlockedError) as raised:
+            runner.publish_review_success("owner/repo", head, "done", receipt, check_id)
+        assert str(raised.value) == (
+            f"terminal review check could not be authenticated ({expected_field}); revocation-patch-confirmed"
+        )
+        assert "secret-value" not in str(raised.value)
+        assert [method for _, method, _ in backend.writes] == ["POST", "GET", "PATCH", "GET", "PATCH"]
+        assert backend.check["id"] == check_id
+        assert backend.check["conclusion"] == "failure"
         assert not trace.exists()
         assert not output.exists()
         assert "SESSION_REVIEW_REST_OBSERVATION" not in capsys.readouterr().out
         return
-    publication = runner.publish_review_success("owner/repo", head, "done", receipt, None)
+    publication = runner.publish_review_success("owner/repo", head, "done", receipt, check_id)
     expected = {"schema_version": 2, "run_id": 4321, "run_attempt": 2, "check_id": 42,
                 "check_suite_id": 19, "receipt_sha256": runner.digest(runner.canonical(json.loads(observed_text)))}
     assert publication == expected
@@ -1549,6 +1594,80 @@ def test_terminal_check_readback_controls_origin_record(tmp_path, monkeypatch, c
     assert backend.check["external_id"] == receipt["fingerprint"]
     assert backend.check["head_sha"] == head
     assert backend.check["details_url"].endswith("/actions/runs/4321")
+
+
+@pytest.mark.parametrize(("fault", "expected_reason", "expected_remote", "disposition"), [
+    ("persistent-get", "readback-api", "failure", "revocation-patch-confirmed"),
+    ("lost-success-response", "success-patch-api", "failure", "revocation-patch-confirmed"),
+    ("untrusted-success-response", "success-patch-response", "failure", "revocation-patch-confirmed"),
+    ("origin-storage", "origin-storage", "failure", "revocation-patch-confirmed"),
+    ("persistent-api", "readback-api", "success", "revocation-unknown"),
+    ("untrusted-revocation-response", "readback-api", "failure", "revocation-unknown"),
+])
+def test_evaluate_compensates_terminal_failure_on_same_authenticated_check(
+    review_backend, monkeypatch, tmp_path, capsys, fault, expected_reason, expected_remote, disposition,
+):
+    backend = review_backend
+    trace, output = enable_origin_readback(backend, monkeypatch, tmp_path)
+    underlying = runner.api
+    terminal_operations = []
+    success_attempted = False
+    if fault == "origin-storage":
+        monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "missing" / "outputs"))
+
+    def api(path, *, method="GET", data=None):
+        nonlocal success_attempted
+        if "/check-runs/" in path:
+            if method == "PATCH" and data.get("conclusion") == "success":
+                success_attempted = True
+                terminal_operations.append((method, path, "success"))
+                result = underlying(path, method=method, data=data)
+                if fault == "lost-success-response":
+                    raise OSError("secret-value")
+                if fault == "untrusted-success-response":
+                    result["id"] = 99
+                return result
+            if success_attempted:
+                terminal_operations.append((method, path, (data or {}).get("conclusion")))
+                if method == "GET":
+                    if fault == "origin-storage":
+                        return underlying(path, method=method, data=data)
+                    raise OSError("secret-value")
+                if fault == "persistent-api":
+                    raise OSError("secret-value")
+                result = underlying(path, method=method, data=data)
+                if fault == "untrusted-revocation-response":
+                    result["app"]["id"] = 15368.0
+                return result
+        return underlying(path, method=method, data=data)
+
+    monkeypatch.setattr(runner, "api", api)
+    assert backend.run() == 2
+    path = "/repos/owner/repo/check-runs/1"
+    expected = [("PATCH", path, "success")]
+    if fault not in {"lost-success-response", "untrusted-success-response"}:
+        expected.append(("GET", path, None))
+    expected.append(("PATCH", path, "failure"))
+    assert terminal_operations == expected
+    assert len(backend.checks) == 1
+    assert backend.checks[0]["conclusion"] == expected_remote
+    assert not list(trace.glob("*.json"))
+    assert not output.exists()
+    logs = capsys.readouterr()
+    assert logs.out == ""
+    assert logs.err.strip() == (
+        f"BLOCK: terminal review check could not be authenticated ({expected_reason}); {disposition}"
+    )
+    assert "secret-value" not in logs.err
+
+
+def test_v2_publication_requires_existing_preflight_check(review_backend, monkeypatch, tmp_path):
+    backend = review_backend
+    enable_origin_readback(backend, monkeypatch, tmp_path)
+    head = backend.pr["head"]["sha"]
+    with pytest.raises(ValueError, match="existing preflight check required"):
+        runner.publish_review_success("owner/repo", head, "done", {"identity": {"head_sha": head}}, None)
+    assert backend.writes == []
 
 
 @pytest.mark.parametrize("case", ["reviewed", "missing-independent-review",
