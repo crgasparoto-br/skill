@@ -98,8 +98,9 @@ def restore(args: argparse.Namespace) -> dict:
         git("-C", str(repository), "bundle", "verify", str(bundle))
         advertised = git("-C", str(repository), "bundle", "list-heads", str(bundle)).splitlines()
         advertised_refs = dict(line.split(" ", 1)[::-1] for line in advertised if " " in line)
-        if (advertised_refs.get("refs/ci-verification/base") != args.trusted_base_sha
-                or advertised_refs.get("refs/ci-verification/head") != args.trusted_head_sha):
+        if len(advertised) != 2 or advertised_refs != {
+                "refs/ci-verification/base": args.trusted_base_sha,
+                "refs/ci-verification/head": args.trusted_head_sha}:
             raise BundleError("bundle advertised refs disagree with independently verified SHAs")
         git("-C", str(repository), "bundle", "unbundle", str(bundle))
         for sha in (args.trusted_base_sha, args.trusted_head_sha):
