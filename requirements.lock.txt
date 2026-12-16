@@ -1,8 +1,12 @@
 # lockfile gerado de requirements.txt
-# contexto: python 3.12.3 em linux x86_64
+# contexto: python 3.10.21 em linux x86_64
 # regenerar: python scripts/lock_dependencies.py --manifest requirements.txt
 # nao editar a mao: alterar o manifest e regenerar
 
+# via pytest
+# arquivo: exceptiongroup-1.3.2-py3-none-any.whl
+exceptiongroup==1.3.2 \
+    --hash=sha256:41c6a70dfec22050d3d8b43386b059a4dc0bca3f3d40a40971cb206fff1785af
 # via pytest-xdist
 # arquivo: execnet-2.1.2-py3-none-any.whl
 execnet==2.1.2 \
@@ -14,7 +18,7 @@ iniconfig==2.3.1 \
 # arquivo: packaging-26.4-py3-none-any.whl
 packaging==26.4 \
     --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
-# via pytest
+# via pytest, pytest-xdist
 # arquivo: pluggy-1.7.0-py3-none-any.whl
 pluggy==1.7.0 \
     --hash=sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec
@@ -22,16 +26,24 @@ pluggy==1.7.0 \
 # arquivo: pygments-2.21.0-py3-none-any.whl
 pygments==2.21.0 \
     --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9
-# via execnet, pytest-xdist
+# via exceptiongroup, execnet, pytest-xdist
 # arquivo: pytest-9.2.0-py3-none-any.whl
 pytest==9.2.0 \
     --hash=sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588
-# arquivo: pytest_xdist-3.8.0-py3-none-any.whl
-pytest-xdist==3.8.0 \
-    --hash=sha256:202ca578cfeb7370784a8c33d6d05bc6e13b4f25b5053c30a152269fd10f0b88
-# arquivo: pyyaml-6.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
-pyyaml==6.0.4 \
-    --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0
+# arquivo: pytest_xdist-3.9.0-py3-none-any.whl
+pytest-xdist==3.9.0 \
+    --hash=sha256:e382b84c0dbd00d6183b03ca2e10a1f39778e0fadc9f36a50096417bbb577186
+# arquivo: pyyaml-6.0.5-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+pyyaml==6.0.5 \
+    --hash=sha256:b8af7b47814023c0a0be0a7d33e1d33100c02d11a3adbd77c04eb9e1d25c32b6
 # arquivo: ruff-0.14.1-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
 ruff==0.14.1 \
     --hash=sha256:cabcaa9ccf8089fb4fdb78d17cc0e28241520f50f4c2e88cb6261ed083d85151
+# via pytest
+# arquivo: tomli-2.5.0-py3-none-any.whl
+tomli==2.5.0 \
+    --hash=sha256:32a7b79ac57a2e83670ce329ccf675798bc5a2094783a63676866b70503f2e2b
+# via exceptiongroup
+# arquivo: typing_extensions-4.16.0-py3-none-any.whl
+typing-extensions==4.16.0 \
+    --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
