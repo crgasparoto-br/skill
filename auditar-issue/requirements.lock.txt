@@ -1,5 +1,5 @@
 # lockfile gerado de auditar-issue/requirements.txt
-# contexto: python 3.10.21 em linux x86_64
+# contexto: python 3.12.3 em linux x86_64
 # regenerar: python scripts/lock_dependencies.py --manifest auditar-issue/requirements.txt
 # nao editar a mao: alterar o manifest e regenerar
 
@@ -8,12 +8,12 @@
 attrs==26.1.0 \
     --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309
 # via cryptography
-# arquivo: cffi-2.1.1-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+# arquivo: cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
 cffi==2.1.1 \
-    --hash=sha256:194cffa889098ced9976c3fc6340305e43f6303657d298da55366907c05c22d6
-# arquivo: cryptography-51.0.1-cp39-abi3-manylinux_2_34_x86_64.whl
+    --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf
+# arquivo: cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl
 cryptography==51.0.1 \
-    --hash=sha256:0555f595f0c11827b2560d7f426cb8e7f149647fea4c51c459145864aca46d4c
+    --hash=sha256:17805e0fa1d90997b0841d4091e7f96b333af9ad5807f6dfee3ea2e630f5ed54
 # arquivo: jsonschema-4.26.0-py3-none-any.whl
 jsonschema==4.26.0 \
     --hash=sha256:d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce
@@ -22,17 +22,17 @@ jsonschema==4.26.0 \
 jsonschema-specifications==2025.9.1 \
     --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe
 # via cffi
-# arquivo: pycparser-3.11-py3-none-any.whl
-pycparser==3.11 \
-    --hash=sha256:51d5a8ba2be0bbe440b99d2112604c95bbbc3c2748a64260186c541e1729cd80
+# arquivo: pycparser-3.12-py3-none-any.whl
+pycparser==3.12 \
+    --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
 # via jsonschema, jsonschema-specifications
 # arquivo: referencing-0.37.0-py3-none-any.whl
 referencing==0.37.0 \
     --hash=sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231
 # via jsonschema, referencing
-# arquivo: rpds_py-0.30.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
-rpds-py==0.30.0 \
-    --hash=sha256:0c0e95f6819a19965ff420f65578bacb0b00f251fefe2c8b23347c37174271f3
+# arquivo: rpds_py-2026.9.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+rpds-py==2026.9.1 \
+    --hash=sha256:addeda51556dac7c1a2f14cda62db8b621cd12afba3091d03a96c72932387eab
 # via cryptography, referencing
 # arquivo: typing_extensions-4.16.0-py3-none-any.whl
 typing-extensions==4.16.0 \

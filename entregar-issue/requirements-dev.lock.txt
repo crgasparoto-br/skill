@@ -1,5 +1,5 @@
 # lockfile gerado de entregar-issue/requirements-dev.txt
-# contexto: python 3.10.21 em linux x86_64
+# contexto: python 3.12.3 em linux x86_64
 # regenerar: python scripts/lock_dependencies.py --manifest entregar-issue/requirements-dev.txt
 # nao editar a mao: alterar o manifest e regenerar
 
@@ -7,10 +7,6 @@
 # arquivo: attrs-26.1.0-py3-none-any.whl
 attrs==26.1.0 \
     --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309
-# via pytest
-# arquivo: exceptiongroup-1.3.2-py3-none-any.whl
-exceptiongroup==1.3.2 \
-    --hash=sha256:41c6a70dfec22050d3d8b43386b059a4dc0bca3f3d40a40971cb206fff1785af
 # via pytest
 # arquivo: iniconfig-2.3.1-py3-none-any.whl
 iniconfig==2.3.1 \
@@ -42,14 +38,10 @@ pytest==9.2.0 \
 referencing==0.37.0 \
     --hash=sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231
 # via jsonschema, referencing
-# arquivo: rpds_py-0.30.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
-rpds-py==0.30.0 \
-    --hash=sha256:0c0e95f6819a19965ff420f65578bacb0b00f251fefe2c8b23347c37174271f3
-# via pytest
-# arquivo: tomli-2.5.0-py3-none-any.whl
-tomli==2.5.0 \
-    --hash=sha256:32a7b79ac57a2e83670ce329ccf675798bc5a2094783a63676866b70503f2e2b
-# via exceptiongroup, referencing
+# arquivo: rpds_py-2026.9.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+rpds-py==2026.9.1 \
+    --hash=sha256:addeda51556dac7c1a2f14cda62db8b621cd12afba3091d03a96c72932387eab
+# via referencing
 # arquivo: typing_extensions-4.16.0-py3-none-any.whl
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
