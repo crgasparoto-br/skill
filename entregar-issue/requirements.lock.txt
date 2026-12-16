@@ -1,5 +1,5 @@
 # lockfile gerado de entregar-issue/requirements.txt
-# contexto: python 3.10.21 em linux x86_64
+# contexto: python 3.12.3 em linux x86_64
 # regenerar: python scripts/lock_dependencies.py --manifest entregar-issue/requirements.txt
 # nao editar a mao: alterar o manifest e regenerar
 
@@ -19,9 +19,9 @@ jsonschema-specifications==2025.9.1 \
 referencing==0.37.0 \
     --hash=sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231
 # via jsonschema, referencing
-# arquivo: rpds_py-0.30.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
-rpds-py==0.30.0 \
-    --hash=sha256:0c0e95f6819a19965ff420f65578bacb0b00f251fefe2c8b23347c37174271f3
+# arquivo: rpds_py-2026.9.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+rpds-py==2026.9.1 \
+    --hash=sha256:addeda51556dac7c1a2f14cda62db8b621cd12afba3091d03a96c72932387eab
 # via referencing
 # arquivo: typing_extensions-4.16.0-py3-none-any.whl
 typing-extensions==4.16.0 \
