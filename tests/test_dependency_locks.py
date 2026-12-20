@@ -1047,6 +1047,95 @@ def test_locked_index_ignores_non_regular_lockfiles(tmp_path: Path) -> None:
 # ------------------------------------------- fechamento independente do ambiente
 
 
+def test_lock_resolver_uses_constraints_not_additional_requirements(tmp_path, monkeypatch):
+    from scripts import lock_dependencies as generator
+
+    manifest = tmp_path / "requirements.txt"
+    manifest.write_text("example>=1\n", encoding="utf-8")
+    calls = []
+
+    def pip(command, **kwargs):
+        calls.append(command)
+        report = Path(command[command.index("--report") + 1])
+        assert command[command.index("-r") + 1] == str(manifest)
+        if len(calls) == 1:
+            constraints = Path(command[command.index("--constraint") + 1])
+            assert constraints.read_text(encoding="utf-8") == "example==1.0\nunused==2.0\n"
+        else:
+            assert "--constraint" not in command
+        report.write_text('{"install": []}', encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(generator.subprocess, "run", pip)
+    assert generator.resolve(manifest, pins={"unused": "2.0", "example": "1.0"}) == {"install": []}
+    assert generator.resolve(manifest) == {"install": []}
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("mutation,expected", [
+    ("unchanged", 0),
+    ("new-transitive", 1),
+    ("unused-locked", 1),
+    ("changed-version", 1),
+    ("changed-edge", 1),
+])
+def test_lock_check_validates_real_closure_under_recorded_versions(tmp_path, monkeypatch, mutation, expected):
+    from scripts import lock_dependencies as generator
+
+    root = build_repo(tmp_path)
+    lock = root / "skill/requirements.lock.txt"
+
+    def item(name, version, parents=()):
+        return {
+            "metadata": {"name": name, "version": version, "requires_dist": list(parents)},
+            "download_info": {
+                "url": f"https://example.invalid/{name}-{version}-py3-none-any.whl",
+                "archive_info": {"hash": f"sha256={DIGEST}"},
+            },
+        }
+
+    items = [item("cryptography", "50.0.2", ("cffi>=2",)), item("cffi", "2.1.1")]
+    if mutation == "new-transitive":
+        items[0]["metadata"]["requires_dist"].append("extra>=1")
+        items.append(item("extra", "1.0"))
+    elif mutation == "unused-locked":
+        items = [item("cryptography", "50.0.2")]
+    elif mutation == "changed-version":
+        items[1] = item("cffi", "2.1.2")
+    elif mutation == "changed-edge":
+        items[0]["metadata"]["requires_dist"] = []
+    # Align the recorded artifact/context with the test environment for the
+    # unchanged case. The other cases change only the resolver's response.
+    baseline = {"install": [item("cryptography", "50.0.2", ("cffi>=2",)), item("cffi", "2.1.1")]}
+    manifest = root / "skill/requirements.txt"
+    original = generator.build_lock(manifest, root, baseline)
+    lock.write_text(original, encoding="utf-8")
+
+    def resolve(path, pins=None):
+        assert path == manifest
+        assert pins == {"cryptography": "50.0.2", "cffi": "2.1.1"}
+        return {"install": items}
+
+    monkeypatch.setattr(generator, "resolve", resolve)
+    assert generator.main(["--root", str(root), "--check"]) == expected
+    assert lock.read_text(encoding="utf-8") == original
+
+
+def test_lock_resolver_rejects_incompatible_constraints(tmp_path, monkeypatch):
+    from scripts import lock_dependencies as generator
+
+    manifest = tmp_path / "requirements.txt"
+    manifest.write_text("example>=2\n", encoding="utf-8")
+
+    def pip(command, **kwargs):
+        assert "--constraint" in command
+        return subprocess.CompletedProcess(command, 1, "", "ResolutionImpossible")
+
+    monkeypatch.setattr(generator.subprocess, "run", pip)
+    with pytest.raises(SystemExit, match="ResolutionImpossible"):
+        generator.resolve(manifest, pins={"example": "1.0"})
+
+
 def test_closure_ignores_environment_bound_fields() -> None:
     """Contexto, artefato e digest são do ambiente; o fechamento é o que precisa ser do manifest."""
     from scripts.lock_dependencies import closure_of
