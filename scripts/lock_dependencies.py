@@ -9,7 +9,9 @@ repositório mude.
 
 Este utilitário resolve o manifest e escreve, ao lado dele, um lockfile com versão exata e
 hash de cada distribuição do fechamento transitivo. Ele é utilitário de manutenção: usa
-rede, e por isso não participa da sequência de validação obrigatória.
+rede. Em modo de manutenção resolve livremente; em --check resolve o manifest sob as versões
+registradas, sem transformar as restrições em requisitos adicionais. Assim, novas publicações
+no índice não tornam um fechamento válido obsoleto durante a validação obrigatória.
 
 O lockfile é derivado, nunca fonte de verdade. Alteração de dependência começa no manifest,
 e `scripts/validate_dependency_locks.py` reprova lockfile dessincronizado.
@@ -76,8 +78,8 @@ def declared_names(manifest: Path, root: Path) -> set[str]:
     return names
 
 
-def resolve(manifest: Path) -> dict:
-    """Resolver o manifest com pip e devolver o relatório de instalação."""
+def resolve(manifest: Path, pins: dict[str, str] | None = None) -> dict:
+    """Resolver o manifest; pins restringem versões, mas nunca adicionam requisitos."""
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "report.json"
         command = [
@@ -85,6 +87,21 @@ def resolve(manifest: Path) -> dict:
             "--quiet", "--dry-run", "--ignore-installed",
             "--report", str(report), "-r", str(manifest),
         ]
+        if pins is not None:
+            constraints = Path(tmp) / "constraints.txt"
+            # Não encaminhar texto, opções ou URLs do lockfile ao pip. Os nomes e
+            # versões são entradas simples; o pip valida a gramática e a compatibilidade.
+            if any(
+                not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.!+_-]*", version)
+                for name, version in pins.items()
+            ):
+                raise SystemExit("lockfile contem restricao de versao invalida")
+            constraints.write_text(
+                "".join(f"{name}=={version}\n" for name, version in sorted(pins.items())),
+                encoding="utf-8",
+            )
+            command.extend(("--constraint", str(constraints)))
         completed = subprocess.run(command, capture_output=True, text=True, check=False)
         if completed.returncode != 0 or not report.is_file():
             raise SystemExit(
@@ -204,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", default=".", help="raiz do repositório")
     parser.add_argument("--skill", help="skill específica; sem isso, todas")
     parser.add_argument("--manifest", help="manifest específico, relativo à raiz; sem isso, todos")
-    parser.add_argument("--check", action="store_true", help="não escrever; falhar se o lock mudaria")
+    parser.add_argument("--check", action="store_true", help="validar o fechamento fixado, sem escrever")
     args = parser.parse_args(argv)
 
     root = Path(args.root).resolve()
@@ -233,12 +250,15 @@ def main(argv: list[str] | None = None) -> int:
     drifted: list[str] = []
     notes: list[str] = []
     for manifest in manifests:
-        content = build_lock(manifest, root, resolve(manifest))
         target = lock_path(manifest)
         current = target.read_text(encoding="utf-8") if target.is_file() else ""
         if args.check:
             where = target.relative_to(root).as_posix()
+            if not current:
+                drifted.append(where)
+                continue
             recorded_versions, recorded_parents = closure_of(current)
+            content = build_lock(manifest, root, resolve(manifest, pins=recorded_versions))
             resolved_versions, resolved_parents = closure_of(content)
             if (recorded_versions, recorded_parents) != (resolved_versions, resolved_parents):
                 drifted.append(where)
@@ -272,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:
                         "verificado pela auditoria de dependencias"
                     )
             continue
+        content = build_lock(manifest, root, resolve(manifest))
         target.write_text(content, encoding="utf-8")
         print(f"escrito {target.relative_to(root).as_posix()}")
 

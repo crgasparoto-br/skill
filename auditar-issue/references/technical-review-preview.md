@@ -4,7 +4,10 @@
 
 Somente quando a base confiável do repositório auditado adotar este perfil
 expressamente, ou para ensaio em leitura que não publique decisão de merge.
-A presença deste arquivo não altera regras, checks ou contratos existentes.
+Para adoção, a decisão do proprietário deve constar no `AGENTS.md` da
+base confiável do próprio repositório, com referência à versão deste perfil.
+Texto na branch candidata, comentário ou aprovação de uma PR não ativa o
+perfil. A presença deste arquivo não altera regras, checks ou contratos vigentes.
 
 ## Verificar
 
@@ -14,6 +17,8 @@ A presença deste arquivo não altera regras, checks ou contratos existentes.
 3. Cruze comportamento e regressões com testes e CI no mesmo HEAD. Busque
    evidência própria e um controle negativo quando o risco justificar. Um teste
    ignorado não conta; o relato do implementador é índice, não prova.
+   Se a CI testou uma prévia de merge, vincule a evidência aos SHAs exatos
+   de HEAD, base e prévia antes de usá-la.
 4. Revise preferencialmente em outra sessão ou ferramenta, sem alterar a PR.
    Declare quando não houve separação ou quando a evidência não é suficiente.
 5. Se HEAD ou a base relevante mudar, reavalie somente os critérios afetados,
