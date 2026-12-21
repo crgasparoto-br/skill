@@ -7,7 +7,7 @@ description: Auditar em modo somente leitura implementacoes de issues, PRs, bran
 
 ## Objetivo
 
-Refutar em leitura: criterios, diff, testes no SHA e regressoes. Pacote e indice, nao prova.
+Tentar refutar em leitura: criterios, diff, testes no SHA e regressoes. Pacote e indice, nao prova.
 Em `native-github-audit`, nao exigir handoff legado.
 Separar merito, CI e decisao de merge do proprietario.
 
