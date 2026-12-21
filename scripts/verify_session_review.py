@@ -540,15 +540,28 @@ def log_successful_review(summary: str, proof: dict | None, comment_id: int,
         write_advisory_line(summary)
 
 
+def read_evaluation_target(repo: str, number: int, push_base: str | None) -> tuple[dict, str] | None:
+    pr = api(f"/repos/{repo}/pulls/{number}")
+    # Retargeting has its own explicit event and revocation path.
+    if push_base is not None and (pr.get("base") or {}).get("ref") != push_base:
+        print("OUT OF SCOPE: PR base changed since push target discovery; no review check written")
+        return None
+    live_head = pr["head"]["sha"]
+    require(isinstance(live_head, str) and SHA.fullmatch(live_head), "invalid live pull request HEAD")
+    return pr, live_head
+
+
 def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None = None,
-             preflight: tuple[str, int] | None = None, *, defer_pending_packet: bool = False) -> int:
+             preflight: tuple[str, int] | None = None, *, defer_pending_packet: bool = False,
+             push_base: str | None = None) -> int:
     receipt = {"third_party_identity_proven": False}
     head = preflight[0] if preflight else None
     check_id = preflight[1] if preflight else None
     try:
-        pr = api(f"/repos/{repo}/pulls/{number}")
-        live_head = pr["head"]["sha"]
-        require(isinstance(live_head, str) and SHA.fullmatch(live_head), "invalid live pull request HEAD")
+        observed_target = read_evaluation_target(repo, number, push_base)
+        if observed_target is None:
+            return 0
+        pr, live_head = observed_target
         if head is None:
             head = live_head
         require(live_head == head, "target HEAD changed after the event preflight")
@@ -777,13 +790,15 @@ def _associated_open_pull_numbers(repo: str, event_head: str) -> list[int]:
 
 
 def _live_target(
-    repo: str, number: int, event_head: str | None, background: bool, event: dict
+    repo: str, number: int, event_head: str | None, background: bool, event: dict,
+    *, push_base: str | None = None,
 ) -> tuple[int, int] | None:
     pr = api(f"/repos/{repo}/pulls/{number}")
     if event_head is not None and (pr.get("head") or {}).get("sha") != event_head:
         return None
     if (pr.get("state") != "open"
             or pr.get("base", {}).get("ref") not in {"develop", "main"}
+            or (push_base is not None and pr.get("base", {}).get("ref") != push_base)
             or (background and pr.get("draft") is not False)):
         return None
     try:
@@ -795,7 +810,19 @@ def _live_target(
     return number, issue
 
 
-def resolve_targets(repo: str, event: dict) -> list[tuple[int, int]]:
+def authenticated_push_base(event: dict) -> str | None:
+    if os.environ.get("GITHUB_EVENT_NAME") != "push":
+        return None
+    ref = os.environ.get("GITHUB_REF", "")
+    sha = os.environ.get("GITHUB_SHA", "")
+    require(ref in {"refs/heads/main", "refs/heads/develop"}
+            and event.get("ref") == ref and event.get("after") == sha
+            and SHA.fullmatch(sha) is not None and sha != "0" * 40
+            and event.get("deleted") is False, "push ref or SHA does not match trusted workflow context")
+    return ref.removeprefix("refs/heads/")
+
+
+def resolve_targets(repo: str, event: dict, *, push_base: str | None = None) -> list[tuple[int, int]]:
     require(event.get("repository", {}).get("full_name") == repo, "event repository mismatch")
     # A background sweep must not turn unrelated draft PRs into failed push CI.
     # Explicit PR/issue events still reach evaluate() and can revoke approvals.
@@ -805,7 +832,7 @@ def resolve_targets(repo: str, event: dict) -> list[tuple[int, int]]:
         numbers.extend(_associated_open_pull_numbers(repo, event_head))
     result = []
     for number in sorted(set(numbers)):
-        target = _live_target(repo, number, event_head, background, event)
+        target = _live_target(repo, number, event_head, background, event, push_base=push_base)
         if target is not None:
             result.append(target)
     return result
@@ -820,6 +847,7 @@ def main() -> int:
     parser.add_argument("--packet-out", type=Path)
     args = parser.parse_args()
     require(bool(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo)), "invalid repository")
+    push_base = None
     if args.event:
         require(not args.pr and not args.issue and not args.packet_out, "event mode does not take explicit targets")
         event = json.loads(args.event.read_bytes())
@@ -829,7 +857,9 @@ def main() -> int:
             print(f"BLOCK: {type(exc).__name__}: event preflight rejected before target evaluation", file=sys.stderr)
             return 2
         try:
-            targets = resolve_targets(args.repo, event)
+            push_base = authenticated_push_base(event)
+            targets = (resolve_targets(args.repo, event, push_base=push_base)
+                       if push_base else resolve_targets(args.repo, event))
         except Exception as exc:
             if preflight is not None:
                 head, check_id = preflight
@@ -860,7 +890,10 @@ def main() -> int:
     results = []
     for number, issue in targets:
         try:
-            results.append(evaluate(args.repo, number, issue, args.packet_out, preflight=preflight if args.event else None))
+            evaluate_args = {"preflight": preflight if args.event else None}
+            if push_base is not None:
+                evaluate_args["push_base"] = push_base
+            results.append(evaluate(args.repo, number, issue, args.packet_out, **evaluate_args))
         except Exception as exc:
             if args.event and preflight is not None:
                 head, check_id = preflight
