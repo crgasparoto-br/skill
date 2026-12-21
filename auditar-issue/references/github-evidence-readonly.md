@@ -1,7 +1,8 @@
 # Evidência técnica GitHub em leitura, sem execução no auditor
 
 Aplicável somente a `native-github-audit` com opt-in no contrato lido no SHA
-imutável da base. Outra sessão de IA, separada da implementação, confirma por
+imutável da base, ou à transição estrita e vigente de primeira adoção descrita
+no contrato nativo. Outra sessão de IA, separada da implementação, confirma por
 conta própria a origem. Não precisa de máquina dedicada, ZIP, nova Action,
 dados reais, credenciais do produto nem execução do candidato na sessão.
 
