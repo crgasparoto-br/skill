@@ -17,6 +17,26 @@ def load(path: Path) -> dict:
     return value
 
 
+def observed_pull_request(value: object, repository: str, anchor: str) -> bool:
+    if not isinstance(value, dict):
+        return False
+    number = value.get("number")
+    return (
+        type(number) is int and number > 0
+        and value.get("repository") == repository
+        and value.get("base_sha") == anchor
+    )
+
+
+def readonly_profile_enabled(manifest: dict, contract: dict, repository: str, anchor: str) -> bool:
+    return (
+        observed_pull_request(manifest.get("pull_request"), repository, anchor)
+        and contract.get("repository") == repository
+        and contract.get("trusted_anchor") == "pull_request.base.sha"
+        and contract.get("technical_audit_evidence") == "github-evidence-readonly-v1"
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", required=True)
@@ -84,6 +104,10 @@ def main() -> int:
         "trusted_anchor_sha": trusted_anchor_sha,
         "reason": reason,
     }
+    # This is an explicit opt-in; never infer it from native mode or PR metadata.
+    if qualifies and readonly_profile_enabled(manifest, contract, repository, trusted_anchor_sha):
+        result["technical_audit_evidence"] = "github-evidence-readonly-v1"
+
     print(json.dumps(result, sort_keys=True, separators=(",", ":")))
     return 0
 
