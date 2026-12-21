@@ -215,3 +215,5 @@ Quando houver PR, consultar a fonte remota independentemente antes e depois da a
 ## Atribuicao em PRs acumuladas
 
 Nao usar `base_ref..PR head` como prova de autoria da issue corrente. Quando o handoff certificar `work_item_start_sha`, recomputar `work_item_start_sha..material_head_sha` e comparar com `scope.issue_changed_paths`. Classificar paths exclusivos do diff amplo como `inherited-pr-delta`. Eles podem ser inspecionados como contexto ou dependencia, mas nao podem sustentar finding de alteracao fora de escopo sem evidencia adicional de que a entrega corrente os modificou, passou a depender deles ou causou regressao neles. Na ausencia de scope binding legado, abster-se de atribuir autoria apenas pelo diff amplo.
+
+Para adoção explícita ou ensaio sem efeito, veja [perfil técnico simplificado](technical-review-preview.md). A prévia não muda o contrato de evidência em vigor.
