@@ -20,9 +20,11 @@ Quando houver conflito, aplicar esta precedência:
 O desenvolvimento é sequencial: uma issue por vez, sem divergência paralela.
 
 1. Abrir a issue usando um template de `.github/ISSUE_TEMPLATE/`. Issue sem forma canônica é lacuna de especificação, não detalhe de redação.
-2. Criar a branch a partir de `develop`, com prefixo `feat/`, `fix/`, `chore/` ou `docs/`.
-3. Abrir a PR contra `develop`.
-4. Promover `develop` para `main` somente em release. Nenhuma skill tem autoridade implícita de merge, e nenhuma automação deste repositório faz merge. Tags e releases apontam para commits já mergeados em `main`.
+2. Para novas entregas deste repositório, criar a branch a partir de `main`, com prefixo `feat/`, `fix/`, `chore/` ou `docs/`.
+3. Abrir a PR contra `main`, executar o CI técnico e obter revisão técnica separada.
+4. Integrar pelo fluxo normal somente após decisão do proprietário e cumprimento das proteções vigentes. Nenhuma Skill tem autoridade implícita de merge, e nenhuma automação deste repositório faz merge. Tags e releases apontam para commits já integrados em `main` e seguem a validação de versionamento.
+
+A branch `develop` permanece durante a transição para as PRs e integrações já existentes. Não redirecionar PRs, alterar pins ou proteções, nem aplicar este fluxo central aos repositórios consumidores por inferência.
 
 Na perda irreversivel da conversa original de implementacao, nunca inventar
 referencia ChatGPT. Somente a opcao `github-implementation-provenance`
