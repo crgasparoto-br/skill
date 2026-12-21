@@ -35,11 +35,9 @@ def test_candidate_selected_refs_cannot_start_review_workflows(name):
     assert "(github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') &&" in job["if"]
     assert "github.event.workflow_run.head_repository.full_name == github.repository" in job["if"]
     checkouts = [step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@")]
-    assert len(checkouts) == 2
-    bridge = checkouts[1]
-    assert bridge["with"] == {"ref": "2b93611605dd1b9e905f9eda949333ed22e79cf9",
-                              "path": ".trusted-develop-parity", "persist-credentials": "false"}
-    assert "'refs/heads/main'" in bridge["if"] and "'crgasparoto-br/skill'" in bridge["if"]
+    assert len(checkouts) == 1
+    trusted_steps = "\n".join(step.get("run", "") for step in job["steps"])
+    assert "--current-only" in trusted_steps and "--pinned" not in trusted_steps
     assert checkouts[0]["with"] == {"ref": "${{ github.workflow_sha }}", "persist-credentials": "false"}
     assert job["steps"].index(checkouts[0]) < next(i for i, step in enumerate(job["steps"]) if "run" in step)
     assert config["permissions"]["checks"] == ("write" if name == "session-review.yml" else "read")
