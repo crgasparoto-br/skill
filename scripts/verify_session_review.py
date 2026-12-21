@@ -540,6 +540,17 @@ def log_successful_review(summary: str, proof: dict | None, comment_id: int,
         write_advisory_line(summary)
 
 
+def read_evaluation_target(repo: str, number: int, push_base: str | None) -> tuple[dict, str] | None:
+    pr = api(f"/repos/{repo}/pulls/{number}")
+    # Retargeting has its own explicit event and revocation path.
+    if push_base is not None and (pr.get("base") or {}).get("ref") != push_base:
+        print("OUT OF SCOPE: PR base changed since push target discovery; no review check written")
+        return None
+    live_head = pr["head"]["sha"]
+    require(isinstance(live_head, str) and SHA.fullmatch(live_head), "invalid live pull request HEAD")
+    return pr, live_head
+
+
 def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None = None,
              preflight: tuple[str, int] | None = None, *, defer_pending_packet: bool = False,
              push_base: str | None = None) -> int:
@@ -547,14 +558,10 @@ def evaluate(repo: str, number: int, issue_number: int, packet_out: Path | None 
     head = preflight[0] if preflight else None
     check_id = preflight[1] if preflight else None
     try:
-        pr = api(f"/repos/{repo}/pulls/{number}")
-        # A push sweep may only touch reviews for PRs still targeting its own
-        # branch. Retargeting has its own explicit event and revocation path.
-        if push_base is not None and (pr.get("base") or {}).get("ref") != push_base:
-            print("OUT OF SCOPE: PR base changed since push target discovery; no review check written")
+        observed_target = read_evaluation_target(repo, number, push_base)
+        if observed_target is None:
             return 0
-        live_head = pr["head"]["sha"]
-        require(isinstance(live_head, str) and SHA.fullmatch(live_head), "invalid live pull request HEAD")
+        pr, live_head = observed_target
         if head is None:
             head = live_head
         require(live_head == head, "target HEAD changed after the event preflight")
