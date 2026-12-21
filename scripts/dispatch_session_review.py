@@ -289,11 +289,13 @@ def run_current(args) -> int:
     runner = load_runner(ROOT)
     ref, sha = os.environ.get("GITHUB_REF", ""), os.environ.get("GITHUB_WORKFLOW_SHA", "")
     require_wake(event, args.repo)
-    try:
-        target = select_bridge(runner.api, runner.pages, runner.linked_issue,
-                               runner.resolve_targets, args.repo, event, ref, sha)
-    except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError):
-        target = None  # normal verifier still owns revocation/failure; never load old code
+    target = None
+    if not getattr(args, "current_only", False):
+        try:
+            target = select_bridge(runner.api, runner.pages, runner.linked_issue,
+                                   runner.resolve_targets, args.repo, event, ref, sha)
+        except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError):
+            target = None  # normal verifier still owns revocation/failure; never load old code
     if target:
         require(git(ROOT, "rev-parse", "HEAD") == target.main, "wrong default workflow checkout")
         result = run_child(args, target)
@@ -337,7 +339,9 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", required=True)
     parser.add_argument("--event", required=True, type=Path)
-    parser.add_argument("--pinned", required=True, type=Path)
+    route = parser.add_mutually_exclusive_group(required=True)
+    route.add_argument("--pinned", type=Path)
+    route.add_argument("--current-only", action="store_true")
     parser.add_argument("--packet-root", type=Path)
     parser.add_argument("--number", type=int)
     parser.add_argument("--issue", type=int)
@@ -348,7 +352,8 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.number is not None:
-            require(args.repo == REPO and args.number > 0 and type(args.issue) is int and args.issue > 0
+            require(args.pinned is not None and args.repo == REPO and args.number > 0
+                    and type(args.issue) is int and args.issue > 0
                     and isinstance(args.head, str) and SHA.fullmatch(args.head) is not None
                     and isinstance(args.main_sha, str) and SHA.fullmatch(args.main_sha) is not None
                     and type(args.enrollment_id) is int and args.enrollment_id > 0
