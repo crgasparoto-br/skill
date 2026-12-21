@@ -308,6 +308,7 @@ def test_workflow_run_replaces_old_success_before_live_pr_lookup(monkeypatch, tm
 def test_workflow_run_completes_nonapplicable_target_without_orphaned_pending_check(
     monkeypatch, tmp_path, base_ref, draft
 ):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_run")
     head = "d" * 40
     event_path = tmp_path / "event.json"
     event_path.write_text(json.dumps({
@@ -402,6 +403,7 @@ def test_pull_request_preflight_rejects_foreign_head_before_check_creation(monke
 
 
 def test_workflow_run_with_moved_head_fails_the_obsolete_preflight(monkeypatch, tmp_path):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_run")
     old_head, live_head = "a" * 40, "b" * 40
     pr = {"number": 10, "state": "open", "draft": False, "base": {"ref": "develop"},
           "body": "Refs #9", "head": {"sha": live_head, "repo": {"full_name": "owner/repo"}}}
@@ -458,6 +460,7 @@ def test_evaluate_closes_preflight_when_initial_pr_lookup_fails(monkeypatch):
 
 
 def test_main_closes_preflight_when_evaluation_raises_unexpectedly(monkeypatch, tmp_path):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request_target")
     head = "d" * 40
     pr = {"number": 10, "state": "open", "draft": False, "base": {"ref": "develop"},
           "body": "Refs #9", "head": {"sha": head, "repo": {"full_name": "owner/repo"}}}
@@ -568,6 +571,7 @@ def test_pending_prerequisites_defer_without_authorizing_and_resume(review_backe
 
 
 def test_workflow_run_reuses_one_pending_check_across_retries(review_backend, monkeypatch, tmp_path):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_run")
     backend = review_backend
     event_path = tmp_path / "workflow-run.json"
     event_path.write_text(json.dumps({
