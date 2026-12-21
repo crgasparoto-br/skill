@@ -84,6 +84,15 @@ def main() -> int:
         "trusted_anchor_sha": trusted_anchor_sha,
         "reason": reason,
     }
+    # This is an explicit opt-in; never infer it from native mode or PR metadata.
+    if (
+        qualifies
+        and contract.get("repository") == repository
+        and contract.get("trusted_anchor") == "pull_request.base.sha"
+        and contract.get("technical_audit_evidence") == "github-evidence-readonly-v1"
+    ):
+        result["technical_audit_evidence"] = "github-evidence-readonly-v1"
+
     print(json.dumps(result, sort_keys=True, separators=(",", ":")))
     return 0
 

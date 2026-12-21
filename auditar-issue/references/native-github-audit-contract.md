@@ -73,3 +73,22 @@ O contrato nativo substitui **somente o transporte/handoff legado**. Ele nao red
 - Contrato existe apenas no candidate SHA: usar `certified-handoff`; o candidato nao pode se autoisentar.
 - Repositorio canonico proibe o handoff legado e o classificador retorna `native-github-audit`: ausencia de `.audit/entregar-issue` **nao e finding** e nao e `delivery-not-ready`.
 - Falta de evidencia GitHub-native obrigatoria por responsabilidade da entrega/candidato continua bloqueante.
+
+
+## Rota opt-in de evidencia remota
+
+O modo nativo existente nao habilita a rota por si so. Somente no contrato
+canonico obtido do base SHA imutavel, o repositorio pode declarar
+`technical_audit_evidence: "github-evidence-readonly-v1"`, com `repository`
+igual ao alvo e `trusted_anchor: "pull_request.base.sha"`. O classificador
+expõe o perfil apenas nessas condições; valor ausente/desconhecido, contrato no
+HEAD ou identidade divergente nao o habilitam. A fase de adoção nao pode usar
+a própria alteração candidata como autoridade.
+
+Quando a rota estiver vigente, a sessão de revisão pode aplicar em leitura as
+mesmas condições do classificador diretamente ao contrato e registrar sua
+origem e verificação, sem declarar execução de script. Siga
+`github-evidence-readonly.md` para completude e publicação do parecer sem replay
+local. Isso substitui somente o método de prova no escopo indicado, não o
+parecer independente nem os gates de CI, Ready ou merge. Nenhum outro modo
+recebe essa alternativa.

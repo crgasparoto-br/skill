@@ -1,5 +1,9 @@
 # Portao de completude da auditoria independente
 
+A rota opt-in `github-evidence-readonly-v1` usa a prova equivalente definida em
+`github-evidence-readonly.md`. Sem opt-in confiavel, vale integralmente o fluxo
+com Git e validadores abaixo. A rota remota nao elimina a cobertura exigida.
+
 ## Objetivo
 
 Impedir auditorias em series nas quais cada rodada publica dois ou tres achados
