@@ -1581,3 +1581,82 @@ def test_main_candidate_technical_evidence_does_not_grant_review_authority(revie
         assert json.loads(terminal["output"]["text"])["review_comment_id"] == backend.comments[0]["id"]
     else:
         assert not successes
+
+
+@pytest.mark.parametrize("branch", ["main", "develop"])
+def test_authenticated_push_sweep_selects_only_ready_prs_on_pushed_base(monkeypatch, branch):
+    ready = [
+        {"number": 10, "state": "open", "draft": False, "base": {"ref": "main"}, "body": "Refs #9"},
+        {"number": 11, "state": "open", "draft": False, "base": {"ref": "develop"}, "body": "Refs #8"},
+        {"number": 12, "state": "open", "draft": True, "base": {"ref": branch}, "body": "Refs #7"},
+    ]
+    commits = {"main": "b" * 40, "develop": "c" * 40}
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", f"refs/heads/{branch}")
+    monkeypatch.setenv("GITHUB_SHA", commits[branch])
+    monkeypatch.setattr(runner, "pages", lambda *_: ready)
+    monkeypatch.setattr(runner, "api", lambda path: ready[int(path.rsplit("/", 1)[-1]) - 10])
+    event = {"repository": {"full_name": "owner/repo"}, "ref": f"refs/heads/{branch}",
+             "after": commits[branch], "deleted": False}
+    assert runner.resolve_targets("owner/repo", event, push_base=runner.authenticated_push_base(event)) == (
+        [(10, 9)] if branch == "main" else [(11, 8)]
+    )
+
+
+@pytest.mark.parametrize("invalid", [{"ref": "refs/heads/develop"}, {"after": "c" * 40},
+                                    {"deleted": True}, {"after": None}, {"ref": None}])
+def test_authenticated_push_sweep_denies_inconsistent_event(monkeypatch, invalid):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    monkeypatch.setenv("GITHUB_SHA", "b" * 40)
+    event = {"ref": "refs/heads/main", "after": "b" * 40, "deleted": False}
+    with pytest.raises(ValueError, match="push ref or SHA"):
+        runner.authenticated_push_base(event | invalid)
+
+
+@pytest.mark.parametrize("event_name", ["pull_request_target", "issue_comment", "issues", "workflow_run"])
+def test_non_push_event_does_not_filter_by_workflow_checkout_branch(monkeypatch, event_name):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    assert runner.authenticated_push_base({}) is None
+
+
+@pytest.mark.parametrize("evaluation_base", ["main", "develop"])
+def test_main_revalidates_live_push_base_before_touching_review(monkeypatch, tmp_path, evaluation_base):
+    repo = "owner/repo"
+    sha = "b" * 40
+    pr = {"number": 10, "state": "open", "draft": False, "base": {"ref": "main"},
+          "head": {"sha": "c" * 40}, "body": "Refs #9"}
+    event_file = tmp_path / "event.json"
+    event_file.write_text(json.dumps({"repository": {"full_name": repo}, "ref": "refs/heads/main",
+                                      "after": sha, "deleted": False}))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    monkeypatch.setenv("GITHUB_SHA", sha)
+    monkeypatch.setattr(sys, "argv", ["verify_session_review.py", "--repo", repo, "--event", str(event_file)])
+    monkeypatch.setattr(runner, "pages", lambda *_: [{"number": 10}])
+    reads = []
+    writes = []
+
+    def api(path, *, method="GET", **kwargs):
+        assert method == "GET" and path == f"/repos/{repo}/pulls/10"
+        reads.append(path)
+        return pr if len(reads) == 1 else {**pr, "base": {"ref": evaluation_base}}
+
+    def publish(_repo, _sha, conclusion, *_args):
+        writes.append(conclusion)
+
+    monkeypatch.setattr(runner, "api", api)
+    monkeypatch.setattr(runner, "review_journal", lambda *_: (0, []))
+    monkeypatch.setattr(runner, "begin_check", lambda *_: writes.append("in_progress") or 99)
+    monkeypatch.setattr(runner, "publish", publish)
+    monkeypatch.setattr(runner, "require_unique_open_head", lambda *_: None)
+    monkeypatch.setattr(runner, "event_review_id", lambda *_: 0)
+
+    def target(*_args, **_kwargs):
+        raise ValueError("fixture stops after opening exact review")
+
+    monkeypatch.setattr(runner, "target", target)
+    assert runner.main() == (2 if evaluation_base == "main" else 0)
+    assert len(reads) == 2
+    assert writes == (["in_progress", "failure"] if evaluation_base == "main" else [])
