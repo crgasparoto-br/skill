@@ -1,8 +1,7 @@
-from copy import deepcopy
 import importlib.util
-from pathlib import Path
-
 import unittest
+from copy import deepcopy
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
     "readonly_evidence",
@@ -40,7 +39,7 @@ class TestReadOnlyProof(unittest.TestCase):
 
     def test_rejects_changed_identity(self):
         cases = [(key, "0" * 40) for key in ("head", "base", "preview", "tree")]
-        for key, wrong in cases + [("preview_parents", [])]:
+        for key, wrong in [*cases, ("preview_parents", [])]:
             with self.subTest(key=key):
                 data = inputs()
                 data[1][key] = wrong

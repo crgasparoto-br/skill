@@ -27,9 +27,8 @@ def positive_int(value: object) -> bool:
     return type(value) is int and value > 0
 
 
-def verify_snapshot(start: dict, end: dict, required: list, observed: list) -> list[str]:
-    """Compare separately sourced identity, diff, and expected/observed CI."""
-    if (
+def same_identity(start: dict, end: dict) -> bool:
+    return not (
         not all(key in start and start[key] == end.get(key) for key in IDENTITY)
         or not all(valid_sha(start.get(key)) for key in IDENTITY[2:])
         or not isinstance(start.get("repository"), str)
@@ -37,18 +36,26 @@ def verify_snapshot(start: dict, end: dict, required: list, observed: list) -> l
         or not positive_int(start.get("pr"))
         or start.get("preview_parents") != [start["base"], start["head"]]
         or end.get("preview_parents") != start["preview_parents"]
-    ):
-        return ["identity-unproved-or-changed"]
+    )
 
+
+def complete_diff(start: dict) -> bool:
     pr_paths = paths(start.get("pr_paths"))
     diff_paths = paths(start.get("diff_paths"))
-    if (
+    return not (
         start.get("pr_files_complete") is not True
         or start.get("diff_complete") is not True
         or pr_paths is None or not pr_paths or diff_paths != pr_paths
         or not positive_int(start.get("changed_file_count"))
         or len(pr_paths) != start["changed_file_count"]
-    ):
+    )
+
+
+def verify_snapshot(start: dict, end: dict, required: list, observed: list) -> list[str]:
+    """Compare separately sourced identity, diff, and expected/observed CI."""
+    if not same_identity(start, end):
+        return ["identity-unproved-or-changed"]
+    if not complete_diff(start):
         return ["diff-incomplete-or-divergent"]
 
     if not required:
