@@ -326,3 +326,21 @@ def test_pristine_checkout_checks_head_tree_and_extra_files(tmp_path, monkeypatc
     calls.clear()
     with pytest.raises(ValueError, match="not pristine"):
         route.prove_checkout(tmp_path)
+
+
+def test_current_only_dispatch_preserves_verifier_without_reading_parity(monkeypatch, tmp_path):
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps({"repository": {"full_name": route.REPO},
+                                     "issue": {"pull_request": {}}}))
+    monkeypatch.setenv("GITHUB_REF", route.SOURCE)
+    monkeypatch.setenv("GITHUB_WORKFLOW_SHA", "a" * 40)
+    monkeypatch.setattr(route, "load_runner", lambda _: SimpleNamespace())
+    def unexpected(*args, **kwargs):
+        pytest.fail("current dispatch consulted the historical bridge")
+    monkeypatch.setattr(route, "select_bridge", unexpected)
+    calls = []
+    monkeypatch.setattr(route.subprocess, "run",
+                        lambda command, **kwargs: calls.append(command) or SimpleNamespace(returncode=3))
+    args = SimpleNamespace(repo=route.REPO, event=event_path, current_only=True, packet_root=None)
+    assert route.run_current(args) == 3
+    assert len(calls) == 1 and Path(calls[0][2]).name == "verify_session_review.py"

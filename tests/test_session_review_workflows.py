@@ -131,20 +131,19 @@ def test_packet_shell_routes_live_targets_and_propagates_rejection(
         "    return code if code != 75 or defer_pending_packet else 2\n"
     )
     event = {
-        "repository": {"full_name": "crgasparoto-br/skill"}, "test_targets": targets,
+        "repository": {"full_name": "owner/repo"}, "test_targets": targets,
         "comment": {"body": "$(touch injected); python candidate/scripts/verify_session_review.py"},
         "inputs": {"ref": "candidate", "pull_request": "$(touch injected)"},
     }
     if automatic:
-        event["workflow_run"] = {"event": "pull_request", "head_repository": {"full_name": "crgasparoto-br/skill"},
+        event["workflow_run"] = {"event": "pull_request", "head_repository": {"full_name": "owner/repo"},
                                  "path": ".github/workflows/handoff-evidence.yml"}
     event_path = tmp_path / "event.json"
     event_path.write_text(json.dumps(event))
     packets, output, log, summary = (tmp_path / name for name in ("packets", "output", "collection.log", "summary.md"))
     environment = os.environ.copy()
     environment.update(
-        REPOSITORY="crgasparoto-br/skill", GITHUB_REF="refs/heads/main",
-        GITHUB_WORKFLOW_SHA="0fd0ef2709113a4e25ff8c035871183642fc86af", GITHUB_EVENT_PATH=str(event_path), GITHUB_WORKSPACE=str(trusted),
+        REPOSITORY="owner/repo", GITHUB_EVENT_PATH=str(event_path), GITHUB_WORKSPACE=str(trusted),
         GITHUB_EVENT_NAME="workflow_run" if automatic else "issue_comment", GITHUB_STEP_SUMMARY=str(summary),
         PACKET_ROOT=str(packets), GITHUB_OUTPUT=str(output), COLLECTION_LOG=str(log),
         TEST_CODES=json.dumps(dict(zip((str(x[0]) for x in targets), codes, strict=True))),
