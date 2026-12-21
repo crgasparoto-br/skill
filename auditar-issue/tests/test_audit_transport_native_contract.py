@@ -106,6 +106,9 @@ def test_native_precedence_is_explicit_in_skill_and_reference():
 
 def test_remote_readonly_requires_explicit_opt_in_from_same_repo_base():
     value = base_manifest()
+    value["pull_request"] = {
+        "number": 19, "repository": value["repository"], "base_sha": value["trusted_anchor_sha"],
+    }
     value["contract"].update(
         repository=value["repository"],
         trusted_anchor="pull_request.base.sha",
@@ -129,3 +132,20 @@ def test_remote_readonly_requires_explicit_opt_in_from_same_repo_base():
     code, out = run_manifest(base_manifest())
     assert code == 0, out
     assert "technical_audit_evidence" not in json.loads(out)
+
+
+def test_remote_readonly_fails_closed_without_pr_or_when_pr_anchor_differs():
+    value = base_manifest()
+    value["contract"].update(
+        repository=value["repository"],
+        trusted_anchor="pull_request.base.sha",
+        technical_audit_evidence="github-evidence-readonly-v1",
+    )
+    pr = {"number": 19, "repository": value["repository"], "base_sha": value["trusted_anchor_sha"]}
+    for observed in (None, {**pr, "number": True}, {**pr, "number": 0},
+                     {**pr, "base_sha": "c" * 40}, {**pr, "repository": "other/repo"}):
+        code, out = run_manifest({**value, "pull_request": observed})
+        assert code == 0, out
+        result = json.loads(out)
+        assert result["mode"] == "native-github-audit"
+        assert "technical_audit_evidence" not in result

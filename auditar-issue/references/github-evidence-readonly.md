@@ -32,10 +32,15 @@ dados reais, credenciais do produto nem execução do candidato na sessão.
    usados. A estrutura é obrigatória; a revisão em leitura substitui somente
    a execução local dos validadores de transporte, completude e cabeçalho. O
    relatório deve ser conferido contra o modelo e a origem antes de publicar.
-5. Defeito comprovado: mantenha o achado e reprove. Prova obrigatória
-   indisponível, incompleta, não autenticada ou replay material indispensável:
-   `INCONCLUSIVA`. CI verde sozinho não aprova. Não alterar Ready nem merge
-   por esta modalidade. Nenhuma política é dispensada por falha do ambiente.
+   Em retificação, compare o parecer anterior integral e prove cada item
+   alterado ou removido; a rota não dispensa essa comparação.
+5. Aplique a triagem da Skill e de `gate-preflight.md`:
+   - Defeito comprovado, ou prova/gate obrigatório ausente ou falho por
+     responsabilidade comprovada da entrega: `REPROVADA`. Preserve o achado.
+   - Prova insuficiente sem atribuição comprovada ou replay material
+     indispensável que o auditor não pôde observar: `INCONCLUSIVA`, se não
+     houver bloqueador comprovado. Não atribua falha por limitação da sessão.
+   CI verde sozinho não aprova. Não alterar Ready nem merge por esta modalidade.
 
 `scripts/check_github_readonly_evidence.py` verifica consistência de snapshots
 normalizados em testes de regressão; não é novo requisito de execução pelo

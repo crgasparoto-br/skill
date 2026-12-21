@@ -52,7 +52,7 @@ Imediatamente abaixo dessa linha, abrir o parecer com o bloco de conclusao em de
 **Triagem:** bloqueadores comprovados: `[n]` | riscos inferidos: `[n]` | limitacoes do auditor: `[n]`
 ```
 
-Validar **todo** parecer antes de publicar. Exceto na rota em leitura definida no contrato nativo, executar `python <AUDIT_SKILL_ROOT>/scripts/validate_verdict_header.py <arquivo>` sobre cabecalho, itens estruturados e triagem. Em retificacao, usar `--revision --previous <anterior>`, comparar o parecer integral e exigir prova de cada item alterado ou removido, mesmo sob o mesmo ID; nunca retificar so verbalmente. O validador verifica coerencia de campos, nao substitui verificacao independente das provas. Seguir `references/report-template.md`.
+Validar **todo** parecer antes de publicar. Exceto na rota em leitura definida no contrato nativo, executar `python <AUDIT_SKILL_ROOT>/scripts/validate_verdict_header.py <arquivo>` sobre cabecalho, itens estruturados e triagem. Em retificacao, usar `--revision --previous <anterior>` fora da rota em leitura, e em ambos os casos comparar o parecer integral e exigir prova de cada item alterado ou removido, mesmo sob o mesmo ID; nunca retificar so verbalmente. O validador verifica coerencia de campos, nao substitui verificacao independente das provas. Seguir `references/report-template.md`.
 
 O bloco deixa a conclusao visivel nas primeiras linhas e nao substitui o motivo determinante, a matriz, os achados nem o resultado estruturado; divergencia entre eles e defeito do parecer. Em `INCONCLUSIVA` por runtime, declarar no bloco que nao ha defeito funcional atribuido ao candidato.
 
@@ -197,6 +197,8 @@ Para cada requisito comportamental, exigir evidencia positiva, controle negativo
 Executar `documentacao-repositorio`, `design-interface` e `fluxos-conversacionais` somente quando aplicaveis e no mesmo modo de validade. Reutilizar atestacoes deterministicas apenas se SHA, comando, ambiente, hash de stdout/stderr e escopo coincidirem; nao repetir a suite oficial apenas para obter nova atestacao. Refazer somente a verificacao adversarial propria.
 
 ### 5. Validar e adversarializar
+
+Na rota opt-in em leitura, observar provas oficiais equivalentes sem executar o candidato. Replay material sem prova equivalente impede aprovacao.
 
 1. Respeitar o resultado do preflight. Se `blocker-bounded=true`, nao iniciar provas caras nao relacionadas; fazer apenas fechamento estatico barato, controles discriminantes necessarios e varredura de blockers correlatos. Se nao houver blocker determinante, seguir com revisao estatica do diff, fechamento por requisito e controles discriminantes baratos antes das provas caras.
 2. Reutilizar gates oficiais atestados validos; executar novamente somente comando cujo escopo, ambiente ou artefato nao cubra a pergunta de auditoria.
