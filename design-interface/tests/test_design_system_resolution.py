@@ -348,3 +348,40 @@ def test_surface_policy_rejects_contradictions_outside_examples(
         _assert_surface_cases(mutant)
     with pytest.raises(AssertionError, match="reviewed surface policy changed"):
         _assert_surface_policy(filename, mutant)
+
+
+_REDESIGN_CASES = {
+    "BOTAO": ("Presente sem efeito ao acionar", "regressao"),
+    "BASE": ("Audiência/estado incompatível", "nao-verificavel"),
+    "SHA": ("Evidência de outro SHA", "nao-verificavel"),
+    "INTEGRACAO": ("Persistência só mockada", "nao-verificavel"),
+    "POLIMENTO": ("Nova regra fora do escopo", "regressao"),
+    "AUTORIZADO": ("Destino novo previsto e verificado", "mudanca-autorizada"),
+    "PAREADO": ("Ação, destino e efeito preservados e observados", "preservado"),
+}
+
+
+def _assert_redesign_contract(source: str) -> None:
+    heading = "Preservação funcional"
+    assert f"## {heading}\n" in source, "redesign contract absent"
+    rows = _scenario_rows(source, ("ID", "Evidência", "Decisão"), heading)
+    assert rows == _REDESIGN_CASES, "redesign verdict mismatch"
+
+
+def test_redesign_evidence_distinguishes_regression_limitation_and_preservation() -> None:
+    source = (ROOT / "references/visual-audit.md").read_text(encoding="utf-8")
+    _assert_redesign_contract(source)
+    skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+    assert "references/visual-audit.md#preservação-funcional" in skill
+
+
+@pytest.mark.parametrize("case", ("BOTAO", "BASE", "SHA", "INTEGRACAO", "POLIMENTO"))
+def test_visual_presence_or_inadequate_baseline_cannot_prove_preservation(case: str) -> None:
+    source = (ROOT / "references/visual-audit.md").read_text(encoding="utf-8")
+    _assert_redesign_contract(source)
+    evidence, decision = _REDESIGN_CASES[case]
+    line = f"| {case} | {evidence} | {decision} |"
+    assert source.count(line) == 1
+    misleading = source.replace(line, f"| {case} | {evidence} | preservado |", 1)
+    with pytest.raises(AssertionError, match="redesign verdict mismatch"):
+        _assert_redesign_contract(misleading)

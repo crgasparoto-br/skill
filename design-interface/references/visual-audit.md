@@ -14,6 +14,24 @@ Registrar para cada cenário relevante:
 
 Sem execução visual, classificar a auditoria como `Não verificável`. Leitura de JSX, CSS ou componentes não substitui a renderização.
 
+## Preservação funcional
+
+No plano existente, delimitar **polimento** (acabamento), **restyle** (estilo sem mudar estrutura/comportamento) ou **recomposição** (composição autorizada). Nenhum autoriza mudar identidade, regra, conteúdo obrigatório ou comportamento por si só. Inventariar só destinos, campos/labels, ações, permissões, validações, integrações, conteúdo factual, tokens e hooks afetados. Vincular mudanças à issue e contratos preservados à fonte local.
+
+Identificar SHA e artefato de cada versão; parear audiência, dados, estado e viewport. Reexecutar ação e comparar destino, resultado e efeito persistido aplicável. Leitura estática prova estrutura; render, aparência/estados; interação, efeito observado. Integração/persistência material exige confirmação no destino real, não screenshot ou mock. Replay só com identidade e cenário correspondentes.
+
+Perda não autorizada é regressão; mudança autorizada exige novo contrato. Baseline ausente, stale, incompatível ou integração material não exercitada: `Não verificável`. Conforme risco, testar erro/timeout, reenvio, sessão expirada e retomada; preservar dados seguros/foco, negar acesso indevido, evitar duplicação e confirmar pós-condição antes do sucesso. Casos de contrato, não execução em produto.
+
+| ID | Evidência | Decisão |
+| --- | --- | --- |
+| BOTAO | Presente sem efeito ao acionar | regressao |
+| BASE | Audiência/estado incompatível | nao-verificavel |
+| SHA | Evidência de outro SHA | nao-verificavel |
+| INTEGRACAO | Persistência só mockada | nao-verificavel |
+| POLIMENTO | Nova regra fora do escopo | regressao |
+| AUTORIZADO | Destino novo previsto e verificado | mudanca-autorizada |
+| PAREADO | Ação, destino e efeito preservados e observados | preservado |
+
 ## Matriz de auditoria
 
 ### Arquitetura da informação
