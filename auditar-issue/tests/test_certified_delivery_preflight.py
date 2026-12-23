@@ -130,6 +130,35 @@ def test_preflight_accepts_certified_saturated_packet() -> None:
         assert proc.returncode == 0, proc.stdout
 
 
+def test_preflight_rejects_wrong_certified_code_growth_control(tmp_path: Path) -> None:
+    matrix, risk, inherited, closure = write_packet(tmp_path)
+    cert = make_certificate(tmp_path, matrix, risk, inherited, closure)
+    report = tmp_path / "code-growth.json"
+    certificate = json.loads(cert.read_text(encoding="utf-8"))
+    certificate["controls"] = {"code_growth": {"applicable": True}}
+    evidence = {"control_id": "CODE-GROWTH-001", "subject_sha": HEAD, "status": "passed",
+                "blocking_files": [], "policy": {}}
+    args = (
+        "--certificate", str(cert), "--artifacts-dir", str(tmp_path),
+        "--head-sha", HEAD, "--base-sha", BASE,
+        "--merge-preview-sha", MERGE, "--contract-version", "2026-08-20.3",
+    )
+
+    def check(control_id: str):
+        report.write_text(json.dumps({**evidence, "control_id": control_id}), encoding="utf-8")
+        certificate["artifacts"]["code_growth"] = {"name": report.name, "sha256": sha(report)}
+        cert.write_text(json.dumps(certificate), encoding="utf-8")
+        return run(*args)
+
+    ready = check("CODE-GROWTH-001")
+    assert ready.returncode == 0, ready.stdout
+    assert "READY:" in ready.stdout
+    blocked = check("OTHER-CONTROL")
+    assert blocked.returncode == 2, blocked.stdout
+    assert "BLOCK: unexpected code-growth control id" in blocked.stdout
+    assert "READY:" not in blocked.stdout
+
+
 def test_preflight_accepts_result_only_child_and_validates_material_head() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
