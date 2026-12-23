@@ -32,6 +32,52 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(repo), *args], check=False, capture_output=True, text=True)
 
 
+def diff_fields(
+    repo: Path, base: str, head: str, errors: list[str], *options: str,
+) -> list[str]:
+    """Read Git's binary path protocol; never interpret its display quoting."""
+    result = subprocess.run(
+        ["git", "-C", str(repo), "diff", *options, "--no-ext-diff", "-z", base, head, "--"],
+        check=False, capture_output=True,
+    )
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        errors.append(f"cannot inspect Git diff {base}..{head}: {detail}")
+        return []
+    if not result.stdout:
+        return []
+    if not result.stdout.endswith(b"\0"):
+        errors.append("Git diff did not return complete NUL-delimited fields")
+        return []
+    try:
+        fields = result.stdout[:-1].decode("utf-8").split("\0")
+    except UnicodeDecodeError:
+        errors.append("Git diff contains a path that is not valid UTF-8")
+        return []
+    if any(not field or any(ord(char) < 32 or ord(char) == 127 for char in field) for field in fields):
+        errors.append("Git diff contains an empty field or a path with unsupported control characters")
+        return []
+    return fields
+
+
+def diff_name_status(
+    repo: Path, base: str, head: str, errors: list[str],
+) -> list[tuple[str, str, str | None]]:
+    fields = diff_fields(repo, base, head, errors, "--name-status", "--find-renames")
+    records = []
+    offset = 0
+    while offset < len(fields):
+        status = fields[offset]
+        arity = 2 if status.startswith(("R", "C")) else 1
+        if not re.fullmatch(r"(?:[ADTUXB]|[MRC][0-9]{0,3})", status) or offset + arity >= len(fields):
+            errors.append("Git diff returned an invalid or incomplete name-status record")
+            return []
+        previous = fields[offset + 1] if arity == 2 else None
+        records.append((status, fields[offset + arity], previous))
+        offset += arity + 1
+    return records
+
+
 def read_at(repo: Path, sha: str, path: str) -> str | None:
     result = git(repo, "show", f"{sha}:{path}")
     return result.stdout if result.returncode == 0 else None
@@ -109,12 +155,9 @@ def load_pytest_configs(
 
 def check_creations(report: dict[str, Any], repo: Path, base: str, head: str, errors: list[str],
                     pytest_configs: dict[str, tuple[str, ...]]) -> None:
-    diff = git(repo, "diff", "--name-only", "--diff-filter=A", base, head)
-    if diff.returncode != 0:
-        errors.append(f"cannot compute added files {base}..{head}: {diff.stderr.strip()}")
-        return
+    added_paths = diff_fields(repo, base, head, errors, "--name-only", "--diff-filter=A")
     recorded = {item["path"]: item for item in report["creations"]}
-    for path in sorted(path for path in diff.stdout.splitlines() if requires_search_record(path, pytest_configs)):
+    for path in sorted(path for path in added_paths if requires_search_record(path, pytest_configs)):
         if path not in recorded:
             errors.append(f"GROUND-REUSE-001: added code file without search record: {path}")
         elif recorded[path]["decision"] != "create":
@@ -125,23 +168,15 @@ def check_creations(report: dict[str, Any], repo: Path, base: str, head: str, er
                 errors.append(f"GROUND-REUSE-001: candidate does not exist at head: {candidate['path']}")
 
 
-def changed_tests(repo: Path, base: str, head: str, errors: list[str], unknown: list[str],
-                  base_configs: dict[str, tuple[str, ...]],
-                  head_configs: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, str | None]]:
+def changed_tests(
+    repo: Path, base: str, head: str, errors: list[str],
+    diff: list[tuple[str, str, str | None]], base_configs: dict[str, tuple[str, ...]],
+    head_configs: dict[str, tuple[str, ...]],
+) -> dict[str, tuple[str, str | None]]:
     """Git name-status covers additions, modifications, deletions and detected renames."""
-    diff = git(repo, "diff", "--name-status", "--find-renames", "--no-ext-diff", base, head, "--")
-    if diff.returncode != 0:
-        errors.append(f"cannot inspect test diff {base}..{head}: {diff.stderr.strip()}")
-        return {}
     changes: dict[str, tuple[str, str | None]] = {}
-    for line in diff.stdout.splitlines():
-        columns = line.split("\t")
-        if len(columns) < 2:
-            errors.append(f"invalid git name-status record: {line}")
-            continue
-        status = columns[0][:1]
-        path = columns[-1]
-        previous = columns[1] if status in {"R", "C"} and len(columns) == 3 else None
+    for status_code, path, previous in diff:
+        status = status_code[0]
         if not (is_test_path(path, pytest_configs=head_configs)
                 or is_test_path(path, pytest_configs=base_configs)
                 or (previous and (is_test_path(previous, pytest_configs=base_configs)
@@ -152,7 +187,7 @@ def changed_tests(repo: Path, base: str, head: str, errors: list[str], unknown: 
             continue
         operation = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed", "C": "renamed"}.get(status)
         if operation is None:
-            errors.append(f"unhandled test diff operation {columns[0]} for {path}")
+            errors.append(f"unhandled test diff operation {status_code} for {path}")
             continue
         changes[path] = (operation, previous)
     return changes
@@ -258,14 +293,11 @@ def check_test_decisions(
     report: dict[str, Any], repo: Path, base: str, head: str,
     errors: list[str], unknown: list[str],
 ) -> None:
-    changed = git(repo, 'diff', '--name-only', '--no-ext-diff', base, head, '--')
-    if changed.returncode != 0:
-        errors.append(f'cannot inspect test discovery scope: {changed.stderr.strip()}')
-        return
-    changed_paths = changed.stdout.splitlines()
+    diff = diff_name_status(repo, base, head, errors)
+    changed_paths = sorted({path for _, target, previous in diff for path in (target, previous) if path})
     base_configs = load_pytest_configs(repo, base, changed_paths, unknown)
     head_configs = load_pytest_configs(repo, head, changed_paths, unknown)
-    changes = changed_tests(repo, base, head, errors, unknown, base_configs, head_configs)
+    changes = changed_tests(repo, base, head, errors, diff, base_configs, head_configs)
     if not changes:
         if report.get("test_decisions"):
             errors.append("GROUND-TEST-001: test_decisions without test changes in issue-local diff")
@@ -379,8 +411,7 @@ def main() -> int:
             errors.append("codebase-grounding evidence is stale for material head")
         if report["base_sha"] != args.base_sha:
             errors.append("codebase-grounding base does not match work item start")
-        discovery_paths = git(repo, 'diff', '--name-only', '--no-ext-diff',
-                              args.base_sha, args.head_sha, '--').stdout.splitlines()
+        discovery_paths = diff_fields(repo, args.base_sha, args.head_sha, errors, "--name-only")
         head_configs = load_pytest_configs(repo, args.head_sha, discovery_paths, unknown)
         check_creations(report, repo, args.base_sha, args.head_sha, errors, head_configs)
         check_test_decisions(report, repo, args.base_sha, args.head_sha, errors, unknown)

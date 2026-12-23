@@ -484,6 +484,77 @@ def test_renamed_test_requires_source_at_base(candidate):
     assert run(scenario, report).returncode == 0
 
 
+def test_git_preserves_unicode_test_path_and_rename(candidate):
+    repo = candidate["repo"]
+    git(repo, "config", "core.quotePath", "true")
+    original = "test_consulta_ação.py"
+    write(repo, original, "def test_consulta():\n    assert sum((2, 3)) == 5\n")
+    git(repo, "add", "--", original)
+    git(repo, "commit", "-q", "-m", "add test with a Portuguese path")
+    head = git(repo, "rev-parse", "HEAD")
+    scenario = {**candidate, "base": candidate["head"], "head": head}
+    report = {
+        "schema_version": 1, "subject_sha": head, "base_sha": scenario["base"],
+        "creations": [], "references": [], "replacements": [],
+    }
+    result = run(scenario, report)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "test diff needs schema_version 2" in result.stdout
+
+    report["schema_version"] = 2
+    report["test_decisions"] = []
+    result = run(scenario, report)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert f"test diff lacks decision: {original}" in result.stdout
+    record = copy.deepcopy(candidate["report"]["test_decisions"][0])
+    record.update(path=original, scenario="consulta", requirement="somatório da consulta",
+                  justification="oráculo distinto da formatação de relatório",
+                  verification=passed_verification(repo, head, original))
+    report["test_decisions"] = [record]
+    result = run(scenario, report)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    renamed = "tests/test_consulta_revisão.py"
+    git(repo, "mv", "--", original, renamed)
+    git(repo, "commit", "-q", "-m", "rename test without changing its oracle")
+    new_head = git(repo, "rev-parse", "HEAD")
+    scenario.update(base=head, head=new_head)
+    report.update(base_sha=head, subject_sha=new_head)
+    record.update(path=renamed, operation="renamed", prior_path=renamed,
+                  decision="covered-by-existing", justification="same scenario and assertions",
+                  verification=passed_verification(repo, new_head, renamed))
+    result = run(scenario, report)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert f"test operation/prior_path mismatch: {renamed}" in result.stdout
+    record["prior_path"] = original
+    result = run(scenario, report)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires Git paths with nonportable POSIX bytes")
+@pytest.mark.parametrize(
+    ("separator", "diagnostic"),
+    [("\t", "unsupported control characters"), ("\n", "unsupported control characters"),
+     ("\udcff", "not valid UTF-8")],
+    ids=["tab", "newline", "invalid-utf8"],
+)
+def test_git_control_character_path_blocks_instead_of_disappearing(candidate, separator, diagnostic):
+    repo = candidate["repo"]
+    path = f"test_consulta{separator}local.py"
+    write(repo, path, "def test_local():\n    assert sum((2, 3)) == 5\n")
+    git(repo, "add", "--", path)
+    git(repo, "commit", "-q", "-m", "add test with unsupported path")
+    head = git(repo, "rev-parse", "HEAD")
+    scenario = {**candidate, "base": candidate["head"], "head": head}
+    report = {
+        "schema_version": 1, "subject_sha": head, "base_sha": scenario["base"],
+        "creations": [], "references": [], "replacements": [],
+    }
+    result = run(scenario, report)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert diagnostic in result.stdout
+
+
 def test_test_only_feature_diff_triggers_gate_without_global_hygiene():
     from plan_execution import classify_changes
     classification = classify_changes(["features/checkout.feature"], set())
