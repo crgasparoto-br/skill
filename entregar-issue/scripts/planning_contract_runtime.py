@@ -300,6 +300,29 @@ def _validate_evidence_artifact(value: Any, field: str) -> None:
         _fail(f'{field}.sha256 must be a lowercase SHA-256')
 
 
+def _validate_controller_hints(payload: dict[str, Any]) -> None:
+    """Mirror the canonical subskill-result schema; hints do not grant authority."""
+    if 'controller_hints' not in payload:
+        if payload['changed_files']:
+            _fail('controller_hints is required when changed_files is not empty')
+        return
+    hints = payload['controller_hints']
+    required = {'material_write', 'invalidate_stages', 'code_growth_recheck'}
+    allowed = required | {'resume_from', 'reason'}
+    if not isinstance(hints, dict) or not required <= hints.keys() or hints.keys() - allowed:
+        _fail('controller_hints must contain the required fields and only declared optional fields')
+    for key in ('material_write', 'code_growth_recheck'):
+        if not isinstance(hints[key], bool):
+            _fail(f'controller_hints.{key} must be boolean')
+    _require_unique_strings(hints['invalidate_stages'], 'controller_hints.invalidate_stages')
+    if hints.get('resume_from') is not None and not isinstance(hints['resume_from'], str):
+        _fail('controller_hints.resume_from must be a string or null')
+    if 'reason' in hints and (not isinstance(hints['reason'], str) or not hints['reason']):
+        _fail('controller_hints.reason must be a non-empty string')
+    if payload['changed_files'] and not hints['material_write']:
+        _fail('controller_hints.material_write must be true when changed_files is not empty')
+
+
 def validate_subskill_result(payload: dict[str, Any]) -> None:
     if not isinstance(payload, dict):
         _fail('subskill result must be an object')
@@ -308,7 +331,7 @@ def validate_subskill_result(payload: dict[str, Any]) -> None:
         'summary', 'requirements', 'findings', 'validations', 'artifacts',
         'changed_files', 'documentation_impacts', 'limitations',
         'requires_refreeze', 'data', 'input_fingerprint', 'reused',
-        'reuse_source', 'skip_reason',
+        'reuse_source', 'skip_reason', 'controller_hints',
     }
     unknown = sorted(set(payload) - allowed)
     if unknown:
@@ -412,3 +435,4 @@ def validate_subskill_result(payload: dict[str, Any]) -> None:
             _validate_evidence_artifact(evidence[name], f'data.evidence_artifacts.{name}')
         if payload['requires_refreeze']:
             _fail('controller-adversarial audit cannot require refreeze')
+    _validate_controller_hints(payload)
