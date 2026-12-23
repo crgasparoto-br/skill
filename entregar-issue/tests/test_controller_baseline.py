@@ -647,8 +647,8 @@ class Round3BindingTest(unittest.TestCase):
 
     def test_candidates_measure_named_modules(self):
         suite = {"modules": [
-            {"module": "tests/test_eval_harness.py", "cases": 2, "seconds": 1.5},
-            {"module": "tests/test_hygiene_gate.py", "cases": 1, "seconds": 0.5},
+            {"module": "tests/test_eval_harness.py", "cases": 2, "seconds": 1.5, "without_time": 0},
+            {"module": "tests/test_hygiene_gate.py", "cases": 1, "seconds": 0.5, "without_time": 0},
         ]}
         rows = {row["candidate"]: row for row in baseline.candidate_costs(suite)}
         self.assertEqual(rows["eval-harness"]["status"], "measured")
@@ -987,6 +987,52 @@ class Round5FailClosedTest(unittest.TestCase):
         row = next(item for item in payload["hotspots"]["rows"] if item["id"].endswith("test_ok"))
         self.assertEqual(row["share"], 0.25)
         self.assertEqual(row["module_share"], 0.875)
+
+    def test_partial_junit_time_is_subtotal_not_total_candidate_cost_or_share(self):
+        xml = (
+            '<testsuite tests="4" failures="0" errors="0" skipped="1">'
+            '<testcase classname="tests.test_eval_harness" name="test_a" time="2"/>'
+            '<testcase classname="tests.test_eval_harness" name="test_skip"><skipped/></testcase>'
+            '<testcase classname="tests.test_hygiene" name="test_zero" time="0"/>'
+            '<testcase classname="tests.test_codebase_grounding" name="test_positive" time="3"/>'
+            '</testsuite>'
+        )
+        for complete in (False, True):
+            with self.subTest(complete=complete):
+                text = xml.replace('name="test_skip"', 'name="test_skip" time="5"') if complete else xml
+                (self.root / "junit.xml").write_text(text, encoding="utf-8")
+                report = self.report(hotspots={"schema_version": 1, "rules": [
+                    {"match": "test_a", "risk": "obligatory", "reason": "contrato"},
+                ]})
+                suite = report["suite"]
+                self.assertEqual(suite["counts"], {"tests": 4, "passed": 3, "failures": 0,
+                                                   "errors": 0, "skipped": 1})
+                self.assertEqual(suite["sum_case_seconds"], 10.0 if complete else 5.0)
+                modules = {row["module"]: row for row in suite["modules"]}
+                eval_module = modules["tests.test_eval_harness"]
+                self.assertEqual(eval_module["seconds"], 7.0 if complete else 2.0)
+                self.assertEqual(eval_module["without_time"], 0 if complete else 1)
+                self.assertEqual(eval_module["share"], 0.7 if complete else None)
+                costs = {row["candidate"]: row for row in report["candidates"]}
+                self.assertEqual(costs["eval-harness"]["cases"], 2)
+                self.assertEqual(costs["eval-harness"]["seconds"], 7.0 if complete else None)
+                self.assertEqual(costs["eval-harness"]["status"], "measured" if complete else "UNKNOWN")
+                self.assertEqual(costs["hygiene"]["seconds"], 0.0)
+                self.assertEqual(costs["hygiene"]["status"], "measured")
+                self.assertEqual(costs["codebase-grounding"]["seconds"], 3.0)
+                self.assertEqual(costs["codebase-grounding"]["status"], "measured")
+                rows = report["hotspots"]["rows"]
+                hotspot = next(r for r in rows if r["id"].endswith("test_a"))
+                self.assertEqual((hotspot["seconds"], hotspot["risk"], hotspot["action"]), (2.0, "obligatory", "keep"))
+                self.assertEqual(hotspot["share"], 0.2 if complete else None)
+                self.assertEqual(hotspot["module_share"], 0.7 if complete else None)
+                if not complete:
+                    self.assertTrue(all(r["share"] is None for r in suite["modules"]))
+                    self.assertTrue(all(r["share"] is None and r["module_share"] is None for r in rows))
+                    self.assertFalse(any(r["id"].endswith("test_skip") for r in rows))
+                    markdown = baseline.markdown(report)
+                    self.assertIn("| eval-harness | 2 | UNKNOWN | UNKNOWN |", markdown)
+                    self.assertIn("Tempos disponíveis são subtotais observados", markdown)
 
     def test_hotspot_waste_is_a_removal_candidate_and_never_a_keep(self):
         payload = self.report(hotspots={"schema_version": 1, "rules": [

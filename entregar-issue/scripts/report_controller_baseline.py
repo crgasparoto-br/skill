@@ -504,7 +504,8 @@ def module_totals(cases: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], fl
             row["seconds"] = None
     ordered = sorted(modules.values(), key=lambda item: (-(item["seconds"] or 0.0), item["module"]))
     for row in ordered:
-        row["share"] = round(row["seconds"] / total, 4) if total and row["seconds"] is not None else None
+        row["share"] = (round(row["seconds"] / total, 4)
+                        if total and len(known) == len(cases) and row["seconds"] is not None else None)
     return ordered, total, known
 
 
@@ -536,7 +537,7 @@ def hotspot_report(suite: dict[str, Any], risks: dict[str, Any] | None) -> dict[
     for hotspot in suite["hotspots"]:
         rule = next((item for item in rules if item["match"] in hotspot["id"]), None)
         module = modules.get(hotspot["module"], {})
-        total = suite["sum_case_seconds"]
+        total = None if suite["cases_without_time"] else suite["sum_case_seconds"]
         rows.append({
             "id": hotspot["id"], "module": hotspot["module"], "seconds": hotspot["seconds"],
             "share": round(hotspot["seconds"] / total, 4) if total else None,
@@ -1167,12 +1168,13 @@ def budgets_report(budgets: dict[str, Any] | None, context: dict[str, Any], suit
 
 
 def candidate_costs(suite: dict[str, Any]) -> list[dict[str, Any]]:
-    """Custo dos candidatos nomeados, medido só quando o módulo aparece no JUnit."""
+    """Custo dos candidatos nomeados, medido só com tempos completos nos módulos correspondentes."""
     modules = {row["module"]: row for row in suite["modules"]}
     entries = []
     for name, needle in CANDIDATES:
         matched = sorted(module for module in modules if needle in module)
-        known = [modules[module]["seconds"] for module in matched if modules[module]["seconds"] is not None]
+        known = [modules[module]["seconds"] for module in matched
+                 if modules[module]["seconds"] is not None and not modules[module]["without_time"]]
         seconds = round(sum(known), 6) if matched and len(known) == len(matched) else None
         entries.append({
             "candidate": name, "match": needle, "modules": matched,
@@ -1532,6 +1534,8 @@ def suite_lines(report: dict[str, Any]) -> list[str]:
         seconds = "UNKNOWN" if row["seconds"] is None else row["seconds"]
         share = "UNKNOWN" if row["share"] is None else f"{row['share']:.2f}"
         lines.append(f"| `{row['module']}` | {row['cases']} | {seconds} | {share} |")
+    if suite["cases_without_time"]:
+        lines += ["", "Tempos disponíveis são subtotais observados; participação na suíte completa: UNKNOWN."]
     comparison = report["wall_comparison"]
     if comparison["status"] == "UNKNOWN":
         lines += ["", f"Tempo de parede: UNKNOWN ({comparison['reason']})."]
