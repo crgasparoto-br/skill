@@ -866,6 +866,102 @@ def test_versioning_ignores_html_comments(tmp_path: Path) -> None:
     assert validate_versioning(root) == []
 
 
+@pytest.mark.parametrize(("filename", "label"), [
+    ("README.md", "Release do catalogo:"),
+    ("README.md", "Release do catálogo:".replace(" ", "\u00a0")),
+    ("docs/ROADMAP.md", "Release atual:".replace(" ", "\u00a0")),
+])
+def test_versioning_rejects_noncanonical_unicode_label(tmp_path: Path, filename: str, label: str) -> None:
+    root = _versioning_fixture(tmp_path)
+    path = root / filename
+    text = path.read_text(encoding="utf-8").rstrip("\n")
+    line = len(text.splitlines()) + 2
+    path.write_text(text.rstrip("\n") + f"\n\n{label} v0.3.1\n", encoding="utf-8")
+    assert any(f"{filename}:{line}:" in error and "non canonical form" in error
+               for error in validate_versioning(root))
+
+
+@pytest.mark.parametrize("filename", ["README.md", "docs/ROADMAP.md", "docs/RELEASE.md"])
+def test_versioning_rejects_unclosed_fence_with_line(tmp_path: Path, filename: str) -> None:
+    root = _versioning_fixture(tmp_path)
+    path = root / filename
+    text = path.read_text(encoding="utf-8").rstrip("\n")
+    line = len(text.splitlines()) + 2
+    path.write_text(text + "\n\n````markdown\n```\n", encoding="utf-8")
+    assert f"{filename}:{line}: unclosed code fence" in validate_versioning(root)
+
+
+def test_versioning_multiline_comments_and_fences_use_source_order(tmp_path: Path) -> None:
+    root = _versioning_fixture(tmp_path)
+    path = root / "README.md"
+    text = path.read_text(encoding="utf-8").rstrip("\n")
+    path.write_text(text + "\n<!--\n**Release do catálogo:** [0.3.1](./VERSION)\n-->\n", encoding="utf-8")
+    assert validate_versioning(root) == []
+    text = path.read_text(encoding="utf-8").rstrip("\n")
+    path.write_text(text + "\n```markdown\n<!--\n```\n**Release do catálogo:** [0.3.1](./VERSION)\n-->\n", encoding="utf-8")
+    assert any("README.md declares the release more than once" in error for error in validate_versioning(root))
+    path.write_text(text + "\n`<!--`\n**Release do catálogo:** [0.3.1](./VERSION)\n-->\n", encoding="utf-8")
+    assert any("ambiguous inline code and HTML comment" in error for error in validate_versioning(root))
+
+
+def test_versioning_markdown_surfaces_accept_crlf(tmp_path: Path) -> None:
+    root = _versioning_fixture(tmp_path)
+    for filename in ("README.md", "docs/ROADMAP.md", "docs/RELEASE.md"):
+        path = root / filename
+        path.write_bytes(path.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8"))
+    assert validate_versioning(root) == []
+
+
+@pytest.mark.parametrize("filename", ["README.md", "docs/ROADMAP.md"])
+def test_versioning_accepts_only_explicit_explanatory_label_mentions(tmp_path: Path, filename: str) -> None:
+    root = _versioning_fixture(tmp_path)
+    path = root / filename
+    label = "Release do catálogo:" if filename == "README.md" else "Release atual:"
+    token = chr(96) + label + chr(96)
+    current = (root / "VERSION").read_text(encoding="utf-8").strip()
+    text = path.read_text(encoding="utf-8").rstrip("\n")
+    prose = f"O rótulo {token} identifica esta superfície."
+    table = f"| Campo | Observação |\n| --- | --- |\n| Metadado | {prose} |"
+    path.write_text(text + "\n\n" + prose + "\n\n" + table + "\n", encoding="utf-8")
+    assert validate_versioning(root) == []
+    for wrong in (
+        f"O rótulo {token} identifica esta superfície na v0.3.1.",
+        f"O rótulo {token} é {label} desatualizada.",
+        f"O rótulo {token} identifica {label} v{current}.",
+        f"| {prose} | Metadado |",
+        "- " + prose,
+        "> " + prose,
+        f"O rótulo {chr(96)}{label.replace(' ', chr(160))}{chr(96)} identifica esta superfície.",
+    ):
+        path.write_text(text + "\n\n" + wrong + "\n", encoding="utf-8")
+        assert any(f"{filename}:" in error and ("non canonical form" in error or "more than once on one line" in error)
+                   for error in validate_versioning(root)), wrong
+    actual = next(line for line in text.splitlines() if label in line)
+    path.write_text(text.replace(actual, actual + f" {label} v{current}", 1) + "\n", encoding="utf-8")
+    assert any(f"{filename}:" in error and "more than once on one line" in error
+               for error in validate_versioning(root))
+
+
+@pytest.mark.parametrize("delimiter", ["comment", "fence"])
+def test_release_required_version_row_must_be_visible(tmp_path: Path, delimiter: str) -> None:
+    root = _versioning_fixture(tmp_path)
+    path = root / "docs/RELEASE.md"
+    text = path.read_text(encoding="utf-8")
+    row = next(line for line in text.splitlines() if line.startswith("| `VERSION` |"))
+    wrapped = f"<!--\n{row}\n-->" if delimiter == "comment" else f"```markdown\n{row}\n```"
+    path.write_text(text.replace(row, wrapped, 1), encoding="utf-8")
+    assert any("docs/RELEASE.md is stale or missing: | `VERSION`" in e for e in validate_versioning(root))
+
+
+def test_versioning_rejects_ambiguous_indented_fence_context(tmp_path: Path) -> None:
+    root = _versioning_fixture(tmp_path)
+    path = root / "README.md"
+    text = path.read_text(encoding="utf-8").rstrip("\n")
+    line = len(text.splitlines()) + 2
+    path.write_text(text + "\n\n    ```markdown\n**Release do catálogo:** [0.3.1](./VERSION)\n    ```\n", encoding="utf-8")
+    assert f"README.md:{line}: ambiguous code fence indentation" in validate_versioning(root)
+
+
 def test_versioning_ignores_tilde_code_fences(tmp_path: Path) -> None:
     """Fence de til e Markdown valido e tambem precisa ser tratado como exemplo."""
     root = _versioning_fixture(tmp_path)
