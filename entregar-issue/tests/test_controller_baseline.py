@@ -575,6 +575,26 @@ class Round3BindingTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "phase, ownership e source"):
             baseline.budgets_report({"schema_version": 1, "budgets": [{"phase": "x"}]}, {}, {})
 
+    def test_partial_suite_timing_does_not_classify_a_time_budget(self):
+        partial = JUNIT.replace('name="test_param[a]" time="2.5"', 'name="test_param[a]"')
+        (self.root / "junit.xml").write_text(partial, encoding="utf-8")
+        budgets = {"schema_version": 1, "budgets": [
+            {"phase": "duration", "ownership": "validate", "unit": "seconds", "limit": 2,
+             "measure": "suite_seconds", "source": "fixture", "reference_value": 1.5},
+            {"phase": "cases", "ownership": "validate", "unit": "cases", "limit": 3,
+             "measure": "suite_cases", "source": "fixture"},
+        ]}
+        report = self.report(budgets=budgets)
+        duration, cases = report["budgets"]["rows"]
+        self.assertEqual(report["suite"]["sum_case_seconds"], 1.5)
+        self.assertEqual(duration["status"], "UNKNOWN")
+        self.assertEqual(duration["reason"], "tempos parciais da suíte")
+        self.assertIsNone(duration["consumption"])
+        self.assertIsNone(duration["reference_delta"])
+        self.assertEqual(duration["source_consistency"], "UNKNOWN")
+        self.assertEqual(cases["status"], "within")
+        self.assertEqual(cases["consumption"], 3)
+
     def test_candidates_measure_named_modules(self):
         suite = {"modules": [
             {"module": "tests/test_eval_harness.py", "cases": 2, "seconds": 1.5},

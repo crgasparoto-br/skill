@@ -1111,7 +1111,7 @@ def budget_consumption(measure: str, context: dict[str, Any], suite: dict[str, A
     if measure == "suite_cases":
         return suite["cases"]
     if measure == "suite_seconds":
-        return suite["sum_case_seconds"]
+        return None if suite.get("cases_without_time", 0) else suite["sum_case_seconds"]
     return None
 
 
@@ -1134,6 +1134,8 @@ def budgets_report(budgets: dict[str, Any] | None, context: dict[str, Any], suit
         consumption = budget_consumption(item["measure"], context, suite)
         status = "UNKNOWN" if consumption is None else ("within" if consumption <= item["limit"] else "exceeded")
         row = {**item, "consumption": consumption, "status": status}
+        if item["measure"] == "suite_seconds" and suite.get("cases_without_time", 0) and suite["sum_case_seconds"] is not None:
+            row["reason"] = "tempos parciais da suíte"
         # A origem numérica do orçamento é declarada e comparada com o consumo: citar um run antigo
         # sem registrar a diferença esconderia que o material medido consome outro valor.
         reference = item.get("reference_value")
