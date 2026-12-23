@@ -495,6 +495,8 @@ def module_totals(cases: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], fl
         else:
             row["seconds"] = round(row["seconds"] + case["time"], 6)
     total = round(sum(known), 6) if known else None
+    if total is not None and not math.isfinite(total):
+        raise ValueError("junit: soma dos tempos fora da faixa finita")
     for row in modules.values():
         if row["without_time"] == row["cases"]:
             # Nenhum caso do módulo trouxe tempo: zero seria ausência convertida em medição.
@@ -553,11 +555,14 @@ def wall_comparison(wall: float | None, total: float | None, *, cases_without_ti
         return {"status": "UNKNOWN", "reason": "soma parcial: nem todos os casos trazem tempo"}
     if wall is None:
         return {"status": "UNKNOWN", "reason": "tempo de parede não instrumentado"}
+    ratio = wall / total if total else None
+    if ratio is not None and not math.isfinite(ratio):
+        return {"status": "UNKNOWN", "reason": "razão entre parede e soma fora da faixa finita"}
     overhead = round(wall - total, 6)
     status = "parallel-or-overlap" if wall < total else "serial"
     return {
         "wall_seconds": wall, "sum_case_seconds": total, "overhead_seconds": overhead,
-        "wall_to_sum_ratio": round(wall / total, 4) if total else None,
+        "wall_to_sum_ratio": round(ratio, 4) if ratio is not None else None,
         "status": status,
     }
 
@@ -1638,7 +1643,7 @@ def markdown(report: dict[str, Any]) -> str:
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
 
 
 def main() -> int:

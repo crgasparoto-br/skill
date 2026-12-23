@@ -175,6 +175,23 @@ class BaselineReportTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "junit: tempo não finito"):
                     self.report()
 
+    def test_finite_case_times_cannot_overflow_the_report_total(self):
+        junit = JUNIT.replace('time="1.0"', 'time="1e308"').replace('time="2.5"', 'time="1e308"')
+        (self.root / "junit.xml").write_text(junit, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "junit: soma dos tempos fora da faixa finita"):
+            self.report()
+
+    def test_finite_inputs_cannot_publish_an_infinite_wall_ratio(self):
+        junit = JUNIT.replace('time="1.0"', 'time="0.000001"')
+        junit = junit.replace('time="2.5"', 'time="0"').replace('time="0.5"', 'time="0"')
+        (self.root / "junit.xml").write_text(junit, encoding="utf-8")
+        payload = self.report(identity(wall_seconds=1e308))
+        self.assertEqual(payload["suite"]["sum_case_seconds"], 0.000001)
+        self.assertEqual(payload["wall_comparison"], {
+            "status": "UNKNOWN", "reason": "razão entre parede e soma fora da faixa finita",
+        })
+        json.dumps(payload, allow_nan=False)
+
     def test_invalid_wall_seconds_are_rejected(self):
         for value in (float("nan"), float("inf"), -1, True, "5"):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "identity: wall_seconds"):
