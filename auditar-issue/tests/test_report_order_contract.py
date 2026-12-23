@@ -47,6 +47,30 @@ class ReportOrderContractTests(unittest.TestCase):
         self.assertIn("**Validade:**", template)
         self.assertIn("**Triagem:** bloqueadores comprovados:", template)
 
+    def test_classification_loads_canonical_triage_before_verdict(self):
+        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        report = (ROOT / "references" / "report-template.md").read_text(encoding="utf-8")
+        classifier = skill.split("### 6. Classificar\n", 1)[1].split("\n### ", 1)[0]
+        trigger = "Antes de classificar o resultado, carregar obrigatoriamente"
+        ref = "references/report-template.md#triagem-do-resultado"
+        self.assertIn(trigger, classifier)
+        self.assertIn(ref, classifier)
+        self.assertLess(classifier.index(trigger), classifier.index("Parecer independente:"))
+        triage = report.split("### Triagem do resultado\n", 1)[1].split("\n### ", 1)[0]
+        for invariant in (
+            "inclusive analise estatica conclusiva",
+            "Hipoteses sem prova sao `riscos inferidos`, nao blockers",
+            "so limitacao material: `INCONCLUSIVA`",
+            "DNS ou bundle ausente no auditor nunca e falha do candidato",
+        ):
+            self.assertIn(invariant, triage)
+        for invariant in (
+            "bloqueador comprovado do candidato/entrega por evidencia independente exige `REPROVADA`",
+            "descrever o cenario e a prova pendente",
+            "registrar a limitacao em separado e manter merge bloqueado",
+        ):
+            self.assertIn(invariant, skill)
+
     def test_internal_approval_never_releases(self):
         text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("Para `APROVADA INTERNAMENTE`, `INCONCLUSIVA` e `REPROVADA`, usar sempre `NAO`", text)
