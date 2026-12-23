@@ -161,6 +161,54 @@ class PlanningTests(unittest.TestCase):
                 self.run_plan(context, changed, out, "--previous-plan", str(prior))
             self.assertFalse(out.exists())
 
+    def test_previous_plan_cannot_resume_from_a_newer_controller_revision(self):
+        for mode in ("refresh", "advance-cycle"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                temp = Path(directory)
+                context = self.init_context(temp)
+                changed = temp / "changed.json"
+                changed.write_text(json.dumps(["src/old.py"]))
+                older = temp / "older-context.json"
+                older.write_bytes(context.read_bytes())
+                old_plan = temp / "old-plan.json"
+                self.run_plan(older, changed, old_plan)
+                if mode == "refresh":
+                    manifest = temp / "manifest.json"
+                    manifest.write_text(json.dumps({"sources": [{"path": "README.md", "sha256": "b" * 64}]}))
+                    invoke_main(CONTROLLER, ["refresh-context", "--context", str(context), "--source-manifest-file", str(manifest)])
+                else:
+                    invoke_main(CONTROLLER, ["advance-cycle", "--context", str(context)])
+                newer_scope = temp / "newer-scope.json"
+                newer_scope.write_text(json.dumps(["src/future.py"]))
+                newer = temp / "newer-plan.json"
+                self.run_plan(context, changed, newer, "--scope-paths", str(newer_scope))
+                out = temp / "replanned.json"
+                with self.assertRaisesRegex(ValueError, "previous plan.*newer controller"):
+                    self.run_plan(older, changed, out, "--previous-plan", str(newer))
+                self.assertFalse(out.exists())
+                # In the normal direction the previous plan is still eligible as
+                # an input; fingerprint invalidation remains authoritative.
+                self.run_plan(context, changed, out, "--previous-plan", str(old_plan))
+                self.assertTrue(out.exists())
+
+    def test_same_revision_cannot_reuse_scope_after_source_drift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            context = self.init_context(temp)
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/current.py"]))
+            prior = temp / "plan.json"
+            self.run_plan(context, changed, prior)
+            payload = json.loads(context.read_text())
+            payload["source_manifest"] = {"sources": [{"path": "README.md", "sha256": "b" * 64}]}
+            # Simulate a restored or independently edited context without a
+            # corresponding controller refresh. A valid schema is insufficient.
+            context.write_text(json.dumps(payload))
+            out = temp / "replanned.json"
+            with self.assertRaisesRegex(ValueError, "previous plan.*same revision"):
+                self.run_plan(context, changed, out, "--previous-plan", str(prior))
+            self.assertFalse(out.exists())
+
     def test_dependency_changes_propagate_and_metrics_do_not(self):
         with tempfile.TemporaryDirectory() as temp_value:
             temp = Path(temp_value)
