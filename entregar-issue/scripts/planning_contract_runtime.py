@@ -7,6 +7,8 @@ for every small controller operation.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime
 from typing import Any
 
@@ -153,6 +155,14 @@ def _require_unique_strings(value: Any, field: str) -> None:
         _fail(f'{field} must contain unique values')
 
 
+def execution_plan_fingerprint(payload: dict[str, Any]) -> str:
+    """Recompute the stable payload digest; this is not an authenticity proof."""
+    stable = {key: value for key, value in payload.items()
+              if key not in {"generated_at", "plan_fingerprint"}}
+    raw = json.dumps(stable, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
 def validate_execution_plan(payload: dict[str, Any]) -> None:
     if not isinstance(payload, dict):
         _fail('execution plan must be an object')
@@ -276,6 +286,8 @@ def validate_execution_plan(payload: dict[str, Any]) -> None:
         _fail('publication fields are invalid')
     if not _is_sha256(payload['plan_fingerprint']):
         _fail('plan_fingerprint must be a lowercase SHA-256')
+    if payload['plan_fingerprint'] != execution_plan_fingerprint(payload):
+        _fail('plan_fingerprint does not match stable execution plan payload')
     _require_time(payload['generated_at'], 'generated_at')
 
 
