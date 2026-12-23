@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -140,11 +141,15 @@ def test_failed_cleanup_cannot_return_success(tmp_path: Path, monkeypatch, capsy
 
 
 def test_real_cli_uses_external_temp_and_keeps_git_clean(tmp_path: Path) -> None:
-    checkout, external = tmp_path / "checkout", tmp_path / "external"
+    checkout = tmp_path / "checkout"
     checkout.mkdir()
-    external.mkdir()
-    (checkout / "scripts").mkdir()
-    probe = """import os
+    # O forkserver usa sockets AF_UNIX com limite de tamanho do caminho.
+    # Não aninhe o temporário deste teste dentro do tmp_path longo da suíte.
+    parent = "/tmp" if os.name != "nt" and Path("/tmp").is_dir() else None
+    with tempfile.TemporaryDirectory(prefix="s288-", dir=parent) as directory:
+        external = Path(directory).resolve()
+        (checkout / "scripts").mkdir()
+        probe = """import os
 from pathlib import Path
 root = Path.cwd().resolve()
 temp = Path(os.environ["TMPDIR"]).resolve()
@@ -154,30 +159,30 @@ assert temp.parent == prefix.parent
 assert os.environ["TEMP"] == os.environ["TMP"] == str(temp)
 assert temp.is_dir() and prefix.is_dir()
 (temp / "probe").write_text("ok", encoding="utf-8")
-"""
-    (checkout / "scripts/lock_dependencies.py").write_text(probe, encoding="utf-8")
-    (checkout / "test_probe.py").write_text(
-        "import os\nfrom pathlib import Path\n\ndef test_probe():\n"
-        "    assert (Path(os.environ['TMPDIR']) / 'probe').read_text() == 'ok'\n",
-        encoding="utf-8",
-    )
-    subprocess.run(["git", "init", "-q"], cwd=checkout, check=True)
-    subprocess.run(["git", "add", "."], cwd=checkout, check=True)
-    subprocess.run(
-        ["git", "-c", "user.email=audit@example.invalid", "-c", "user.name=Audit", "commit", "-qm", "fixture"],
-        cwd=checkout, check=True,
-    )
-    environment = os.environ.copy()
-    environment.update(TMPDIR=str(external), TEMP=str(checkout), TMP=str(checkout))
-    result = subprocess.run(
-        [sys.executable, "-B", str(ROOT / "scripts/run_tests_ci.py"), "--root", str(checkout),
-         "--serial", "--require-clean"],
-        env=environment, capture_output=True, text=True, check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "1 passed" in result.stdout
-    assert list(external.iterdir()) == []
-    assert run_tests_ci.residue_problems(checkout) == []
+        """
+        (checkout / "scripts/lock_dependencies.py").write_text(probe, encoding="utf-8")
+        (checkout / "test_probe.py").write_text(
+            "import os\nfrom pathlib import Path\n\ndef test_probe():\n"
+            "    assert (Path(os.environ['TMPDIR']) / 'probe').read_text() == 'ok'\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "init", "-q"], cwd=checkout, check=True)
+        subprocess.run(["git", "add", "."], cwd=checkout, check=True)
+        subprocess.run(
+            ["git", "-c", "user.email=audit@example.invalid", "-c", "user.name=Audit", "commit", "-qm", "fixture"],
+            cwd=checkout, check=True,
+        )
+        environment = os.environ.copy()
+        environment.update(TMPDIR=str(external), TEMP=str(checkout), TMP=str(checkout))
+        result = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "scripts/run_tests_ci.py"), "--root", str(checkout),
+             "--serial", "--require-clean"],
+            env=environment, capture_output=True, text=True, check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "1 passed" in result.stdout
+        assert list(external.iterdir()) == []
+        assert run_tests_ci.residue_problems(checkout) == []
 
 
 def test_symlink_to_checkout_temp_is_rejected(tmp_path: Path, monkeypatch, capsys) -> None:
