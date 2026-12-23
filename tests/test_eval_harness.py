@@ -1126,6 +1126,11 @@ def test_verify_report_rejects_inconsistent_inputs_and_mode(
         if mode == "provider":
             # Even a declared digest does not make provider output trustworthy.
             report["inputs"][1]["result_sha256"] = "a" * 64
+    _verify_rehashed_report(tmp_path, capsys, report, diagnostic)
+
+
+def _verify_rehashed_report(tmp_path: Path, capsys: pytest.CaptureFixture,
+                            report: dict, diagnostic: str | None) -> None:
     records = report["cases"]
     report["summary"] = {
         "total": len(records),
@@ -1152,3 +1157,82 @@ def test_verify_report_rejects_inconsistent_inputs_and_mode(
         assert "content_sha256 diverge" not in output.err
         assert "run_id diverge" not in output.err
         assert "summary não corresponde" not in output.err
+
+
+@pytest.mark.parametrize(
+    ("mode", "mutation", "diagnostic"),
+    [
+        ("replay", "pass_mismatch", "PASS diverge do outcome esperado"),
+        ("replay", "pass_null", "caso avaliado sem outcome observado"),
+        ("replay", "fail_null", "caso avaliado sem outcome observado"),
+        ("replay", "empty_reasons", "registro sem razão do status"),
+        ("validate-only", "observed_without_digest", "outcome observado sem digest"),
+        ("provider", "observed_without_digest", "outcome observado sem digest"),
+        ("replay", "fail_same_outcome", None),
+    ],
+)
+def test_verify_report_outcome_consistency(
+    tmp_path: Path, capsys: pytest.CaptureFixture, verification_reports: dict,
+    mode: str, mutation: str, diagnostic: str | None
+) -> None:
+    report = copy.deepcopy(verification_reports[mode])
+    case = report["cases"][0]
+    if mutation == "pass_mismatch":
+        case["observed_outcome"] = "BLOCK" if case["expected_outcome"] != "BLOCK" else "PASS"
+    elif mutation == "pass_null":
+        case["observed_outcome"] = None
+    elif mutation == "fail_null":
+        case.update(status="FAIL", observed_outcome=None)
+    elif mutation == "empty_reasons":
+        case["reasons"] = []
+    elif mutation == "observed_without_digest":
+        case["observed_outcome"] = "UNKNOWN"
+    elif mutation == "fail_same_outcome":
+        result = fixture_result()
+        result["evidence"] = []
+        record = evaluate_result(fixture_case(), result, source_mode="replay")
+        assert record["status"] == "FAIL" and record["expected_outcome"] == record["observed_outcome"]
+        # Preserve actual input and result binding for the selected fixture.
+        idx = next(i for i, row in enumerate(report["cases"]) if row["case_id"] == record["case_id"])
+        report["cases"][idx] = record
+        entry = next(
+            row for row in report["inputs"]
+            if row["case_id"] == record["case_id"] and "result_sha256" in row
+        )
+        entry["result_sha256"] = eval_harness.sha256_bytes(json.dumps(result).encode())
+    _verify_rehashed_report(tmp_path, capsys, report, diagnostic)
+
+
+def test_malformed_provider_outcome_does_not_abort_other_cases(monkeypatch: pytest.MonkeyPatch) -> None:
+    cases = eval_harness.discover_cases(ROOT)
+    bad, bad_type, valid_outcome_bad_other = (case["case_id"] for _, case in cases[:3])
+    results = {}
+
+    def fake_provider(command, case):
+        result = eval_harness.load_json(ROOT / "evals" / "fixtures" / "results" / f"{case['case_id']}.json", "fixture")
+        result["runtime"].update(trust="provider-untrusted", provider="test-provider", model="test-model")
+        if case["case_id"] == bad:
+            result["outcome"] = "WRONG"
+        elif case["case_id"] == bad_type:
+            result["outcome"] = ["PASS"]
+        elif case["case_id"] == valid_outcome_bad_other:
+            result.pop("response_text")
+        results[case["case_id"]] = result
+        return result, None, 1
+
+    monkeypatch.setattr(eval_harness, "invoke_provider", fake_provider)
+    report = run_evaluations(ROOT, provider_command="synthetic-no-process")
+    assert report["summary"] == {"total": len(cases), "passed": 0, "failed": 0, "not_run": len(cases) - 3, "invalid": 3}
+    records = {r["case_id"]: r for r in report["cases"]}
+    digests = {r["case_id"]: r["result_sha256"] for r in report["inputs"] if "result_sha256" in r}
+    for case_id, result in results.items():
+        row = records[case_id]
+        assert row["reasons"] and digests[case_id] == eval_harness.sha256_json(result)
+        if case_id in (bad, bad_type):
+            assert row["status"] == "INVALID" and row["observed_outcome"] is None
+            assert any("outcome" in reason for reason in row["reasons"])
+        elif case_id == valid_outcome_bad_other:
+            assert row["status"] == "INVALID" and row["observed_outcome"] == result["outcome"]
+            assert any("response_text" in reason for reason in row["reasons"])
+        else:
+            assert row["status"] == "NOT_RUN" and row["observed_outcome"] == result["outcome"]

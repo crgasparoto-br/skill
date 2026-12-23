@@ -75,9 +75,9 @@ O caso declara uma decisão esperada: `PASS`, `BLOCK`, `UNKNOWN` ou `NOT_APPLICA
 - `NOT_RUN`: não houve runtime disponível ou o resultado não foi produzido;
 - `INVALID`: o resultado não respeitou o schema.
 
-`NOT_RUN` e `INVALID` nunca são convertidos em aprovação. Em modo `--validate-only`, os casos são apenas validados e a saída é deliberadamente `NOT_RUN`.
+`NOT_RUN` e `INVALID` nunca são convertidos em aprovação. Em modo `--validate-only`, os casos são apenas validados e a saída é deliberadamente `NOT_RUN`. Um outcome malformado conserva INVALID e as razões de recusa; no relatório, observed_outcome fica nulo quando não houver outcome válido, sem perder o digest de entrada quando existente.
 
-O resultado também deve coincidir exatamente com `case_id` e `adapter`, respeitar `response_minimum`, declarar `runtime.trust` e não possuir arquivos extras no diretório de replay. O comando `--verify-report` recalcula `content_sha256`, `run_id` e o resumo; exige vínculo interno 1:1 dos registros com inputs de caso e, quando aplicável, resultado, digest presente para PASS/FAIL e status compatível com o modo. A consistência declarada não autentica execução, não confronta a árvore atual nem prova completude externa de um relatório inteiramente refeito.
+O resultado também deve coincidir exatamente com `case_id` e `adapter`, respeitar `response_minimum`, declarar `runtime.trust` e não possuir arquivos extras no diretório de replay. O comando `--verify-report` recalcula `content_sha256`, `run_id` e o resumo; exige vínculo interno 1:1 dos registros com inputs de caso e, quando aplicável, resultado, digest presente para PASS/FAIL, outcome observado associado a digest, outcome obrigatório para PASS/FAIL e idêntico ao esperado em PASS, ao menos uma razão por registro e status compatível com o modo. FAIL pode ocorrer com outcome igual ao esperado quando outro controle falha. A consistência declarada não autentica execução, não confronta a árvore atual nem prova completude externa de um relatório inteiramente refeito.
 
 ## Relatórios
 
