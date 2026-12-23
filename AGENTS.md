@@ -24,6 +24,17 @@ O desenvolvimento é sequencial: uma issue por vez, sem divergência paralela.
 3. Abrir a PR contra `main`, executar o CI técnico e obter revisão técnica separada.
 4. Integrar pelo fluxo normal somente após decisão do proprietário e cumprimento das proteções vigentes. Nenhuma Skill tem autoridade implícita de merge, e nenhuma automação deste repositório faz merge. Tags e releases apontam para commits já integrados em `main` e seguem a validação de versionamento.
 
+Para trabalhar no próprio catálogo, use [revisar-issue](revisar-issue/SKILL.md) quando a issue precisar de
+revisão de escopo ou prontidão, [entregar-issue](entregar-issue/SKILL.md) para implementar e validar, e
+[corrigir-ci](corrigir-ci/SKILL.md) quando o CI exigir diagnóstico. A
+[auditar-issue](auditar-issue/SKILL.md) deve atuar em contexto separado, em leitura, verificando os
+critérios da issue, o diff e os testes; CI verde não substitui o parecer.
+
+Na PR, registre o SHA imutável de `main` que forneceu as Skills e a identidade da entrega (issue, PR, base,
+HEAD e prévia quando aplicável). Vincule validações e parecer ao SHA aplicável; teste ignorado não conta
+como executado. Instruções, políticas e validadores alterados pela PR são objetos da avaliação, nunca fonte
+para aprovar a própria mudança.
+
 A branch `develop` permanece durante a transição para as PRs e integrações já existentes. Não redirecionar PRs, alterar pins ou proteções, nem aplicar este fluxo central aos repositórios consumidores por inferência.
 
 Na perda irreversivel da conversa original de implementacao, nunca inventar
