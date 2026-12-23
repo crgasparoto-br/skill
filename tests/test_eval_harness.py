@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shlex
@@ -52,6 +53,9 @@ def assert_pid_dead(pid_file: Path, *, expected: int) -> None:
             if index > 0:
                 try:
                     stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+                except ProcessLookupError:
+                    # The child may be reaped after kill(pid, 0), during the procfs read.
+                    break
                 except FileNotFoundError:
                     pass
                 else:
@@ -60,6 +64,58 @@ def assert_pid_dead(pid_file: Path, *, expected: int) -> None:
             time.sleep(0.05)
         else:
             raise AssertionError(f"processo {pid} permaneceu vivo após o runner retornar")
+
+
+@pytest.mark.parametrize(
+    ("proc_result", "expected_error"),
+    [
+        pytest.param(ProcessLookupError(errno.ESRCH, "No such process"), None, id="reaped-during-read"),
+        pytest.param("202 (child (name)) R 1", AssertionError, id="still-running"),
+        pytest.param(FileNotFoundError(errno.ENOENT, "No procfs entry"), AssertionError, id="missing-procfs"),
+        pytest.param(PermissionError(errno.EACCES, "Permission denied"), PermissionError, id="read-denied"),
+    ],
+)
+def test_assert_pid_dead_distinguishes_reap_race_from_unknown_or_live_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, proc_result: str | OSError, expected_error: type[Exception] | None
+) -> None:
+    pid_file = tmp_path / "pids"
+    pid_file.write_text("101 202", encoding="utf-8")
+    read_text = Path.read_text
+    signals = []
+    proc_reads = []
+    ticks = iter(range(20))
+
+    def probe_signal(pid: int, sig: int) -> None:
+        signals.append((pid, sig))
+        assert sig == 0
+        if pid == 101:
+            raise ProcessLookupError(errno.ESRCH, "No such process")
+        assert pid == 202
+
+    def probe_read(path: Path, *args, **kwargs) -> str:
+        if path == pid_file:
+            return read_text(path, *args, **kwargs)
+        assert path == Path("/proc/202/stat")
+        proc_reads.append(path)
+        if isinstance(proc_result, OSError):
+            raise proc_result
+        return proc_result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "kill", probe_signal)
+        patch.setattr(Path, "read_text", probe_read)
+        patch.setattr(time, "monotonic", lambda: next(ticks))
+        patch.setattr(time, "sleep", lambda _: None)
+        if expected_error is None:
+            assert_pid_dead(pid_file, expected=2)
+        elif expected_error is AssertionError:
+            with pytest.raises(AssertionError, match="processo 202 permaneceu vivo"):
+                assert_pid_dead(pid_file, expected=2)
+        else:
+            with pytest.raises(expected_error):
+                assert_pid_dead(pid_file, expected=2)
+    assert signals == [(101, 0), (202, 0)]
+    assert proc_reads == [Path("/proc/202/stat")]
 
 
 LIFECYCLE_CASES = {

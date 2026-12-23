@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import subprocess
 import sys
@@ -4116,3 +4117,62 @@ def test_all_mutated_without_local_literal_is_dynamic(tmp_path: Path) -> None:
         assert "pkg/target.py" not in [
             item["path"] for item in findings_of(scan(tree), "dead-module")
         ]
+
+def test_cli_prints_only_validated_report_without_third_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tree = make_tree(tmp_path, {"alpha.py": '"""Modulo."""\n', "README.md": "`alpha.py`\n"})
+    original_scan = validate_hygiene.build_report
+    original_load = validate_hygiene.load_policy
+    reports: list[dict] = []
+    reads: list[Path] = []
+
+    def track_load(root: Path) -> dict:
+        reads.append(root)
+        return original_load(root)
+
+    def scan_with_unvalidated_third(root: Path, policy: dict) -> tuple[dict, list[str]]:
+        report, errors = original_scan(root, policy)
+        if len(reports) == 2:
+            report = {**report, "analyzed": report["analyzed"] + 1}
+        reports.append(report)
+        return report, errors
+
+    monkeypatch.setattr(validate_hygiene, "load_policy", track_load)
+    monkeypatch.setattr(validate_hygiene, "build_report", scan_with_unvalidated_third)
+    assert validate_hygiene.main(["--root", str(tree)]) == 0
+    captured = capsys.readouterr()
+    report = reports[0]
+    digest = hashlib.sha256(json.dumps(report, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    assert captured.out == (
+        f"Higiene OK: {report['analyzed']} arquivo(s) analisado(s), "
+        f"{report['summary']['accepted']} achado(s) aceito(s) por excecao declarada, "
+        f"{len(report['excluded'])} exclusao(oes) declarada(s), "
+        f"relatorio {digest}, politica {hygiene_scan.DEFAULT_POLICY.as_posix()}.\n"
+    )
+    assert captured.err == ""
+    assert reads == [tree]
+    assert reports == [report, report]
+
+
+def test_cli_still_rejects_divergent_second_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tree = make_tree(tmp_path, {"alpha.py": '"""Modulo."""\n', "README.md": "`alpha.py`\n"})
+    original_scan = validate_hygiene.build_report
+    reports: list[dict] = []
+
+    def divergent_second(root: Path, policy: dict) -> tuple[dict, list[str]]:
+        report, errors = original_scan(root, policy)
+        if len(reports) == 1:
+            report = {**report, "analyzed": report["analyzed"] + 1}
+        reports.append(report)
+        return report, errors
+
+    monkeypatch.setattr(validate_hygiene, "build_report", divergent_second)
+    assert validate_hygiene.main(["--root", str(tree)]) == 1
+    captured = capsys.readouterr()
+    assert "duas execucoes produziram relatorios diferentes" in captured.out
+    assert "Higiene OK" not in captured.out
+    assert captured.err == ""
+    assert len(reports) == 2

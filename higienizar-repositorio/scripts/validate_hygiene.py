@@ -666,25 +666,30 @@ def schema_errors(report: dict) -> list[str]:
     return [*report_contract_errors(report), *float_errors(report)]
 
 
-def validate_hygiene(root: Path) -> list[str]:
+def _validated_report(root: Path) -> tuple[dict | None, list[str]]:
     """Validação completa do perfil: política, varredura, cobertura, determinismo e contrato."""
     try:
         policy = load_policy(root)
     except HygieneError as error:
-        return [str(error)]
+        return None, [str(error)]
     errors = policy_errors(policy)
     if errors:
         # Política quebrada reprova por si só: rodar a varredura sobre ela seria medir outra coisa.
-        return errors
+        return None, errors
     try:
         report, problems = build_report(root, policy)
     except HygieneError as error:
-        return [str(error)]
+        return None, [str(error)]
     errors = [f"varredura: {problem}" for problem in problems]
     errors.extend(coverage_errors(root, report, policy))
     errors.extend(determinism_errors(root, policy, report))
     errors.extend(schema_errors(report))
-    return errors
+    return (report if not errors else None), errors
+
+
+def validate_hygiene(root: Path) -> list[str]:
+    """Validação completa do perfil, preservando a API pública de erros."""
+    return _validated_report(root)[1]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -692,18 +697,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=None)
     args = parser.parse_args(argv)
     root = (args.root or Path()).resolve()
-    errors = validate_hygiene(root)
+    report, errors = _validated_report(root)
     if errors:
         print("Higiene reprovada:")
         for error in sorted(set(errors)):
             print(f"- {error}")
         return 1
-    try:
-        policy = load_policy(root)
-        report, _ = build_report(root, policy)
-    except HygieneError as error:  # pragma: no cover - ja validado acima
-        print(f"ERRO: {error}", file=sys.stderr)
-        return 2
+    # Imprime o relatório que passou por cobertura, determinismo e contrato.
+    assert report is not None
     digest = hashlib.sha256(
         json.dumps(report, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()[:16]
