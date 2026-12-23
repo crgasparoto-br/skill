@@ -61,6 +61,8 @@ Antes de repetir etapa, registrar hipotese, input alterado, artefato invalidado 
 
 ## Persistencia
 
+No Linux, preservar o checkpoint anterior em falhas antes da substituicao: gravar o JSON completo em staging privado no mesmo filesystem e substituir somente se o destino e o staging forem verificaveis sem metadados estendidos. Se a verificacao falhar ou detectar xattrs/ACL, interromper sem fallback. Nas demais plataformas, manter a gravacao direta preexistente, sem garantia de preservacao apos interrupcao. A substituicao local nao fornece controle de concorrencia nem garantia de durabilidade apos perda de energia.
+
 Persistir o ciclo somente em `controller-context.json`, criado por `scripts/controller_cli.py init-context`, atualizado por `refresh-context` e avancado exclusivamente por `advance-cycle`. Derivar a recorrencia dos fingerprints registrados nos artefatos versionados do ciclo; nao aceitar contagem de ocorrencias declarada sem correspondencia historica.
 
 Todo ciclo deve manter manifesto de artefatos vinculado ao SHA. Arquivo ausente, hash divergente ou `head_sha` diferente invalida a aprovacao.

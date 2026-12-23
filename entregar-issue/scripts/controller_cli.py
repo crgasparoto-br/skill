@@ -5,6 +5,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import stat
+import sys
+import tempfile
 import uuid
 from copy import deepcopy
 from datetime import UTC, datetime
@@ -40,8 +44,48 @@ def load_array_or_key(path: Path, key: str) -> list[Any]:
 
 
 def save(path: Path, value: dict[str, Any]) -> None:
+    if sys.platform != "linux":
+        # Keep the established in-place write on unverified platforms.
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return
+    list_xattrs = getattr(os, "listxattr", None)
+    if list_xattrs is None:
+        raise OSError("cannot verify controller context extended metadata on Linux")
+    serialized = json.dumps(value, ensure_ascii=False, indent=2) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    try:
+        previous = path.lstat()
+    except FileNotFoundError:
+        previous = None
+    if previous is not None:
+        if not stat.S_ISREG(previous.st_mode) or previous.st_nlink != 1:
+            raise ValueError(f"controller context must be a regular file with one link: {path}")
+        # Do not let directory write permission replace a file the caller cannot write.
+        flags = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        descriptor = os.open(path, flags)
+        try:
+            if list_xattrs(descriptor):
+                raise ValueError(f"controller context has extended metadata: {path}")
+        finally:
+            os.close(descriptor)
+    # Callers resolve the path first. Stage privately alongside that target, on the
+    # same filesystem. This does not serialize writers or guarantee crash durability.
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=f".{path.name}.") as local:
+        staged = Path(local) / "context.json"
+        with staged.open("x", encoding="utf-8") as stream:
+            if list_xattrs(stream.fileno()):
+                raise ValueError(f"staged controller context has extended metadata: {path}")
+            if previous is not None:
+                created = os.fstat(stream.fileno())
+                if (created.st_uid, created.st_gid) != (previous.st_uid, previous.st_gid):
+                    raise ValueError(f"controller context replacement would change ownership: {path}")
+            stream.write(serialized)
+            stream.flush()
+            if previous is not None:
+                staged.chmod(stat.S_IMODE(previous.st_mode))
+            os.fsync(stream.fileno())
+        staged.replace(path)
 
 
 def validate_context(payload: dict[str, Any]) -> None:
