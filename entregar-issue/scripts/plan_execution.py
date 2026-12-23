@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import Any
 
 import test_path_discovery
-from planning_contract_runtime import CONTRACT_VERSION, validate_controller_context, validate_execution_plan
+from planning_contract_runtime import (
+    CONTRACT_VERSION,
+    execution_plan_fingerprint,
+    validate_controller_context,
+    validate_execution_plan,
+)
 from test_path_discovery import (
     TEST_RUNNER_MANIFESTS,
     is_test_path,
@@ -675,7 +680,7 @@ def main() -> int:
         },
     }
     plan = dict(stable_plan)
-    plan['plan_fingerprint'] = digest(stable_plan)
+    plan['plan_fingerprint'] = execution_plan_fingerprint(plan)
     plan['generated_at'] = now()
     validate_execution_plan(plan)
     out = Path(args.out).resolve()

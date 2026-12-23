@@ -161,6 +161,31 @@ class PlanningTests(unittest.TestCase):
                 self.run_plan(context, changed, out, "--previous-plan", str(prior))
             self.assertFalse(out.exists())
 
+    def test_previous_plan_digest_must_match_before_inheriting_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            context = self.init_context(temp)
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/current.py"]))
+            prior = temp / "plan.json"
+            payload = self.run_plan(context, changed, prior)
+
+            # Observation time is not part of the stable payload.
+            payload["generated_at"] = "2026-01-01T00:00:00Z"
+            prior.write_text(json.dumps(payload))
+            resumed = self.run_plan(context, changed, temp / "resumed.json", "--previous-plan", str(prior))
+            implementation = next(item for item in resumed["internal_plan"] if item["stage"] == "implementation")
+            self.assertEqual(implementation["paths"], ["src/current.py"])
+            self.assertEqual(resumed["invalidated_stages"], [])
+
+            altered = next(item for item in payload["internal_plan"] if item["stage"] == "implementation")
+            altered["paths"] = ["src/other_issue.py"]
+            prior.write_text(json.dumps(payload))
+            out = temp / "replanned.json"
+            with self.assertRaisesRegex(ValueError, "plan_fingerprint does not match"):
+                self.run_plan(context, changed, out, "--previous-plan", str(prior))
+            self.assertFalse(out.exists())
+
     def test_previous_plan_cannot_resume_from_a_newer_controller_revision(self):
         for mode in ("refresh", "advance-cycle"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
@@ -453,6 +478,10 @@ def test_historical_v2_plan_schema_and_runtime_compatible():
         current = planner.run_plan(context, changed, temp / "plan.json")
         legacy = json.loads(json.dumps(current))
         legacy["change_classification"].pop("tests_touched")
+        # Represent an actual historical payload, not an edit with a stale digest.
+        legacy["plan_fingerprint"] = PLANNER.digest({
+            key: value for key, value in legacy.items() if key not in {"generated_at", "plan_fingerprint"}
+        })
         schema = json.loads((ROOT / "schemas" / "execution-plan.schema.json").read_text())
         assert not list(Draft202012Validator(schema).iter_errors(legacy))
         validate_execution_plan(legacy)
