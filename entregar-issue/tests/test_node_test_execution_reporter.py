@@ -72,3 +72,36 @@ def check_paired_reporters(tmp_path, node):
     with pytest.raises(ValueError, match="do not prove a passing execution"):
         require_node_pass(paired, source_file="two.test.mjs", classname="test", name="intentionally skipped")
 
+
+@pytest.mark.parametrize("duplicated_report", ["junit", "jsonl"])
+def test_node_reporters_reject_intrafile_duplicate_without_partial_capture(duplicated_report):
+    records = [
+        {
+            "schema_version": 1, "runner": "node:test",
+            "file": f"/workspace/{filename}", "entry_file": f"/workspace/{filename}",
+            "classname": "nested", "name": "same", "status": "passed",
+        }
+        for filename in ("one.test.mjs", "two.test.mjs")
+    ]
+
+    def junit(rows):
+        root = ET.Element("testsuites")
+        for row in rows:
+            ET.SubElement(root, "testcase", file=row["file"],
+                          classname=row["classname"], name=row["name"])
+        return ET.tostring(root)
+
+    def jsonl(rows):
+        return "".join(json.dumps(row) + "\n" for row in rows).encode("utf-8")
+
+    assert verify_node_reporters("/workspace", junit(records), jsonl(records)) == {
+        ("one.test.mjs", "nested", "same"): "passed",
+        ("two.test.mjs", "nested", "same"): "passed",
+    }
+    duplicate = [*records, records[0]]
+    with pytest.raises(ValueError, match="do not uniquely identify a repeated test within one file"):
+        verify_node_reporters(
+            "/workspace",
+            junit(duplicate if duplicated_report == "junit" else records),
+            jsonl(duplicate if duplicated_report == "jsonl" else records),
+        )

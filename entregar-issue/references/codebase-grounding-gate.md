@@ -142,7 +142,7 @@ e arquivo de entrada. Casos ignorados e TODO permanecem `skipped`.
 O [comparador Node](../scripts/node_grounding_execution.py) exige que
 os dois relatórios tenham o mesmo inventário de arquivo, classe, nome
 e status. Nomes iguais em arquivos distintos continuam distinguíveis;
-se o mesmo arquivo repetir classe e nome, a captura não é conclusiva.
+se o mesmo arquivo repetir classe e nome no JUnit ou no JSONL, o comparador rejeita a captura inteira, sem aproveitar os demais casos.
 
 Para Vitest, o [comparador JSON/JUnit](../scripts/vitest_execution_reports.py)
 confere o arquivo, a ordem e o resultado de cada caso por shard. Emitir
