@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import errno
 import json
 import os
@@ -1068,3 +1069,86 @@ def test_case_without_category_is_reported_readably(tmp_path: Path) -> None:
     assert resultado.returncode == 1
     assert "Traceback" not in resultado.stderr
     assert "sem categoria" in resultado.stdout or "indisponivel" in resultado.stdout
+
+
+@pytest.fixture(scope="module")
+def verification_reports() -> dict:
+    return {
+        "replay": run_evaluations(ROOT, results_dir=ROOT / "evals" / "fixtures" / "results"),
+        "validate-only": run_evaluations(ROOT, validate_only=True),
+        "provider": run_evaluations(ROOT),
+    }
+
+
+@pytest.mark.parametrize(
+    ("mode", "mutation", "diagnostic"),
+    [
+        ("replay", "none", None),
+        ("validate-only", "none", None),
+        ("provider", "none", None),
+        ("replay", "omit_case", "input sem case_id válido"),
+        ("replay", "omit_result_input", "inputs de resultados não correspondem"),
+        ("replay", "omit_case_input", "inputs de casos não correspondem"),
+        ("replay", "duplicate_case_input", "input de caso duplicado"),
+        ("replay", "duplicate_result_input", "input de resultado duplicado"),
+        ("replay", "ambiguous_input", "input ambíguo ou sem digest"),
+        ("replay", "invalid_digest", "digest inválido no input"),
+        ("replay", "null_result", "caso avaliado sem digest"),
+        ("validate-only", "pass", "validate-only exige NOT_RUN"),
+        ("provider", "pass", "provider não pode aprovar ou reprovar caso"),
+        ("provider", "fail", "provider não pode aprovar ou reprovar caso"),
+    ],
+)
+def test_verify_report_rejects_inconsistent_inputs_and_mode(
+    tmp_path: Path, capsys: pytest.CaptureFixture, verification_reports: dict,
+    mode: str, mutation: str, diagnostic: str | None
+) -> None:
+    report = copy.deepcopy(verification_reports[mode])
+    if mutation == "omit_case":
+        report["cases"].pop(0)
+    elif mutation == "omit_result_input":
+        report["inputs"].pop(1)
+    elif mutation == "omit_case_input":
+        report["inputs"].pop(0)
+    elif mutation == "duplicate_case_input":
+        report["inputs"].append(copy.deepcopy(report["inputs"][0]))
+    elif mutation == "duplicate_result_input":
+        report["inputs"].append(copy.deepcopy(report["inputs"][1]))
+    elif mutation == "ambiguous_input":
+        report["inputs"][0]["result_sha256"] = "a" * 64
+    elif mutation == "invalid_digest":
+        report["inputs"][0]["case_sha256"] = "invalid"
+    elif mutation == "null_result":
+        report["inputs"][1]["result_sha256"] = None
+    elif mutation in {"pass", "fail"}:
+        case = report["cases"][0]
+        case.update(status=mutation.upper(), observed_outcome=case["expected_outcome"])
+        if mode == "provider":
+            # Even a declared digest does not make provider output trustworthy.
+            report["inputs"][1]["result_sha256"] = "a" * 64
+    records = report["cases"]
+    report["summary"] = {
+        "total": len(records),
+        **{
+            key: sum(c["status"] == status for c in records)
+            for key, status in [
+                ("passed", "PASS"), ("failed", "FAIL"),
+                ("not_run", "NOT_RUN"), ("invalid", "INVALID")
+            ]
+        },
+    }
+    report["run_id"] = eval_harness.sha256_json(
+        {key: report[key] for key in ("harness_version", "mode", "inputs")}
+    )
+    report["content_sha256"] = eval_harness.sha256_json(
+        {key: value for key, value in report.items() if key not in ("generated_at", "content_sha256")}
+    )
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    assert eval_harness.main(["--root", str(ROOT), "--verify-report", str(path)]) == (1 if diagnostic else 0)
+    output = capsys.readouterr()
+    if diagnostic:
+        assert diagnostic in output.err
+        assert "content_sha256 diverge" not in output.err
+        assert "run_id diverge" not in output.err
+        assert "summary não corresponde" not in output.err

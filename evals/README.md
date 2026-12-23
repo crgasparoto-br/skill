@@ -77,7 +77,7 @@ O caso declara uma decisão esperada: `PASS`, `BLOCK`, `UNKNOWN` ou `NOT_APPLICA
 
 `NOT_RUN` e `INVALID` nunca são convertidos em aprovação. Em modo `--validate-only`, os casos são apenas validados e a saída é deliberadamente `NOT_RUN`.
 
-O resultado também deve coincidir exatamente com `case_id` e `adapter`, respeitar `response_minimum`, declarar `runtime.trust` e não possuir arquivos extras no diretório de replay. O comando `--verify-report` recalcula `content_sha256` e o resumo antes de aceitar um relatório persistido.
+O resultado também deve coincidir exatamente com `case_id` e `adapter`, respeitar `response_minimum`, declarar `runtime.trust` e não possuir arquivos extras no diretório de replay. O comando `--verify-report` recalcula `content_sha256`, `run_id` e o resumo; exige vínculo interno 1:1 dos registros com inputs de caso e, quando aplicável, resultado, digest presente para PASS/FAIL e status compatível com o modo. A consistência declarada não autentica execução, não confronta a árvore atual nem prova completude externa de um relatório inteiramente refeito.
 
 ## Relatórios
 
