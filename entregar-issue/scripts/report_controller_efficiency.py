@@ -54,6 +54,7 @@ def main() -> int:
     reusable = plan.get('reusable_stages', [])
     applicable = plan.get('applicable_skills', [])
     required_gates = plan.get('required_gates', [])
+    material_commits = metrics['material_commits']
     payload = {
         'schema_version': 1,
         'contract_version': context['contract_version'],
@@ -64,9 +65,13 @@ def main() -> int:
             'planning_amplification': ratio(metrics['planning_runs'], context['controller_cycle']),
             'validation_amplification': ratio(metrics['focused_checks'] + metrics['full_suites'], len(required_gates)),
             'delegation_amplification': ratio(metrics['subskill_calls'], len(applicable)),
-            'publication_amplification': ratio(metrics['material_commits'] + metrics['handoff_commits'], metrics['material_commits']),
+            'publication_amplification': (
+                ratio(material_commits + metrics['handoff_commits'], material_commits) if material_commits else None
+            ),
             'reuse_ratio': ratio(len(reusable), len(stages)),
-            'remote_collections_per_material_commit': ratio(metrics['remote_collections'], metrics['material_commits']),
+            'remote_collections_per_material_commit': (
+                ratio(metrics['remote_collections'], material_commits) if material_commits else None
+            ),
         },
         'plan_counts': {
             'stages': len(stages),
@@ -75,6 +80,11 @@ def main() -> int:
             'applicable_skills': len(applicable),
         },
     }
+    if material_commits == 0:
+        payload['kpi_unknowns'] = {
+            'publication_amplification': 'zero_material_commits',
+            'remote_collections_per_material_commit': 'zero_material_commits',
+        }
     if args.baseline:
         payload['baseline'] = baseline_summary(load(Path(args.baseline)))
     out=Path(args.out).resolve()
