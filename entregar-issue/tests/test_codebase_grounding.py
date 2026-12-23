@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -41,9 +42,23 @@ def passed_verification(repo: Path, head: str, test_path: str) -> dict:
             "evidence_sha256": hashlib.sha256(proof.encode()).hexdigest()}
 
 
+@pytest.fixture(scope="module")
+def candidate_template(tmp_path_factory: pytest.TempPathFactory) -> dict:
+    # Reuse only the synthetic setup, with its real proof on this exact HEAD.
+    return build_candidate(tmp_path_factory.mktemp("grounding-template"))
+
+
+def copy_candidate(template: dict, tmp_path: Path) -> dict:
+    repo = tmp_path / "repo"
+    shutil.copytree(template["repo"], repo, ignore=shutil.ignore_patterns(".pytest_cache", "__pycache__", "*.pyc"))
+    copied = copy.deepcopy(template)
+    copied.update(repo=repo, tmp=tmp_path)
+    return copied
+
+
 @pytest.fixture()
-def candidate(tmp_path: Path) -> dict:
-    return build_candidate(tmp_path)
+def candidate(tmp_path: Path, candidate_template: dict) -> dict:
+    return copy_candidate(candidate_template, tmp_path)
 
 
 def build_candidate(tmp_path: Path, *, trusted_session_policy: bytes | None = None) -> dict:
@@ -129,6 +144,35 @@ def test_grounded_candidate_is_ready(candidate):
     result = run(candidate)
     assert result.returncode == 0, result.stdout
     assert result.stdout.startswith("READY")
+
+
+def test_candidate_copies_isolate_git_proof_and_report(candidate_template, tmp_path):
+    first = copy_candidate(candidate_template, tmp_path / "first")
+    sibling = copy_candidate(candidate_template, tmp_path / "sibling")
+    expected_report = copy.deepcopy(candidate_template["report"])
+    original_log = (candidate_template["repo"] / "verification.log").read_bytes()
+    identity = git(candidate_template["repo"], "rev-parse", "HEAD", "HEAD^", "HEAD^{tree}")
+    git(first["repo"], "commit", "--allow-empty", "-q", "-m", "isolated mutation")
+    changed_head = git(first["repo"], "rev-parse", "HEAD")
+    assert changed_head != first["head"]
+    assert git(first["repo"], "rev-parse", "HEAD^{tree}") == identity.splitlines()[2]
+    stale = run(first, head=changed_head)
+    assert stale.returncode == 2 and "stale for material head" in stale.stdout
+    write(first["repo"], "verification.log", "isolated mutation\n")
+    first["report"]["test_decisions"][0]["verification"]["reached_tests"].clear()
+    late = copy_candidate(candidate_template, tmp_path / "late")
+    assert len({item["repo"] for item in (first, sibling, late, candidate_template)}) == 4
+    for witness in (candidate_template, sibling, late):
+        assert git(witness["repo"], "rev-parse", "HEAD", "HEAD^", "HEAD^{tree}") == identity
+        assert (witness["repo"] / "verification.log").read_bytes() == original_log
+        assert witness["report"] == expected_report
+        assert not (first["repo"] / "verification.log").samefile(witness["repo"] / "verification.log")
+    verification = expected_report["test_decisions"][0]["verification"]
+    assert verification["subject_sha"] == identity.splitlines()[0]
+    assert verification["evidence_sha256"] == hashlib.sha256(original_log).hexdigest()
+    for witness in (sibling, late):
+        ready = run(witness)
+        assert ready.returncode == 0 and ready.stdout.startswith("READY")
 
 
 def test_added_code_file_without_search_record_blocks(candidate):
