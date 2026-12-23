@@ -30,6 +30,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import platform
 import re
 import subprocess
@@ -142,9 +143,11 @@ def validate_artifact(artifact: Any) -> None:
         raise ValueError("identity: artifact exige id positivo e digest sha256")
 
 
-def validate_wall(wall: Any) -> None:
-    if wall is not None and (isinstance(wall, bool) or not isinstance(wall, (int, float)) or wall < 0):
-        raise ValueError("identity: wall_seconds deve ser número não negativo quando declarado")
+def validate_wall(wall: Any, field: str = "identity: wall_seconds") -> None:
+    if wall is not None and (
+        isinstance(wall, bool) or not isinstance(wall, (int, float)) or not 0 <= wall <= sys.float_info.max
+    ):
+        raise ValueError(f"{field} deve ser número finito não negativo quando declarado")
 
 
 def validate_identity(identity: dict[str, Any]) -> dict[str, Any]:
@@ -384,6 +387,8 @@ def parse_time(raw: str | None, case_id: str) -> float | None:
         value = float(raw)
     except ValueError as exc:
         raise ValueError(f"junit: tempo inválido em {case_id}") from exc
+    if not math.isfinite(value):
+        raise ValueError(f"junit: tempo não finito em {case_id}")
     if value < 0:
         raise ValueError(f"junit: tempo negativo em {case_id}")
     return value
@@ -541,9 +546,11 @@ def hotspot_report(suite: dict[str, Any], risks: dict[str, Any] | None) -> dict[
             "unclassified": [row["id"] for row in rows if row["risk"] == "UNKNOWN"]}
 
 
-def wall_comparison(wall: float | None, total: float | None) -> dict[str, Any]:
+def wall_comparison(wall: float | None, total: float | None, *, cases_without_time: int) -> dict[str, Any]:
     if total is None:
         return {"status": "UNKNOWN", "reason": "soma de casos indisponível: nenhum caso traz tempo"}
+    if cases_without_time:
+        return {"status": "UNKNOWN", "reason": "soma parcial: nem todos os casos trazem tempo"}
     if wall is None:
         return {"status": "UNKNOWN", "reason": "tempo de parede não instrumentado"}
     overhead = round(wall - total, 6)
@@ -588,6 +595,7 @@ def validate_facts(facts: dict[str, Any], identity: dict[str, Any], junit_digest
         raise ValueError("facts-identity-mismatch: subtests deve ser inteiro não negativo")
     if facts.get("tree_sha") is not None and facts["tree_sha"] != identity["tree_sha"]:
         raise ValueError("facts-identity-mismatch: tree_sha difere da identidade")
+    validate_wall(facts.get("pytest_seconds"), "facts-identity-mismatch: pytest_seconds")
     return facts
 
 
@@ -1318,7 +1326,8 @@ def suite_binding(junit: Path, identity: dict[str, Any], facts: Path | None,
     wall = identity.get("wall_seconds")
     if wall is None and facts_data is not None:
         wall = facts_data.get("pytest_seconds")
-    return digest, suite, passed_ids, facts_data, wall_comparison(wall, suite["sum_case_seconds"]), artifact_binding
+    comparison = wall_comparison(wall, suite["sum_case_seconds"], cases_without_time=suite["cases_without_time"])
+    return digest, suite, passed_ids, facts_data, comparison, artifact_binding
 
 
 def suite_unknowns(suite: dict[str, Any], comparison: dict[str, Any], discrepancy: dict[str, Any],

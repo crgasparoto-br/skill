@@ -156,6 +156,40 @@ class BaselineReportTest(unittest.TestCase):
         self.assertEqual(payload["wall_comparison"]["status"], "parallel-or-overlap")
         self.assertLess(payload["wall_comparison"]["overhead_seconds"], 0)
 
+    def test_partial_case_times_are_not_comparable_with_wall_time(self):
+        partial = JUNIT.replace('name="test_param[a]" time="2.5"', 'name="test_param[a]"')
+        (self.root / "junit.xml").write_text(partial, encoding="utf-8")
+        payload = self.report()
+        self.assertEqual(payload["suite"]["sum_case_seconds"], 1.5)
+        self.assertEqual(payload["suite"]["cases_without_time"], 1)
+        self.assertEqual(payload["wall_comparison"], {
+            "status": "UNKNOWN", "reason": "soma parcial: nem todos os casos trazem tempo",
+        })
+        self.assertIn("cases_without_time", payload["unknowns"])
+
+    def test_non_finite_junit_times_are_rejected(self):
+        for value in ("NaN", "Infinity", "1e309"):
+            with self.subTest(value=value):
+                malformed = JUNIT.replace('time="1.0"', f'time="{value}"')
+                (self.root / "junit.xml").write_text(malformed, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "junit: tempo não finito"):
+                    self.report()
+
+    def test_invalid_wall_seconds_are_rejected(self):
+        for value in (float("nan"), float("inf"), -1, True, "5"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "identity: wall_seconds"):
+                self.report(identity(wall_seconds=value))
+
+    def test_wall_from_facts_is_validated_and_zero_is_an_observation(self):
+        facts_path = Path(self.directory.name) / "facts.json"
+        valid = write_json(facts_path, {"exit_code": 0, "pytest_seconds": 0})
+        self.assertEqual(self.report(identity(wall_seconds=None), facts=valid)["wall_comparison"]["wall_seconds"], 0)
+        for value in ("true", '"5"', "-1", "1e309"):
+            with self.subTest(value=value):
+                facts_path.write_text('{"exit_code": 0, "pytest_seconds": ' + value + '}', encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "facts-identity-mismatch: pytest_seconds"):
+                    self.report(identity(wall_seconds=None), facts=facts_path)
+
     def test_duplicate_case_id_is_rejected(self):
         (self.root / "junit.xml").write_text(JUNIT.replace("test_param[a]", "test_ok"), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "ID de caso repetido"):
