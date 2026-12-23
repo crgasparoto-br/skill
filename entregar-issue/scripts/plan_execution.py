@@ -411,6 +411,14 @@ def main() -> int:
 
     context = load_object(Path(args.controller_context).resolve())
     validate_controller_context(context)
+    context_fingerprints = {
+        'identity': digest(semantic_identity(context['identity'])),
+        'sources': digest(context['source_manifest']),
+        'baseline': digest(context['baseline']),
+        'workflows': digest(context['workflow_inventory']),
+        'policy': digest(context['workflow_policy']),
+        'permissions': digest(context['permissions']),
+    }
     changed = read_changed_files(Path(args.changed_files).resolve())
     requirements, requirement_text = read_requirements(Path(args.requirements).resolve() if args.requirements else None)
     work_items, work_item_paths = read_work_items(Path(args.work_items).resolve() if args.work_items else None)
@@ -422,6 +430,13 @@ def main() -> int:
         validate_execution_plan(previous)
         if previous['controller_context_id'] != context['controller_context_id']:
             raise ValueError('previous plan belongs to a different controller context')
+        if (previous['controller_revision'] > context['controller_revision']
+                or previous['controller_cycle'] > context['controller_cycle']):
+            raise ValueError('previous plan belongs to a newer controller context revision or cycle')
+        if (previous['controller_revision'] == context['controller_revision']
+                and (previous['controller_cycle'] != context['controller_cycle']
+                     or previous['context_fingerprints'] != context_fingerprints)):
+            raise ValueError('previous plan conflicts with the same revision of the controller context')
     if args.scope_paths:
         implementation_scope = read_changed_files(Path(args.scope_paths).resolve())
     elif previous:
@@ -546,14 +561,6 @@ def main() -> int:
         gate_registry, profile=profile, classification=classification, signals=signals
     )
 
-    context_fingerprints = {
-        'identity': digest(semantic_identity(context['identity'])),
-        'sources': digest(context['source_manifest']),
-        'baseline': digest(context['baseline']),
-        'workflows': digest(context['workflow_inventory']),
-        'policy': digest(context['workflow_policy']),
-        'permissions': digest(context['permissions']),
-    }
     deps = load_object(ROOT / 'contracts/stage-dependencies.json')
     stage_inputs = {
         'preflight': [
