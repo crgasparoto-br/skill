@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -34,16 +36,62 @@ def fixture_case() -> dict:
     )
 
 
-def assert_pid_dead(pid_file: Path) -> None:
-    pid = int(pid_file.read_text(encoding="utf-8"))
-    deadline = time.monotonic() + 2
-    while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return
-        time.sleep(0.05)
-    raise AssertionError(f"processo {pid} permaneceu vivo após o runner retornar")
+def assert_pid_dead(pid_file: Path, *, expected: int) -> None:
+    pids = tuple(map(int, pid_file.read_text(encoding="utf-8").split()))
+    assert len(pids) == len(set(pids)) == expected
+    assert all(pid > 0 for pid in pids)
+    for index, pid in enumerate(pids):
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            # A child orphan can be terminated but not yet reaped by external PID 1.
+            # The provider leader, owned by Popen, must be reaped by the runner itself.
+            if index > 0:
+                try:
+                    stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+                except FileNotFoundError:
+                    pass
+                else:
+                    if stat.rsplit(")", 1)[1].split()[0] in {"Z", "X"}:
+                        break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(f"processo {pid} permaneceu vivo após o runner retornar")
+
+
+LIFECYCLE_CASES = {
+    CASE_ID: 1000,
+    "V030-002-authority-001": 2000,
+}
+
+
+@pytest.fixture(params=list(LIFECYCLE_CASES), ids=["deadline-1000ms", "deadline-2000ms"])
+def one_lifecycle_case(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> str:
+    discover = eval_harness.discover_cases
+    case_id = request.param
+
+    def select(root: Path) -> list:
+        all_cases = discover(root)
+        assert {item[1]["budgets"]["max_duration_ms"] for item in all_cases} == set(LIFECYCLE_CASES.values())
+        selected = [item for item in all_cases if item[1]["case_id"] == case_id]
+        assert len(selected) == 1
+        assert selected[0][1]["budgets"]["max_duration_ms"] == LIFECYCLE_CASES[case_id]
+        return selected
+
+    # Every deadline class is represented; the lifecycle is independent of
+    # semantic input. Replay and provider-trust tests still execute every case.
+    monkeypatch.setattr(eval_harness, "discover_cases", select)
+    return case_id
+
+
+def provider_lifecycle_report(provider: Path, pid_file: Path, case_id: str) -> dict:
+    report = run_evaluations(ROOT, provider_command=shlex.join([sys.executable, str(provider), str(pid_file)]))
+    assert report["summary"]["total"] == 1
+    assert report["cases"][0]["case_id"] == case_id
+    return report["cases"][0]
 
 
 def test_eval_harness_validates_cases_and_fixture_replay() -> None:
@@ -150,50 +198,55 @@ def test_provider_command_is_never_accepted_as_trusted_pass(tmp_path: Path) -> N
     assert report["summary"]["not_run"] == total_case_count()
 
 
-def test_timeout_kills_descendant_after_provider_leader_exits(tmp_path: Path) -> None:
+def test_timeout_kills_descendant_after_provider_leader_exits(tmp_path: Path, one_lifecycle_case: str) -> None:
     provider = tmp_path / "provider.py"
     pid_file = tmp_path / "child.pid"
     provider.write_text(
-        "import pathlib, subprocess, sys\n"
+        "import os, pathlib, subprocess, sys\n"
         "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
-        "pathlib.Path(sys.argv[1]).write_text(str(child.pid))\n"
+        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()) + ' ' + str(child.pid))\n"
         "print('{}', flush=True)\n",
         encoding="utf-8",
     )
-    report = run_evaluations(ROOT, provider_command=f"{sys.executable} {provider} {pid_file}")
-    assert report["summary"]["not_run"] == total_case_count()
-    assert_pid_dead(pid_file)
+    record = provider_lifecycle_report(provider, pid_file, one_lifecycle_case)
+    assert record["status"] == "NOT_RUN"
+    assert record["reasons"] == ["provider indisponível: timeout excedido"]
+    assert_pid_dead(pid_file, expected=2)
 
 
-def test_closed_provider_streams_still_kill_running_process(tmp_path: Path) -> None:
+def test_closed_provider_streams_still_kill_running_process(tmp_path: Path, one_lifecycle_case: str) -> None:
     provider = tmp_path / "provider.py"
     pid_file = tmp_path / "provider.pid"
     provider.write_text(
         "import os, pathlib, sys, time\n"
         "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
-        "sys.stdout.close(); sys.stderr.close()\n"
+        "os.close(sys.stdout.fileno()); os.close(sys.stderr.fileno())\n"
         "time.sleep(30)\n",
         encoding="utf-8",
     )
-    report = run_evaluations(ROOT, provider_command=f"{sys.executable} {provider} {pid_file}")
-    assert report["summary"]["not_run"] == total_case_count()
-    assert_pid_dead(pid_file)
+    record = provider_lifecycle_report(provider, pid_file, one_lifecycle_case)
+    assert record["status"] == "NOT_RUN"
+    assert record["reasons"] in (
+        [f"provider falhou: exit code {-signal.SIGTERM}"],
+        [f"provider falhou: exit code {-signal.SIGKILL}"],
+    )
+    assert_pid_dead(pid_file, expected=1)
 
 
-def test_closed_streams_kill_descendant_after_leader_exit(tmp_path: Path) -> None:
+def test_closed_streams_kill_descendant_after_leader_exit(tmp_path: Path, one_lifecycle_case: str) -> None:
     provider = tmp_path / "provider.py"
     pid_file = tmp_path / "child.pid"
     provider.write_text(
-        "import pathlib, subprocess, sys\n"
+        "import os, pathlib, subprocess, sys\n"
         "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
-        "pathlib.Path(sys.argv[1]).write_text(str(child.pid))\n"
-        "print('{}', flush=True)\n"
-        "sys.stdout.close(); sys.stderr.close()\n",
+        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()) + ' ' + str(child.pid))\n"
+        "print('{}', flush=True)\n",
         encoding="utf-8",
     )
-    report = run_evaluations(ROOT, provider_command=f"{sys.executable} {provider} {pid_file}")
-    assert report["summary"]["invalid"] == total_case_count()
-    assert_pid_dead(pid_file)
+    record = provider_lifecycle_report(provider, pid_file, one_lifecycle_case)
+    assert record["status"] == "INVALID"
+    assert any("schema_version" in reason and "required property" in reason for reason in record["reasons"])
+    assert_pid_dead(pid_file, expected=2)
 
 
 def test_cleanup_attempts_sigkill_when_sigterm_group_is_already_gone(monkeypatch: pytest.MonkeyPatch) -> None:
