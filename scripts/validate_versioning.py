@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+import unicodedata
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -144,6 +145,7 @@ README_CANONICAL_RE = re.compile(
 ROADMAP_CANONICAL_RE = re.compile(
     r"^> \*\*Release atual:\*\* [`]?v([0-9]+\.[0-9]+\.[0-9]+)[`]?\s*$"
 )
+VERSION_MENTION_RE = re.compile(r"(?<![A-Za-z])VERSION(?![A-Za-z])`?\s*(?:\||=)")
 VERSION_DECLARATION_RE = re.compile(
     r"`?VERSION`?\s*(?:\||=)\s*`?([0-9]+\.[0-9]+\.[0-9]+)`?\s*(?:\||$)"
 )
@@ -156,34 +158,108 @@ CHANGELOG_HEADING_RE = re.compile(
 RELEASE_TAG_RE = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
 
-def _masked_text(text: str) -> str:
-    """Remove blocos de codigo e comentarios HTML, preservando a numeracao de linha."""
-    sem_comentarios = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.DOTALL)
-    linhas = sem_comentarios.splitlines()
-    saida: list[str] = []
-    dentro = ""
-    for linha in linhas:
-        marca = linha.strip()[:3]
-        if not dentro and marca in {"```", "~~~"}:
-            dentro = marca
-            saida.append("")
+def _visible_lines(text: str, filename: str, errors: list[str]) -> list[tuple[int, str]]:
+    """Scan complete fenced examples and HTML comments in source order."""
+    saida: list[tuple[int, str]] = []
+    fence = ""
+    fence_start = 0
+    comment_start = 0
+    for numero, original in enumerate(text.splitlines(), start=1):
+        if fence:
+            if re.fullmatch(r" {0,3}" + re.escape(fence[0]) + rf"{{{len(fence)},}}[ \t]*", original):
+                fence = ""
             continue
-        if dentro:
-            if linha.strip().startswith(dentro):
-                dentro = ""
-            saida.append("")
+
+        # An opener is recognized before processing HTML comments.
+        marker = re.match(r"^\s*([~]{3,}|[`]{3,})(.*)$", original)
+        if marker and not comment_start:
+            if not re.match(r"^ {0,3}(?:[~]{3,}|[`]{3,})", original):
+                errors.append(f"{filename}:{numero}: ambiguous code fence indentation")
+            fence = marker.group(1)
+            if fence[0] == chr(96) and chr(96) in marker.group(2):
+                errors.append(f"{filename}:{numero}: malformed code fence")
+            fence_start = numero
             continue
-        saida.append(linha)
-    return "\n".join(saida)
+
+        # Fences in code never start comments, and comments can span lines.
+        linha = original
+        visible = ""
+        while linha:
+            if comment_start:
+                closing = linha.find("-->")
+                if closing < 0:
+                    break
+                comment_start = 0
+                linha = linha[closing + 3:]
+            else:
+                opening = linha.find("<!--")
+                if opening < 0:
+                    visible += linha
+                    break
+                prefix = linha[:opening]
+                if (prefix.endswith(chr(92)) or
+                        (not visible and not prefix.strip() and
+                         (len(prefix) >= 4 or chr(9) in prefix))):
+                    errors.append(f"{filename}:{numero}: ambiguous escaped or indented HTML comment")
+                if chr(96) in prefix:
+                    errors.append(f"{filename}:{numero}: ambiguous inline code and HTML comment")
+                visible += linha[:opening]
+                linha = linha[opening + 4:]
+                comment_start = numero
+        marker = re.match(r"^\s*([~]{3,}|[`]{3,})(.*)$", visible)
+        if marker and not comment_start:
+            errors.append(f"{filename}:{numero}: ambiguous code fence after HTML comment")
+        if visible.strip():
+            if visible != original and (
+                any(_label_key(label) in _label_key(visible) for label in (README_LABEL, ROADMAP_LABEL))
+                or (filename == "docs/RELEASE.md" and (
+                    visible.lstrip().startswith("|")
+                    or VERSION_MENTION_RE.search(visible)
+                ))
+            ):
+                errors.append(f"{filename}:{numero}: ambiguous release declaration mixed with HTML comment")
+            saida.append((numero, visible))
+    if fence:
+        errors.append(f"{filename}:{fence_start}: unclosed code fence")
+    if comment_start:
+        errors.append(f"{filename}:{comment_start}: unclosed HTML comment")
+    return saida
 
 
-def _visible_lines(text: str) -> list[tuple[int, str]]:
-    """Devolve as linhas efetivamente renderizadas, com o numero da linha."""
-    return [
-        (numero, linha)
-        for numero, linha in enumerate(_masked_text(text).splitlines(), start=1)
-        if linha.strip()
-    ]
+def _explanatory_label(line: str, label: str) -> bool:
+    """Accept only an explicit literal-label explanation, not release declarations."""
+    token = chr(96) + label + chr(96)
+    if line.count(token) != 1:
+        return False
+    before, after = line.split(token)
+    if before.endswith((chr(96), "\\")) or after.startswith(chr(96)):
+        return False
+    if re.search(r"\d+\.\d+", _label_key(line)):
+        return False
+    if _label_key(label) in _label_key(before + after):
+        return False
+    candidate = line.strip()
+    if candidate.startswith("|") and candidate.endswith("|"):
+        if "\\" in candidate:
+            return False
+        cells = [cell.strip() for cell in candidate[1:-1].split("|")]
+        matches = [index for index, cell in enumerate(cells) if token in cell]
+        if not cells[0] or len(matches) != 1 or matches[0] == 0:
+            return False
+        candidate = cells[matches[0]]
+    elif "|" in candidate:
+        return False
+    before, after = candidate.split(token)
+    # Ordinary prose with an explicit cue that the label itself is the topic.
+    return (bool(before) and before[0].isalpha()
+            and bool(re.search(r"\b(?:rotulo|label|literal|expressao)\b", _label_key(before).lower()))
+            and bool(after.lstrip()) and after.lstrip()[0].isalpha())
+
+
+def _label_key(value: str) -> str:
+    # Broaden detection, never acceptance: canonical matching uses the original text.
+    decomposed = unicodedata.normalize("NFKD", value)
+    return " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())
 
 
 def _label_surface_errors(
@@ -194,8 +270,13 @@ def _label_surface_errors(
         return [f"{rotulo_arquivo} is missing"]
     erros: list[str] = []
     declaracoes: list[str] = []
-    for numero, linha in _visible_lines(caminho.read_text(encoding="utf-8")):
-        if rotulo not in linha:
+    for numero, linha in _visible_lines(caminho.read_text(encoding="utf-8"), rotulo_arquivo, erros):
+        if _label_key(rotulo) not in _label_key(linha):
+            continue
+        if _label_key(linha).count(_label_key(rotulo)) > 1:
+            erros.append(f"{rotulo_arquivo}:{numero}: declares {rotulo} more than once on one line")
+            continue
+        if _explanatory_label(linha, rotulo):
             continue
         achado = canonico.match(linha)
         if achado is None:
@@ -231,12 +312,24 @@ def _label_surface_errors(
     return []
 
 
-def _release_doc_version_errors(texto: str, release_version: str) -> list[str]:
+def _release_doc_version_errors(
+    texto: str, release_version: str, expected_values: tuple[str, ...],
+) -> list[str]:
     """Declaracoes de VERSION no documento de release precisam ser unicas e coerentes."""
     erros: list[str] = []
     declaradas: list[str] = []
-    for numero, linha in _visible_lines(texto):
-        if not re.search(r"(?<![A-Za-z])VERSION(?![A-Za-z])`?\s*(?:\||=)", linha):
+    linhas = _visible_lines(texto, "docs/RELEASE.md", erros)
+    for expected in expected_values:
+        present = (any(re.match(r"^ {0,3}" + re.escape(expected), line) for _, line in linhas)
+                   if expected.startswith("|") else any(expected in line for _, line in linhas))
+        if not present:
+            erros.append(f"docs/RELEASE.md is stale or missing: {expected}")
+    for numero, linha in linhas:
+        mentions = list(VERSION_MENTION_RE.finditer(linha))
+        if not mentions:
+            continue
+        if len(mentions) > 1:
+            erros.append(f"docs/RELEASE.md:{numero}: declares VERSION more than once on one line")
             continue
         achado = VERSION_DECLARATION_RE.search(linha)
         if achado is None:
@@ -691,10 +784,7 @@ def validate_versioning(root: Path = ROOT) -> list[str]:
             "config/platform-adapters.json",
             release_version,
         )
-        for expected in expected_doc_values:
-            if expected not in release_text:
-                errors.append(f"docs/RELEASE.md is stale or missing: {expected}")
-        errors.extend(_release_doc_version_errors(release_text, release_version))
+        errors.extend(_release_doc_version_errors(release_text, release_version, expected_doc_values))
         compatibility_by_id = {
             item.get("id"): item for item in adapters
             if isinstance(item, dict)
