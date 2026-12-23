@@ -989,3 +989,43 @@ def test_release_line_still_rejects_missing_git_when_ci_explicitly_requests_main
     monkeypatch.setenv("GITHUB_REF_NAME", "main")
     assert any("nao esta em repositorio git" in error
                for error in release_alignment_errors(tmp_path))
+
+
+@pytest.mark.parametrize("opener", [r"\<!--", "    <!--", "\t<!--"])
+def test_versioning_rejects_ambiguous_html_comment_opener(tmp_path: Path, opener: str) -> None:
+    root = _versioning_fixture(tmp_path)
+    path = root / "README.md"
+    text = path.read_text(encoding="utf-8").rstrip("\n")
+    line = len(text.splitlines()) + 2
+    path.write_text(text + f"\n\n{opener}\n\n**Release do catálogo:** [0.3.1](./VERSION)\n\n-->\n", encoding="utf-8")
+    assert f"README.md:{line}: ambiguous escaped or indented HTML comment" in validate_versioning(root)
+
+
+@pytest.mark.parametrize(("filename", "original", "mixed"), [
+    ("README.md", "Release do catálogo:", "Release do <!--x-->catálogo:"),
+    ("docs/ROADMAP.md", "Release atual:", "Release <!--x-->atual:"),
+    ("docs/RELEASE.md", "VERSION` |", "VER<!--x-->SION` |"),
+])
+def test_versioning_rejects_declaration_synthesized_by_html_comment(
+    tmp_path: Path, filename: str, original: str, mixed: str,
+) -> None:
+    root = _versioning_fixture(tmp_path)
+    path = root / filename
+    text = path.read_text(encoding="utf-8")
+    target = next(line for line in text.splitlines() if original in line)
+    line = text.splitlines().index(target) + 1
+    path.write_text(text.replace(target, target.replace(original, mixed), 1), encoding="utf-8")
+    assert f"{filename}:{line}: ambiguous release declaration mixed with HTML comment" in validate_versioning(root)
+
+
+@pytest.mark.parametrize("same_version", [True, False])
+def test_release_rejects_two_version_declarations_on_same_line(tmp_path: Path, same_version: bool) -> None:
+    root = _versioning_fixture(tmp_path)
+    path = root / "docs/RELEASE.md"
+    text = path.read_text(encoding="utf-8")
+    row = next(line for line in text.splitlines() if line.startswith("| `VERSION` |"))
+    line = text.splitlines().index(row) + 1
+    current = (root / "VERSION").read_text(encoding="utf-8").strip()
+    extra = current if same_version else "0.3.1"
+    path.write_text(text.replace(row, f"{row} VERSION = {extra}", 1), encoding="utf-8")
+    assert f"docs/RELEASE.md:{line}: declares VERSION more than once on one line" in validate_versioning(root)

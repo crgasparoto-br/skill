@@ -145,6 +145,7 @@ README_CANONICAL_RE = re.compile(
 ROADMAP_CANONICAL_RE = re.compile(
     r"^> \*\*Release atual:\*\* [`]?v([0-9]+\.[0-9]+\.[0-9]+)[`]?\s*$"
 )
+VERSION_MENTION_RE = re.compile(r"(?<![A-Za-z])VERSION(?![A-Za-z])`?\s*(?:\||=)")
 VERSION_DECLARATION_RE = re.compile(
     r"`?VERSION`?\s*(?:\||=)\s*`?([0-9]+\.[0-9]+\.[0-9]+)`?\s*(?:\||$)"
 )
@@ -195,7 +196,12 @@ def _visible_lines(text: str, filename: str, errors: list[str]) -> list[tuple[in
                 if opening < 0:
                     visible += linha
                     break
-                if chr(96) in linha[:opening]:
+                prefix = linha[:opening]
+                if (prefix.endswith(chr(92)) or
+                        (not visible and not prefix.strip() and
+                         (len(prefix) >= 4 or chr(9) in prefix))):
+                    errors.append(f"{filename}:{numero}: ambiguous escaped or indented HTML comment")
+                if chr(96) in prefix:
                     errors.append(f"{filename}:{numero}: ambiguous inline code and HTML comment")
                 visible += linha[:opening]
                 linha = linha[opening + 4:]
@@ -204,6 +210,14 @@ def _visible_lines(text: str, filename: str, errors: list[str]) -> list[tuple[in
         if marker and not comment_start:
             errors.append(f"{filename}:{numero}: ambiguous code fence after HTML comment")
         if visible.strip():
+            if visible != original and (
+                any(_label_key(label) in _label_key(visible) for label in (README_LABEL, ROADMAP_LABEL))
+                or (filename == "docs/RELEASE.md" and (
+                    visible.lstrip().startswith("|")
+                    or VERSION_MENTION_RE.search(visible)
+                ))
+            ):
+                errors.append(f"{filename}:{numero}: ambiguous release declaration mixed with HTML comment")
             saida.append((numero, visible))
     if fence:
         errors.append(f"{filename}:{fence_start}: unclosed code fence")
@@ -311,7 +325,11 @@ def _release_doc_version_errors(
         if not present:
             erros.append(f"docs/RELEASE.md is stale or missing: {expected}")
     for numero, linha in linhas:
-        if not re.search(r"(?<![A-Za-z])VERSION(?![A-Za-z])`?\s*(?:\||=)", linha):
+        mentions = list(VERSION_MENTION_RE.finditer(linha))
+        if not mentions:
+            continue
+        if len(mentions) > 1:
+            erros.append(f"docs/RELEASE.md:{numero}: declares VERSION more than once on one line")
             continue
         achado = VERSION_DECLARATION_RE.search(linha)
         if achado is None:
