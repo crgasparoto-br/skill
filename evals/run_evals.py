@@ -154,6 +154,13 @@ def validate_result_payload(case: dict[str, Any], result: Any, schema: dict[str,
     return errors
 
 
+def _invalid_result_record(case: dict[str, Any], result: dict[str, Any], errors: list[str]) -> dict[str, Any]:
+    observed = result.get("outcome")
+    if not isinstance(observed, str) or observed not in ("PASS", "BLOCK", "UNKNOWN", "NOT_APPLICABLE"):
+        observed = None
+    return _record(case, "INVALID", observed, *errors)
+
+
 def evaluate_result(
     case: dict[str, Any],
     result: dict[str, Any] | None,
@@ -420,8 +427,17 @@ def _validate_report_mode_status(report: dict[str, Any], result_inputs: dict[str
             errors.append(f"validate-only exige NOT_RUN: {case_id}")
         if mode == "provider" and status in {"PASS", "FAIL"}:
             errors.append(f"provider não pode aprovar ou reprovar caso: {case_id}")
+        observed = record["observed_outcome"]
         if status in {"PASS", "FAIL"} and result_inputs.get(case_id) is None:
             errors.append(f"caso avaliado sem digest de resultado: {case_id}")
+        if status in {"PASS", "FAIL"} and observed is None:
+            errors.append(f"caso avaliado sem outcome observado: {case_id}")
+        if observed is not None and result_inputs.get(case_id) is None:
+            errors.append(f"outcome observado sem digest de resultado: {case_id}")
+        if status == "PASS" and observed != record["expected_outcome"]:
+            errors.append(f"PASS diverge do outcome esperado: {case_id}")
+        if not record["reasons"]:
+            errors.append(f"registro sem razão do status: {case_id}")
     return errors
 
 
@@ -567,7 +583,7 @@ def run_evaluations(
         if result is not None:
             result_errors = validate_result_payload(case, result, result_schema, allow_fixture=allow_fixture)
             if result_errors:
-                records.append(_record(case, "INVALID", result.get("outcome"), *result_errors))
+                records.append(_invalid_result_record(case, result, result_errors))
                 continue
         elif error and (error.startswith(("resultado ", "provider-result-invalid:"))):
             records.append(_record(case, "INVALID", None, error))
