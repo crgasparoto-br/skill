@@ -125,6 +125,42 @@ class PlanningTests(unittest.TestCase):
                 payload["execution_order"].index("domain-validation"),
             )
 
+    def test_previous_plan_from_another_context_cannot_supply_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            first_context = self.init_context(temp)
+            old_changes = temp / "old-changes.json"
+            old_changes.write_text(json.dumps(["src/foreign.py"]))
+            prior = temp / "foreign-plan.json"
+            self.run_plan(first_context, old_changes, prior)
+            second_context = temp / "second-context.json"
+            invoke_main(CONTROLLER, [
+                "init-context", "--repository", "owner/repo", "--repository-path", str(temp),
+                "--issue", "6", "--base-ref", "main", "--branch", "issue-6", "--out", str(second_context),
+            ])
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/current.py"]))
+            out = temp / "replanned.json"
+            with self.assertRaisesRegex(ValueError, "previous plan.*controller context"):
+                self.run_plan(second_context, changed, out, "--previous-plan", str(prior))
+            self.assertFalse(out.exists())
+
+    def test_malformed_previous_plan_is_rejected_before_scope_reuse(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            context = self.init_context(temp)
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/current.py"]))
+            prior = temp / "malformed-plan.json"
+            prior.write_text(json.dumps({
+                "controller_context_id": json.loads(context.read_text())["controller_context_id"],
+                "internal_plan": [{"stage": "implementation", "paths": ["src/foreign.py"]}],
+            }))
+            out = temp / "replanned.json"
+            with self.assertRaisesRegex(ValueError, "execution plan missing fields"):
+                self.run_plan(context, changed, out, "--previous-plan", str(prior))
+            self.assertFalse(out.exists())
+
     def test_dependency_changes_propagate_and_metrics_do_not(self):
         with tempfile.TemporaryDirectory() as temp_value:
             temp = Path(temp_value)

@@ -49,7 +49,7 @@ Separar:
 - identidade material: head, base e merge preview;
 - fontes, baseline, workflows, politica e permissoes.
 
-Timestamps e telemetria nao invalidam trabalho.
+Timestamps e telemetria nao invalidam trabalho. Plano anterior: contrato valido, mesmo contexto.
 
 ## Validacao
 

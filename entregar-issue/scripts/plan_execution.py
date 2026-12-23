@@ -416,6 +416,12 @@ def main() -> int:
     work_items, work_item_paths = read_work_items(Path(args.work_items).resolve() if args.work_items else None)
     work_item_fingerprint = digest(work_items)
     previous = load_object(Path(args.previous_plan).resolve()) if args.previous_plan else None
+    # Validate before inheriting scope or comparing any stage fingerprints.
+    # A legitimate revision of this same context may still invalidate stages.
+    if previous is not None:
+        validate_execution_plan(previous)
+        if previous['controller_context_id'] != context['controller_context_id']:
+            raise ValueError('previous plan belongs to a different controller context')
     if args.scope_paths:
         implementation_scope = read_changed_files(Path(args.scope_paths).resolve())
     elif previous:
