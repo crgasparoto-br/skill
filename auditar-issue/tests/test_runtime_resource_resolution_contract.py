@@ -34,3 +34,26 @@ def test_connector_native_fallback_precedes_runtime_limitation():
     assert "nao concluir imediatamente `audit-runtime-limitation`" in RUNTIME
     assert "check_connector_preflight.py" in RUNTIME
     assert "fallback connector-native" in SKILL
+
+def test_fallback_manifest_contract_is_a_mandatory_preflight_reference():
+    preflight = SKILL.split("### 0. Preflight de readiness e reauditoria", 1)[1].split("### 1.", 1)[0]
+    assert "carregar obrigatoriamente a secao" in preflight
+    assert "references/runtime-resource-resolution.md#fallback-connector-native-por-snapshot-git-imutavel" in preflight
+    assert "somente quando ambas as rotas falharem" in preflight
+    assert "Isso nao e `delivery-not-ready` e nao gera finding contra a issue" in preflight
+
+    fallback = RUNTIME.split("## Fallback connector-native por snapshot Git imutavel", 1)[1].split("## Checkout", 1)[0]
+    order = (
+        "Tentar a materializacao por bytes",
+        "Se somente a transferencia de bytes",
+        "mesmo ref imutavel",
+        "connector-preflight-manifest.json",
+        "<AUDIT_SKILL_ROOT>/scripts/check_connector_preflight.py",
+        "Se retornar `LIMITATION`",
+    )
+    positions = [fallback.index(marker) for marker in order]
+    assert positions == sorted(positions)
+    assert "`specification_snapshot.semantic`" in fallback
+    assert "`repository` e `issue`" in fallback
+    assert "`head_ref`" in fallback and "`work_item_number`" in fallback
+    assert "gerar `connector-preflight-manifest.json`" not in preflight
