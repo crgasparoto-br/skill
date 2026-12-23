@@ -57,6 +57,9 @@ def diff_fields(
     if any(not field or any(ord(char) < 32 or ord(char) == 127 for char in field) for field in fields):
         errors.append("Git diff contains an empty field or a path with unsupported control characters")
         return []
+    if any("\\" in field for field in fields):
+        errors.append("Git diff contains a path with unsupported literal backslash")
+        return []
     return fields
 
 
@@ -69,7 +72,9 @@ def diff_name_status(
     while offset < len(fields):
         status = fields[offset]
         arity = 2 if status.startswith(("R", "C")) else 1
-        if not re.fullmatch(r"(?:[ADTUXB]|[MRC][0-9]{0,3})", status) or offset + arity >= len(fields):
+        if (not re.fullmatch(r"(?:[ADTUXB]|M[0-9]{0,3}|[RC][0-9]{1,3})", status)
+                or (len(status) > 1 and int(status[1:]) > 100)
+                or offset + arity >= len(fields)):
             errors.append("Git diff returned an invalid or incomplete name-status record")
             return []
         previous = fields[offset + 1] if arity == 2 else None

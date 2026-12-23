@@ -555,6 +555,48 @@ def test_git_control_character_path_blocks_instead_of_disappearing(candidate, se
     assert diagnostic in result.stdout
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="requires literal backslash in POSIX Git path")
+def test_git_literal_backslash_modified_test_path_blocks_before_classification(candidate):
+    repo = candidate["repo"]
+    path = r"test_example\suffix.py"
+    write(repo, path, "def test_example():\n    assert 1 == 1\n")
+    git(repo, "add", "--", path)
+    git(repo, "commit", "-q", "-m", "base test with literal backslash")
+    base = git(repo, "rev-parse", "HEAD")
+    write(repo, path, "def test_example():\n    assert 2 == 2\n")
+    git(repo, "add", "--", path)
+    git(repo, "commit", "-q", "-m", "modify test with literal backslash")
+    head = git(repo, "rev-parse", "HEAD")
+    scenario = {**candidate, "base": base, "head": head}
+    report = {
+        "schema_version": 1, "subject_sha": head, "base_sha": base,
+        "creations": [], "references": [], "replacements": [],
+    }
+    result = run(scenario, report)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "unsupported literal backslash" in result.stdout
+
+
+def test_name_status_rejects_malformed_scores_and_records(monkeypatch, tmp_path):
+    import validate_codebase_grounding as grounding
+
+    for fields in (["R", "old", "new"], ["C", "old", "new"], ["R101", "old", "new"],
+                   ["C999", "old", "new"], ["M101", "path"], ["R100", "old"]):
+        monkeypatch.setattr(grounding, "diff_fields", lambda *args, fields=fields, **kwargs: fields)
+        errors = []
+        assert grounding.diff_name_status(tmp_path, "base", "head", errors) == []
+        assert "invalid or incomplete name-status record" in errors[0]
+
+    valid = ["R000", "old", "new", "C100", "source", "copy", "M", "path", "M099", "rewritten"]
+    monkeypatch.setattr(grounding, "diff_fields", lambda *args, **kwargs: valid)
+    errors = []
+    assert grounding.diff_name_status(tmp_path, "base", "head", errors) == [
+        ("R000", "new", "old"), ("C100", "copy", "source"), ("M", "path", None),
+        ("M099", "rewritten", None),
+    ]
+    assert not errors
+
+
 def test_test_only_feature_diff_triggers_gate_without_global_hygiene():
     from plan_execution import classify_changes
     classification = classify_changes(["features/checkout.feature"], set())
