@@ -115,7 +115,7 @@ Sem arquivo, cada seção correspondente vira `UNKNOWN` com motivo, e o registro
 
 ### Orçamentos e candidatos
 
-O orçamento por fase compara limite declarado com a medida disponível: carga inicial das control planes em bytes, casos ou soma dos casos em segundos, além de ciclos, tentativas, observações, chamadas ao GitHub, materializações e substituição de PR (estas sem instrumentação e por isso `UNKNOWN`). Quando a fase traz `reference_value`, a diferença para o consumo medido é registrada como `reference_delta` e divergência vira `budget-source-divergent`, nunca silêncio. Fase sem medida fica `UNKNOWN`; limite excedido vira achado `budget-exceeded`, nunca aprovação. Os candidatos nomeados (eval-harness, higiene, saturação semântica, postcondição de handoff, codebase grounding e publisher) só têm custo medido quando o módulo correspondente aparece no JUnit; ausência é `UNKNOWN`, não zero.
+Orçamento por fase: limite vs bytes carregáveis, casos ou soma dos tempos; ciclos, retry, observações, chamadas GitHub, materializações e troca de PR sem instrumentação ficam `UNKNOWN`. Se informado `reference_value`, reportar `reference_delta` e `budget-source-divergent`; sem medida, `UNKNOWN`; excesso, `budget-exceeded`, não aprovação. Candidatos (eval-harness, higiene, saturação, handoff, grounding, publisher) só têm custo medido com módulos presentes e todos os tempos JUnit disponíveis. Tempo ausente não é zero: preservar subtotais e ranking/risco, participação na suíte `UNKNOWN` se falta qualquer tempo. Skipped com duração entra no custo, nunca como sucesso; sem duração fica ausente. Não invalidar candidato com todos os tempos por lacuna em outro.
 
 ### Controles de recusa
 
