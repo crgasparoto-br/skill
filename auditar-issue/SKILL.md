@@ -41,16 +41,7 @@ Comecar toda resposta humana sem preambulo e com exatamente uma destas linhas:
 
 Nao colocar titulo, validade, resumo, contexto, saudacao ou explicacao antes dessa linha. A primeira informacao visivel deve ser o resultado.
 
-Imediatamente abaixo dessa linha, abrir o parecer com o bloco de conclusao em destaque:
-
-```markdown
-> **Conclusao:** `[veredito]` — achados bloqueantes: `[n]` — recomendacoes opcionais: `[n]`
-> **Motivo determinante:** [uma frase objetiva]
-> **Libera merge/release:** [SIM | NAO]
-
-**Validade:** [Independente | Controller-adversarial | Pre-auditoria]
-**Triagem:** bloqueadores comprovados: `[n]` | riscos inferidos: `[n]` | limitacoes do auditor: `[n]`
-```
+Ao redigir o parecer, carregar obrigatoriamente `references/report-template.md` e usar sua forma canonica, sem duplicar o modelo. Inserir o bloco de conclusao em destaque imediatamente abaixo do titulo, antes dos metadados.
 
 Validar **todo** parecer antes de publicar. Exceto na rota em leitura definida no contrato nativo, executar `python <AUDIT_SKILL_ROOT>/scripts/validate_verdict_header.py <arquivo>` sobre cabecalho, itens estruturados e triagem. Em retificacao, usar `--revision --previous <anterior>` fora da rota em leitura, e em ambos os casos comparar o parecer integral e exigir prova de cada item alterado ou removido, mesmo sob o mesmo ID; nunca retificar so verbalmente. O validador verifica coerencia de campos, nao substitui verificacao independente das provas. Seguir `references/report-template.md`.
 

@@ -16,7 +16,7 @@ class ReportOrderContractTests(unittest.TestCase):
         self.assertIn("# RESULTADO: APROVADA", text)
         self.assertIn("# RESULTADO: INCONCLUSIVA", text)
         self.assertIn("# RESULTADO: REPROVADA", text)
-        self.assertIn("**Libera merge/release:** [SIM | NAO]", text)
+        self.assertIn("references/report-template.md", text)
 
     def test_conclusion_block_is_visible_right_after_result(self):
         text = (ROOT / "references" / "report-template.md").read_text(encoding="utf-8")
@@ -31,19 +31,21 @@ class ReportOrderContractTests(unittest.TestCase):
         self.assertEqual("", cruas[fim + 1], "o bloco de conclusao precisa terminar em linha propria")
         self.assertTrue(cruas[fim + 2].startswith("**Validade:**"), cruas[fim + 2])
 
-    def test_skill_conclusion_block_ends_before_metadata(self):
-        text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
-        linhas = [linha.strip() for linha in text.splitlines()]
-        indice = linhas.index("> **Libera merge/release:** [SIM | NAO]")
-        self.assertEqual("", linhas[indice + 1], "o bloco precisa terminar antes dos metadados")
-        self.assertTrue(linhas[indice + 2].startswith("**Validade:**"), linhas[indice + 2])
-
-    def test_skill_requires_conclusion_block_before_other_metadata(self):
-        text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("bloco de conclusao em destaque", text)
-        self.assertIn("> **Conclusao:**", text)
-        self.assertIn("> **Motivo determinante:**", text)
-        self.assertIn("divergencia entre eles e defeito do parecer", text)
+    def test_template_is_the_only_form_and_must_be_loaded_to_write_the_report(self):
+        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        template = (ROOT / "references" / "report-template.md").read_text(encoding="utf-8")
+        section = skill.split("## Padrao obrigatorio da resposta\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("Ao redigir o parecer, carregar obrigatoriamente", section)
+        self.assertIn("references/report-template.md", section)
+        self.assertIn("bloco de conclusao em destaque", section)
+        self.assertIn("imediatamente abaixo", section)
+        self.assertIn("antes dos metadados", section)
+        self.assertIn("divergencia entre eles e defeito do parecer", section)
+        self.assertNotIn("> **Conclusao:**", section)
+        self.assertNotIn("> **Motivo determinante:**", section)
+        self.assertNotIn("> **Libera merge/release:**", section)
+        self.assertIn("**Validade:**", template)
+        self.assertIn("**Triagem:** bloqueadores comprovados:", template)
 
     def test_internal_approval_never_releases(self):
         text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
