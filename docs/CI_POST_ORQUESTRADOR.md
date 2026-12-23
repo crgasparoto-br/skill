@@ -4,7 +4,7 @@
 **Origem:** [skill#66](https://github.com/crgasparoto-br/skill/issues/66).  
 **Aplicação:** [SolverFin#704](https://github.com/crgasparoto-br/SolverFin/issues/704), [controle_calorias#1317](https://github.com/crgasparoto-br/controle_calorias/issues/1317), [training-system#499](https://github.com/crgasparoto-br/training-system/issues/499).
 
-O documento [CI_STANDARD.md](./CI_STANDARD.md) é o guia prático complementar. Este arquivo é a **única fonte normativa**; o guia não substitui critérios de aceite nem autoriza mudança em required checks.
+O documento [CI_STANDARD.md](./CI_STANDARD.md) é o guia prático complementar. Este arquivo é a **única fonte normativa do padrão comum**, exceto os registros identificados explicitamente como históricos; o guia não substitui critérios de aceite nem autoriza mudança em required checks.
 
 ## Fronteiras de responsabilidade
 
@@ -75,6 +75,8 @@ A matriz acima **não é inventário do estado atual**. Em cada PR consumidora, 
 
 ## Configuração administrativa verificável de rulesets
 
+> **Registro histórico, sem vigência como procedimento de adoção.** A decisão de simplificação da [#327](https://github.com/crgasparoto-br/skill/issues/327) substituiu a arquitetura administrativa anterior, sem declarar sua homologação. Não executar os procedimentos e exemplos históricos desta seção nem dos gates de auditoria abaixo para implantar este padrão. O fluxo da Skill é PR contra `main`, CI técnico, revisão técnica independente e merge autorizado pelo proprietário. Nos consumidores, aplicar o [perfil técnico simplificado](../auditar-issue/references/technical-review-preview.md) somente quando expressamente adotado na base confiável; enquanto isso, respeitar o contrato vigente e os checks efetivos de cada produto. Esta orientação não altera rulesets, não dispensa gates obrigatórios nem autoriza a retirada do legado sem evidência.
+
 Para configurar os checks de uma branch, usar o utilitário versionado
 `scripts/configurar_ruleset.py` em checkout confiável do repositório. Ele exige
 autenticação **GitHub CLI da pessoa administradora**, com permissão
@@ -117,6 +119,8 @@ A issue #66 estabelece **somente o padrão compartilhado**. Cada issue consumido
 
 
 ## Gate de auditoria independente GitHub-native
+
+> **Histórico anterior à #327.** O texto a seguir descreve os gates, eventos e a ativação administrativa do modelo anterior. Não é a especificação da revisão técnica simplificada; não instalar, ativar ou extrapolar esses gates para consumidores por causa deste registro.
 
 O workflow `.github/workflows/independent-audit-gate.yml` oferece o contexto
 **opcional** `Verify independent audit (exact SHA)` somente quando houver
@@ -178,6 +182,8 @@ proteção efetiva. O modo padrão sem `--apply` continua somente leitura.
 
 
 ## Gate de atestação Ed25519 solo (M1)
+
+> **Histórico anterior à #327.** A adoção administrativa da atestação solo foi substituída por decisão de escopo. As evidências técnicas históricas de M1 são preservadas, sem declarar M2 homologada. Os detalhes abaixo permanecem para rastreabilidade e não constituem requisito de adoção nem autorização operacional.
 
 O workflow `.github/workflows/solo-audit-attestation.yml` publica o check distinto `Verify solo audit attestation (exact SHA)`. O check aceita somente o contrato assinado `single-operator-separate-context`, com `independent=false`; seu resultado significa que a atestação de contexto/custódia declarada foi verificada, não que uma segunda pessoa revisou ou aprovou. O gate nativo `Verify independent audit (exact SHA)` e a exigência humana existentes permanecem inalterados.
 
