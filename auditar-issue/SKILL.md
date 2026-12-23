@@ -55,7 +55,7 @@ Aplicar o mapeamento deterministico:
 - `INCONCLUSIVA`: somente quando uma limitacao do runtime, ferramenta ou connector da propria auditoria impedir obter bytes exatos, executar recurso interno da Skill ou observar evidencia obrigatoria, sem evidencia de que o candidato ou a entrega causaram a limitacao. Nao converter limitacao de infraestrutura da auditoria em finding da issue.
 - `REPROVADA`: qualquer finding bloqueante, requisito incorreto ou nao implementado, identidade invalidada, gate obrigatorio falho/ausente por responsabilidade do candidato ou da entrega, handoff ausente/stale/inconsistente quando `audit_transport=certified-handoff`, ou evidencia material que a entrega deveria ter produzido mas nao produziu. Em `native-github-audit`, ausencia de `.audit/entregar-issue` nao e finding por si so.
 
-**Precedencia da triagem:** um bloqueador do candidato/entrega demonstrado por evidencia independente (inclusive fluxo de codigo inequivoco) exige `REPROVADA`, ainda que haja `audit-runtime-limitation` adicional; registrar a limitacao em separado e manter merge bloqueado. Somente risco inferido sem demonstracao nao e bloqueador: descrever o cenario e a prova pendente, sem atribuir defeito ao candidato. Sem bloqueador demonstrado e com prova obrigatoria inviabilizada exclusivamente pelo auditor, usar `INCONCLUSIVA`, jamais reprovar pelo DNS ou pela falta de bundle do runtime.
+Na triagem, bloqueador comprovado do candidato/entrega por evidencia independente exige `REPROVADA`: registrar a limitacao em separado e manter merge bloqueado. Para risco inferido sem demonstracao, descrever o cenario e a prova pendente, sem atribuir defeito ao candidato. Para limitacao exclusiva do auditor, aplicar a secao canonica da etapa 6.
 
 A decisao de liberacao aparece uma unica vez, no bloco de conclusao. Nao repetir a mesma informacao em outro ponto do cabecalho.
 
@@ -212,7 +212,7 @@ Requisitos: `Implementado`, `Parcial`, `Nao implementado`, `Incorreto`, `Nao ver
 
 Achados: `Bloqueador`, `Alto`, `Medio` ou `Baixo`, sempre ligados a requisito e impacto. Todo finding deve emitir `remediation_mode=targeted-remediation|systemic-remediation`. Recomendacoes devem possuir ID estavel, `actionable=true|false` e `remediation_mode`; itens acionaveis devem ser consumidos pelo dono de remediacao correspondente a `delivery_origin`, sem troca automatica de controlador.
 
-Parecer independente: `Aprovado`, `Aprovado com ressalvas`, `Inconclusivo` ou `Reprovado`. Usar `Inconclusivo` apenas para limitacao externa ao candidato/entrega.
+Antes de classificar o resultado, carregar obrigatoriamente `references/report-template.md#triagem-do-resultado`. Parecer independente: `Aprovado`, `Aprovado com ressalvas`, `Inconclusivo` ou `Reprovado`.
 
 No mesmo contexto: `Pre-auditoria com achados` ou `Pre-auditoria sem achados materiais`. Em controller, mapear favoravel para `internally-approved`, nunca para aprovacao operacional.
 
