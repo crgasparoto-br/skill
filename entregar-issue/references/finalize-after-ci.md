@@ -10,6 +10,8 @@ Consumir um envelope v2 validado contendo `return_control_to=entregar-issue`, `n
 
 Executar `scripts/finalize_after_ci_checkpoint.py --input <envelope>` antes de qualquer outro trabalho terminal.
 
+A checagem de consistencia exige SHAs materiais declarados iguais em `material_change=false`; `handoff-only` exige esse estado. SHA publicado do result-only nao e SHA material. Igualdade textual nao autentica o remoto; a reconsulta do passo 1 permanece obrigatoria.
+
 ## Fast path fechado
 
 Depois de aceitar o checkpoint:

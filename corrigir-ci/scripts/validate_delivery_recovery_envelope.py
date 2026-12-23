@@ -40,6 +40,8 @@ def main()->int:
   if h.get('resume_from') is not None and not isinstance(h.get('resume_from'),str):e.append('resume_from must be string or null')
   if h.get('material_change') is True and h.get('code_growth_recheck') is True and h.get('resume_from')!='hygiene':e.append('code growth recheck must resume from hygiene')
   if h.get('material_change') is False and h.get('resume_from') not in ('freeze','handoff',None):e.append('unchanged material must resume from freeze/handoff')
+  if h.get('material_change') is False and v.get('previous_frozen_sha')!=v.get('material_head_sha'):e.append('unchanged material requires equal declared frozen/material SHA')
+  if v.get('reason')=='handoff-only' and h.get('material_change') is not False:e.append('handoff-only requires unchanged material')
  if e:
   for x in e:print(f'BLOCK: {x}')
   return 2
