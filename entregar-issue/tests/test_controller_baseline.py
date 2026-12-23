@@ -319,7 +319,11 @@ jobs:
         self.assertEqual(step[0]["command"], "python scripts/run_tests_ci.py --root . --workers 4 --require-clean")
         self.assertFalse(step[0]["junit_configured"])
 
-        for command in ("python scripts/run_tests_ci.py", "python3 ./scripts/run_tests_ci.py --serial"):
+        for command in (
+            "python scripts/run_tests_ci.py",
+            "python3 ./scripts/run_tests_ci.py --serial",
+            "python scripts/run_tests_ci.py --root pytest --workers -4 --require-clean",
+        ):
             with self.subTest(command=command):
                 self.assertEqual(
                     baseline.pytest_invocations(command), ("indirect", "repository-pytest-runner"),
@@ -327,6 +331,12 @@ jobs:
         for command in (
             "python scripts/run_tests_ci.py --help",
             "python3 ./scripts/run_tests_ci.py -h",
+            "python scripts/run_tests_ci.py --hel",
+            "python scripts/run_tests_ci.py --junitxml out.xml",
+            "python scripts/run_tests_ci.py --unknown",
+            "python scripts/run_tests_ci.py --root pytest --unknown",
+            "python scripts/run_tests_ci.py --root --serial",
+            "python scripts/run_tests_ci.py --workers four",
             "cat scripts/run_tests_ci.py",
             "echo python scripts/run_tests_ci.py --root .",
             "# python scripts/run_tests_ci.py --root .",
@@ -335,6 +345,19 @@ jobs:
         ):
             with self.subTest(command=command):
                 self.assertIsNone(baseline.pytest_invocations(command))
+
+    def test_repository_ci_wrapper_never_infers_junit_from_paths_or_invalid_args(self):
+        valid = "python scripts/run_tests_ci.py --root out/--junitxml"
+        invalid = "python scripts/run_tests_ci.py --junitxml out.xml"
+        steps = [{"name": "wrapper", "run": valid}, {"name": "invalid", "run": invalid}]
+        with_block = {"with": {"test-command": valid, "invalid-test-command": invalid}}
+        step_rows = baseline.step_inventory("validate.yml", "validate", steps, None, [])
+        declared_rows = baseline.declared_test_commands("validate.yml", "validate", with_block, None, [])
+        for rows in (step_rows, declared_rows):
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["command"], valid)
+            self.assertEqual(rows[0]["runner"], "repository-pytest-runner")
+            self.assertFalse(rows[0]["junit_configured"])
 
     def test_mcp_suite_without_workflow_step_is_unknown(self):
         payload = self.report()
