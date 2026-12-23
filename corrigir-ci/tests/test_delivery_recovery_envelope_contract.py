@@ -3,6 +3,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT=Path(__file__).resolve().parents[1]
 
 def envelope():
@@ -35,3 +37,18 @@ def test_validator_and_schema_agree(tmp_path):
  v=envelope();del v['recovery_hint']['resume_from'];variants.append(v)
  for v in variants:
   assert _script_accepts(tmp_path,v)==schema.is_valid(v),v
+
+# Semantic equality is enforced by the entrypoints, not expressible by structural JSON Schema.
+@pytest.mark.parametrize("head,changed,reason,expected", [
+ ('a'*40,False,'handoff-only',True),
+ ('b'*40,True,'post-ci-refreeze',True),
+ ('b'*40,False,'handoff-only',False),
+ ('b'*40,False,'post-ci-refreeze',False),
+ ('b'*40,True,'handoff-only',False),
+ ('a'*7,False,'handoff-only',False),
+ ('A'*40,False,'handoff-only',False),
+])
+def test_recovery_material_identity_consistency(tmp_path,head,changed,reason,expected):
+ v=envelope();v.update(previous_frozen_sha='a'*40,material_head_sha=head,reason=reason)
+ v['recovery_hint'].update(material_change=changed,changed_files=['app.py'] if changed else [],code_growth_recheck=changed,resume_from='hygiene' if changed else 'handoff')
+ assert _script_accepts(tmp_path,v)==expected
