@@ -372,37 +372,9 @@ def report_for(harness_version: str, mode: str, cases: list[tuple[Path, dict[str
     return report
 
 
-def _validate_report_consistency(report: dict[str, Any], schema: dict[str, Any]) -> list[str]:
-    errors = schema_errors(report, schema)
-    if errors:
-        return errors
-    digest_input = {key: value for key, value in report.items() if key not in {"generated_at", "content_sha256"}}
-    if report["content_sha256"] != sha256_json(digest_input):
-        errors.append("content_sha256 diverge do conteúdo lógico do relatório")
-    expected_run_id = sha256_json({
-        "harness_version": report["harness_version"],
-        "mode": report["mode"],
-        "inputs": report["inputs"],
-    })
-    if report["run_id"] != expected_run_id:
-        errors.append("run_id diverge dos inputs persistidos do relatório")
-    records = report["cases"]
-    expected_summary = {
-        "total": len(records),
-        "passed": sum(record["status"] == "PASS" for record in records),
-        "failed": sum(record["status"] == "FAIL" for record in records),
-        "not_run": sum(record["status"] == "NOT_RUN" for record in records),
-        "invalid": sum(record["status"] == "INVALID" for record in records),
-    }
-    for campo, valor in report["summary"].items():
-        if type(valor) is not int:
-            errors.append(f"summary {campo} precisa ser inteiro exato")
-    if report["summary"] != expected_summary:
-        errors.append("summary não corresponde aos status dos casos")
-    case_ids = [record["case_id"] for record in records]
-    if len(case_ids) != len(set(case_ids)):
-        errors.append("relatório contém case_id duplicado")
-    record_ids = set(case_ids)
+def _validate_report_inputs(report: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
+    errors: list[str] = []
+    record_ids = {record["case_id"] for record in report["cases"]}
     case_inputs: set[str] = set()
     result_inputs: dict[str, Any] = {}
     for entry in report["inputs"]:
@@ -435,7 +407,13 @@ def _validate_report_consistency(report: dict[str, Any], schema: dict[str, Any])
     expected_results = set() if mode == "validate-only" else record_ids
     if set(result_inputs) != expected_results:
         errors.append("inputs de resultados não correspondem ao modo e aos registros")
-    for record in records:
+    return errors, result_inputs
+
+
+def _validate_report_mode_status(report: dict[str, Any], result_inputs: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    mode = report["mode"]
+    for record in report["cases"]:
         case_id = record["case_id"]
         status = record["status"]
         if mode == "validate-only" and status != "NOT_RUN":
@@ -444,6 +422,42 @@ def _validate_report_consistency(report: dict[str, Any], schema: dict[str, Any])
             errors.append(f"provider não pode aprovar ou reprovar caso: {case_id}")
         if status in {"PASS", "FAIL"} and result_inputs.get(case_id) is None:
             errors.append(f"caso avaliado sem digest de resultado: {case_id}")
+    return errors
+
+
+def _validate_report_consistency(report: dict[str, Any], schema: dict[str, Any]) -> list[str]:
+    errors = schema_errors(report, schema)
+    if errors:
+        return errors
+    digest_input = {key: value for key, value in report.items() if key not in {"generated_at", "content_sha256"}}
+    if report["content_sha256"] != sha256_json(digest_input):
+        errors.append("content_sha256 diverge do conteúdo lógico do relatório")
+    expected_run_id = sha256_json({
+        "harness_version": report["harness_version"],
+        "mode": report["mode"],
+        "inputs": report["inputs"],
+    })
+    if report["run_id"] != expected_run_id:
+        errors.append("run_id diverge dos inputs persistidos do relatório")
+    records = report["cases"]
+    expected_summary = {
+        "total": len(records),
+        "passed": sum(record["status"] == "PASS" for record in records),
+        "failed": sum(record["status"] == "FAIL" for record in records),
+        "not_run": sum(record["status"] == "NOT_RUN" for record in records),
+        "invalid": sum(record["status"] == "INVALID" for record in records),
+    }
+    for campo, valor in report["summary"].items():
+        if type(valor) is not int:
+            errors.append(f"summary {campo} precisa ser inteiro exato")
+    if report["summary"] != expected_summary:
+        errors.append("summary não corresponde aos status dos casos")
+    case_ids = [record["case_id"] for record in records]
+    if len(case_ids) != len(set(case_ids)):
+        errors.append("relatório contém case_id duplicado")
+    input_errors, result_inputs = _validate_report_inputs(report)
+    errors.extend(input_errors)
+    errors.extend(_validate_report_mode_status(report, result_inputs))
     return errors
 
 
