@@ -39,3 +39,7 @@ Na auditoria normal, executar esse contrato pelo agregador `scripts/check_delive
 
 Quando houver visao canonica da primeira rejeicao, o preflight de reauditoria precisa da prova de ausencia autenticada e do registro do operador (`--first-escape-audited-sha ... --derived-rejection ... --trusted-auditors <registro do operador>`). Nessa combinacao o subvalidador tambem cruza a visao com o ledger (`verify_ledger_coverage`): `rejection_id`, achados e origem assinados precisam ser exatamente os que o `audit-escape-closure.json` corrente fecha. Visao ou registro declarados sem a prova de primeira escapada sao recusados (`derived rejection requires the authenticated first-escape proof`), nunca descartados.
 
+
+## Ordem obrigatoria e alcance da reauditoria
+
+Quando houver auditoria independente anterior reprovada para a mesma issue/PR/familia, aplicar primeiro `references/reaudit-readiness.md`. Para `targeted-remediation`, validar 1:1 o ledger e reexecutar apenas o caso literal/superficies diretamente impactadas; se houver `failed_gate`, exigir exact failed gate replay e, se ausente ou ainda vermelho, retornar imediatamente `REPROVADA` por `remediation-incomplete`/`same-finding-still-open`, reutilizando a rejeicao anterior e sem consumir provas caras. Para `systemic-remediation`, alem disso recuperar snapshots imutaveis anteriores de escape/controles, exigir lineage cumulativa, aprendizado e controles herdados. Nunca exigir a maquinaria sistemica para um finding targeted apenas porque ele escapou de aprovacao interna.
