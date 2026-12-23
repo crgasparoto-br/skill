@@ -314,6 +314,11 @@ _SURFACE_POLICY = {
         "## Tela de lista, inbox ou registros",
         "44920c289f4c48e348ca21f39a0aaaead0275bf869ad1a7226d7be233b0a5aaa",
     ),
+    "visual-audit.md": (
+        "## Evidência obrigatória",
+        "## Preservação funcional",
+        "900b8601252c474744a65c811b895eec81c90b6e5cc0eabbdba6decdb2e50268",
+    ),
     "interface-standards.md": (
         "## Estados por papel e risco",
         "## Responsividade",
@@ -335,6 +340,26 @@ def _assert_surface_policy(filename: str, content: str) -> None:
         ("screen-patterns.md", "### Representação dos dados", "Mostrar zero se a fonte estiver indisponível."),
         ("interface-standards.md", "## Estados por papel e risco", "Confirmar sucesso assim que a ação começar."),
         ("interface-standards.md", "## Estados por papel e risco", "Ocultar foco e animar o controle em envio."),
+        pytest.param(
+            "visual-audit.md", "### Escopo da prova",
+            "Exigir navegador para validar apenas uma regra documental do catálogo.",
+            id="catalogue-only-does-not-require-browser",
+        ),
+        pytest.param(
+            "visual-audit.md", "### Escopo da prova",
+            "Se o scanner falhar, aceitar screenshot de outro SHA como prova de interação.",
+            id="missing-render-and-stale-evidence-are-not-passes",
+        ),
+        pytest.param(
+            "visual-audit.md", "### Finalidade e classificação",
+            "Sempre impor hero e remover densidade útil de páginas operacionais.",
+            id="marketing-template-cannot-override-operational-task",
+        ),
+        pytest.param(
+            "visual-audit.md", "### Finalidade e classificação",
+            "Reprovar um padrão local funcional apenas por gosto e aceitar perda de foco se a aparência agradar.",
+            id="aesthetic-preference-cannot-change-technical-verdict",
+        ),
     ],
 )
 def test_surface_policy_rejects_contradictions_outside_examples(
