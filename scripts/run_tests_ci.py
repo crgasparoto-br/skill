@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,6 +53,29 @@ def residue_problems(root: Path) -> list[str]:
     return problems
 
 
+def temporary_parent(root: Path) -> Path:
+    """Escolhe um pai externo sem sondar (gravando) no diretório de checkout."""
+    candidates = [os.environ[name] for name in ("TMPDIR", "TEMP", "TMP") if os.environ.get(name)]
+    if os.name == "nt":
+        for name in ("LOCALAPPDATA", "SYSTEMROOT"):
+            if value := os.environ.get(name):
+                candidates.append(str(Path(value) / "Temp"))
+    else:
+        candidates.extend(("/tmp", "/var/tmp", "/usr/tmp"))
+
+    for candidate in candidates:
+        try:
+            parent = Path(candidate).resolve()
+        except RuntimeError as error:
+            raise OSError("não foi possível resolver o diretório temporário") from error
+        if parent.is_dir():
+            if parent.is_relative_to(root):
+                raise OSError("diretório temporário fica dentro do checkout")
+            return parent
+
+    raise OSError("nenhum diretório temporário externo está disponível")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=".", help="raiz do repositório")
@@ -63,36 +85,38 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     root = Path(args.root).resolve()
-    lock_check = run(
-        [sys.executable, "scripts/lock_dependencies.py", "--root", str(root), "--check"],
-        root,
-        os.environ.copy(),
-    )
-    if lock_check:
-        return lock_check
-
-    prefix = Path(tempfile.mkdtemp(prefix="skill-pyc-"))
-    temp = Path(tempfile.mkdtemp(prefix="skill-tmp-"))
-    prefix.chmod(0o700)
-    temp.chmod(0o700)
-    environment = os.environ.copy()
-    environment["PYTHONPYCACHEPREFIX"] = str(prefix)
-    environment["TMPDIR"] = str(temp)
-    environment.pop("PYTHONDONTWRITEBYTECODE", None)
     try:
-        compiled = run(
-            [sys.executable, "-m", "compileall", "-q", "-j", "0", "."], root, environment
-        )
-        if compiled:
-            return compiled
-        command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
-        workers = workers_for(args.workers)
-        if not args.serial and workers > 1:
-            command.extend(["-n", str(workers), "--dist", "loadfile"])
-        tested = run(command, root, environment)
-    finally:
-        shutil.rmtree(prefix, ignore_errors=True)
-        shutil.rmtree(temp, ignore_errors=True)
+        # Um único diretório com limpeza obrigatória inclui falhas de preparo e do lock.
+        with tempfile.TemporaryDirectory(prefix="skill-ci-", dir=temporary_parent(root)) as temporary:
+            prefix = Path(temporary) / "pyc"
+            temp = Path(temporary) / "tmp"
+            prefix.mkdir()
+            temp.mkdir()
+            environment = os.environ.copy()
+            environment["PYTHONPYCACHEPREFIX"] = str(prefix)
+            for name in ("TMPDIR", "TEMP", "TMP"):
+                environment[name] = str(temp)
+            environment.pop("PYTHONDONTWRITEBYTECODE", None)
+
+            lock_check = run(
+                [sys.executable, "scripts/lock_dependencies.py", "--root", str(root), "--check"],
+                root,
+                environment,
+            )
+            if lock_check:
+                return lock_check
+
+            compiled = run([sys.executable, "-m", "compileall", "-q", "-j", "0", "."], root, environment)
+            if compiled:
+                return compiled
+            command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+            workers = workers_for(args.workers)
+            if not args.serial and workers > 1:
+                command.extend(["-n", str(workers), "--dist", "loadfile"])
+            tested = run(command, root, environment)
+    except OSError as error:
+        print(f"ÁREA TEMPORÁRIA DA SUÍTE: {error}", file=sys.stderr)
+        return 1
 
     if args.require_clean:
         problems = residue_problems(root)
