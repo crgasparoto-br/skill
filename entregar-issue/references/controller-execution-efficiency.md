@@ -47,7 +47,7 @@ Separar:
 - `produced_diff`: saida observada, usada por documentacao, dominios, higiene e gates descendentes;
 - `work_item_fingerprint`: causa/remediacao que reabre implementacao;
 - identidade material: head, base e merge preview;
-- fontes, baseline, workflows, politica e permissoes.
+- fontes, requisitos, baseline, workflows, politica e permissoes.
 
 Timestamps e telemetria nao invalidam trabalho. Plano anterior: contrato/contexto/revisao validos.
 

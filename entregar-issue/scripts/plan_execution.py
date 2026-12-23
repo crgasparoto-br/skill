@@ -122,22 +122,25 @@ def requirement_parts(item: Any) -> tuple[str | None, str]:
     return (identifier or (text if text else None), text)
 
 
-def read_requirements(path: Path | None) -> tuple[list[str], str]:
+def read_requirements(path: Path | None) -> tuple[list[str], str, list[str]]:
     if path is None:
-        return [], ''
+        return [], '', []
     value = load_value(path)
     items = value.get('requirements', []) if isinstance(value, dict) else value
     if not isinstance(items, list):
         raise ValueError('requirements must be an array or an object containing requirements')
     references: list[str] = []
     texts: list[str] = []
+    structured_inputs: set[str] = set()
     for item in items:
         reference, text = requirement_parts(item)
         if reference:
             references.append(reference)
+            if isinstance(item, dict):
+                structured_inputs.add(digest(item))
         if text:
             texts.append(text)
-    return sorted(set(references)), ' '.join(texts)
+    return sorted(set(references)), ' '.join(texts), sorted(structured_inputs)
 
 
 def read_work_items(path: Path | None) -> tuple[list[str], list[str]]:
@@ -425,7 +428,12 @@ def main() -> int:
         'permissions': digest(context['permissions']),
     }
     changed = read_changed_files(Path(args.changed_files).resolve())
-    requirements, requirement_text = read_requirements(Path(args.requirements).resolve() if args.requirements else None)
+    requirements, requirement_text, structured_requirements = read_requirements(
+        Path(args.requirements).resolve() if args.requirements else None
+    )
+    requirement_inputs = [requirements]
+    if structured_requirements:
+        requirement_inputs.append(structured_requirements)
     work_items, work_item_paths = read_work_items(Path(args.work_items).resolve() if args.work_items else None)
     work_item_fingerprint = digest(work_items)
     previous = load_object(Path(args.previous_plan).resolve()) if args.previous_plan else None
@@ -574,7 +582,7 @@ def main() -> int:
             context['base_ref'], context['branch'], context.get('pull_request'),
             context_fingerprints['permissions'], context_fingerprints['policy'],
         ],
-        'contract': [context['issue'], context_fingerprints['sources'], requirements],
+        'contract': [context['issue'], context_fingerprints['sources'], *requirement_inputs],
         # Observed changed files are implementation outputs. Keeping them out of this
         # fingerprint prevents a successful edit from invalidating its own stage.
         'domain-guidance': [guidance_requests, profile, work_item_fingerprint],
@@ -631,7 +639,7 @@ def main() -> int:
         'skill': 'revisar-issue',
         'action': 'conditional',
         'reason': 'run only when readiness has a material decision gap',
-        'input_fingerprint': digest([context_fingerprints['sources'], requirements]),
+        'input_fingerprint': digest([context_fingerprints['sources'], *requirement_inputs]),
         'requirements': requirements,
         'paths': [],
         'mode': 'orchestrated-readiness-remediation',

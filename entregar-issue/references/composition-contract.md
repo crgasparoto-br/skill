@@ -23,7 +23,7 @@ Definir um unico `write_owner` por caminho antes da chamada. Skills externas nao
 
 ## Reuso
 
-Para `reuse-candidate`, conferir fonte, hash, fingerprint, identidade, schema e artefato. Antes de herdar o recorte de um plano anterior, o runtime recalcula o `plan_fingerprint` sobre todo o payload estável (exclui apenas o próprio fingerprint e `generated_at`); divergência recusa o plano local, sem provar autenticidade ou execução. Falha na verificação de estágio converte a ação em `run`.
+Para `reuse-candidate`, conferir fonte, hash, fingerprint, identidade, schema e artefato. Antes de herdar o recorte de um plano anterior, o runtime recalcula o `plan_fingerprint` sobre todo o payload estável (exclui apenas o próprio fingerprint e `generated_at`); divergência recusa o plano local, sem provar autenticidade ou execução. Falha na verificação de estágio converte a ação em `run`. O contrato e a prontidão vinculam o JSON canônico dos requisitos estruturados aceitos, sem mudar IDs; ordem dos registros e duplicação literal não alteram esse vínculo. Alterar conteúdo reabre o contrato e descendentes, mesmo com IDs e demais fontes iguais. Referências string mantêm a semântica anterior.
 
 ## Compatibilidade
 

@@ -260,6 +260,51 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual(third["invalidated_stages"], third["execution_order"][contract_index:])
             self.assertIn("dependency-changed:contract", third["stages"]["implementation"]["invalidated_by"])
 
+    def test_requirement_content_invalidates_contract_without_changing_ids(self):
+        with tempfile.TemporaryDirectory() as temp_value:
+            temp = Path(temp_value)
+            context = self.init_context(temp)
+            changed = temp / 'changed.json'
+            changed.write_text(json.dumps(['src/service.py']))
+            requirements = temp / 'requirements.json'
+            a = {'id': 'R1', 'statement': 'Limitar quantidade a 10.'}
+            b = {'id': 'R2', 'statement': 'Registrar contador.'}
+
+            def plan(items, out, previous=None):
+                requirements.write_text(json.dumps({'requirements': items}))
+                args = ['--requirements', str(requirements)]
+                if previous is not None:
+                    args += ['--previous-plan', str(previous)]
+                return self.run_plan(context, changed, temp / out, *args)
+
+            first_path = temp / 'first.json'
+            first = plan([a, b], first_path.name)
+            equivalent = plan([b, {'statement': a['statement'], 'id': 'R1'}, a], 'equivalent.json', first_path)
+            self.assertEqual(equivalent['invalidated_stages'], [])
+            self.assertEqual(equivalent['reusable_stages'], first['execution_order'])
+            self.assertEqual(equivalent['skill_plan'][0]['input_fingerprint'], first['skill_plan'][0]['input_fingerprint'])
+            for items in ([dict(a, statement='Limitar quantidade a 20.'), b],
+                          [a, b, dict(a, statement='Limitar quantidade a 20.')],
+                          [dict(a, acceptance_criteria=['Valor limite 10']), b]):
+                with self.subTest(items=items):
+                    updated = plan(items, 'updated.json', first_path)
+                    for field in ('context_fingerprints', 'controller_revision', 'profile', 'risk_signals'):
+                        self.assertEqual(updated[field], first[field])
+                    self.assertEqual(updated['internal_plan'][0]['requirements'], ['R1', 'R2'])
+                    self.assertEqual(updated['reusable_stages'], ['preflight'])
+                    self.assertEqual(updated['invalidated_stages'], first['execution_order'][1:])
+                    self.assertIn('stage-input-changed', updated['stages']['contract']['invalidated_by'])
+                    self.assertEqual(updated['internal_plan'][0]['action'], 'run')
+                    self.assertNotEqual(updated['skill_plan'][0]['input_fingerprint'], first['skill_plan'][0]['input_fingerprint'])
+            string_path = temp / 'string.json'
+            string_plan = plan(['R1', 'R2'], string_path.name)
+            ignored = plan(['R2', 'R1', {}, None, {'unknown': 'ignored'}], 'ignored.json', string_path)
+            self.assertEqual(ignored['reusable_stages'], string_plan['execution_order'])
+            promoted = plan([a, 'R2'], 'promoted.json', string_path)
+            self.assertEqual(promoted['internal_plan'][0]['requirements'], string_plan['internal_plan'][0]['requirements'])
+            self.assertEqual(promoted['reusable_stages'], ['preflight'])
+            self.assertEqual(promoted['invalidated_stages'], string_plan['execution_order'][1:])
+
     def test_external_domain_requests_are_canonicalized_and_deduplicated(self):
         with tempfile.TemporaryDirectory() as temp_value:
             temp = Path(temp_value)
