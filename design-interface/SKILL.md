@@ -29,7 +29,7 @@ Aplicar somente para efeito percebido ou operado pelo usuario: texto, icone, ord
 3. Nao criar branch, PR, issue, comentario ou entrega no Figma sob `entregar-issue`.
 4. Respeitar `write_owner`: em `guidance`, produzir restricoes antes da escrita; em `internal-verification`, operar em leitura e retornar findings; editar somente em `implementation` quando o recorte tiver sido atribuido exclusivamente a esta Skill.
 5. Implementar e verificar antes do freeze; auditar sobre SHA congelado. Se editar codigo executavel, devolver `controller_hints` com `code_growth_recheck=true` e `resume_from=hygiene`; o saneamento final continua pertencendo a `entregar-issue`.
-6. Harness mockado comprova somente renderizacao; integracao real exige evidencia propria.
+6. Harness mockado comprova apenas o que executou; integracao real exige evidencia propria.
 
 ## Implementar
 
@@ -40,6 +40,7 @@ Aplicar somente para efeito percebido ou operado pelo usuario: texto, icone, ord
    - Na entrega existente, registrar fonte consultada, lacuna especifica, direcao ou decisao sem tema, justificativa breve, elementos locais preservados e condicao de aprovacao dos componentes observados. Nunca inferir aprovacao a partir da ausencia de documentacao.
    - Conferir estados de repouso, hover, foco, ativo e desabilitado nas superficies afetadas, inclusive modais e menus, conforme os componentes e tokens da propria solucao.
 2. Antes de escrita material, registrar no plano existente a superficie, hierarquia, acao primaria, densidade e estrategia responsiva conforme `references/screen-patterns.md`. Selecionar estados conforme papel e risco em `references/interface-standards.md`.
+   - Em alteracao visual de fluxo existente, delimitar profundidade e baseline no mesmo plano, conforme a [preservacao funcional](references/visual-audit.md#preservação-funcional) antes de editar.
 3. Reutilizar componentes existentes e alterar o menor conjunto coeso.
 4. Tratar loading, vazio, erro, sucesso, indisponibilidade, permissao, teclado, foco, contraste e overflow quando aplicaveis.
 5. Atualizar Storybook, ajuda e documentacao afetados.
