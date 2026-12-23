@@ -152,7 +152,7 @@ Em um ramo onde determinada fonte nao e necessaria, provar por contador/spy/trac
 
 ## Fidelidade do benchmark ao caminho produtivo
 
-Quando houver benchmark, baseline/candidato ou alegacao de "mesmo caminho produtivo", exigir `benchmark-path-fidelity` e `PERF-BENCH-PATH-001`.
+Exigir `benchmark-path-fidelity` e `PERF-BENCH-PATH-001` para benchmark, caminho produtivo explicito ou comparacao com metrica de desempenho. Mencoes isoladas a baseline de codigo ou candidato visual nao acionam este controle.
 
 O bloco `benchmark` deve usar um dos modos:
 
