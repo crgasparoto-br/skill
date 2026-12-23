@@ -402,6 +402,48 @@ def _validate_report_consistency(report: dict[str, Any], schema: dict[str, Any])
     case_ids = [record["case_id"] for record in records]
     if len(case_ids) != len(set(case_ids)):
         errors.append("relatório contém case_id duplicado")
+    record_ids = set(case_ids)
+    case_inputs: set[str] = set()
+    result_inputs: dict[str, Any] = {}
+    for entry in report["inputs"]:
+        case_id = entry.get("case_id")
+        if not isinstance(case_id, str) or case_id not in record_ids:
+            errors.append("input sem case_id válido no relatório")
+            continue
+        has_case = "case_sha256" in entry
+        has_result = "result_sha256" in entry
+        if has_case == has_result:
+            errors.append(f"input ambíguo ou sem digest: {case_id}")
+            continue
+        digest = entry["case_sha256"] if has_case else entry["result_sha256"]
+        if (has_case or digest is not None) and (
+            not isinstance(digest, str) or len(digest) != 64
+            or any(char not in "0123456789abcdef" for char in digest)
+        ):
+            errors.append(f"digest inválido no input: {case_id}")
+        if has_case:
+            if case_id in case_inputs:
+                errors.append(f"input de caso duplicado: {case_id}")
+            case_inputs.add(case_id)
+        else:
+            if case_id in result_inputs:
+                errors.append(f"input de resultado duplicado: {case_id}")
+            result_inputs[case_id] = digest
+    if case_inputs != record_ids:
+        errors.append("inputs de casos não correspondem aos registros do relatório")
+    mode = report["mode"]
+    expected_results = set() if mode == "validate-only" else record_ids
+    if set(result_inputs) != expected_results:
+        errors.append("inputs de resultados não correspondem ao modo e aos registros")
+    for record in records:
+        case_id = record["case_id"]
+        status = record["status"]
+        if mode == "validate-only" and status != "NOT_RUN":
+            errors.append(f"validate-only exige NOT_RUN: {case_id}")
+        if mode == "provider" and status in {"PASS", "FAIL"}:
+            errors.append(f"provider não pode aprovar ou reprovar caso: {case_id}")
+        if status in {"PASS", "FAIL"} and result_inputs.get(case_id) is None:
+            errors.append(f"caso avaliado sem digest de resultado: {case_id}")
     return errors
 
 
