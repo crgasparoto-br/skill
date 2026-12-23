@@ -8,6 +8,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -31,8 +32,7 @@ binder = load("bind_grounding_execution")
 indexer = load("build_test_candidate_index")
 
 
-@pytest.fixture
-def execution(tmp_path):
+def build_execution(tmp_path: Path):
     root, out = tmp_path / "repo", tmp_path / "out"
     (root / "tests").mkdir(parents=True)
     out.mkdir()
@@ -66,9 +66,88 @@ def execution(tmp_path):
     return root, out, report, bindings, index
 
 
+class ExecutionInputs(NamedTuple):
+    source: bytes
+    facts: bytes
+    log: bytes
+    junit: bytes
+    report: bytes
+    bindings: bytes
+    index: bytes
+
+
+def capture_execution_inputs(tmp_path: Path) -> ExecutionInputs:
+    # This is the same synthetic HEAD and the same subprocess evidence, not a new run.
+    root, out, report, bindings, index = build_execution(tmp_path)
+    return ExecutionInputs(
+        (root / TEST_PATH).read_bytes(),
+        (out / "test-execution-facts.json").read_bytes(),
+        (out / "pytest-exact-head.log").read_bytes(),
+        (out / "pytest-exact-head.xml").read_bytes(),
+        json.dumps(report).encode(),
+        json.dumps(bindings).encode(),
+        json.dumps(index).encode(),
+    )
+
+
+def materialize_execution(sample: ExecutionInputs, tmp_path: Path):
+    root, out = tmp_path / "repo", tmp_path / "out"
+    source = root / TEST_PATH
+    source.parent.mkdir(parents=True)
+    out.mkdir()
+    source.write_bytes(sample.source)
+    (out / "test-execution-facts.json").write_bytes(sample.facts)
+    (out / "pytest-exact-head.log").write_bytes(sample.log)
+    (out / "pytest-exact-head.xml").write_bytes(sample.junit)
+    return root, out, json.loads(sample.report), json.loads(sample.bindings), json.loads(sample.index)
+
+
+@pytest.fixture
+def execution(tmp_path):
+    return build_execution(tmp_path)
+
+
+@pytest.fixture(scope="module")
+def execution_inputs(tmp_path_factory: pytest.TempPathFactory) -> ExecutionInputs:
+    return capture_execution_inputs(tmp_path_factory.mktemp("grounding-execution-inputs"))
+
+
+@pytest.fixture
+def matrix_execution(execution_inputs, tmp_path):
+    return materialize_execution(execution_inputs, tmp_path)
+
+
 def bind(execution):
     root, out, report, bindings, index = execution
     return binder.bind_grounding_execution(root, out, report, bindings, HEAD, index)
+
+
+def test_matrix_execution_isolates_raw_evidence_and_nested_state(execution_inputs, tmp_path):
+    first = materialize_execution(execution_inputs, tmp_path / "first")
+    sibling = materialize_execution(execution_inputs, tmp_path / "sibling")
+    root, out, report, bindings, index = first
+    for path in (root / TEST_PATH, out / "test-execution-facts.json",
+                 out / "pytest-exact-head.log", out / "pytest-exact-head.xml"):
+        path.write_bytes(b"deliberate mutation")
+    report["test_decisions"][0]["verification"]["reason"] = "changed"
+    bindings[TEST_PATH][0]["test_case_id"] = "changed"
+    index["tests"][0]["status"] = "changed"
+
+    late = materialize_execution(execution_inputs, tmp_path / "late")
+    assert len({case[0] for case in (first, sibling, late)}) == 3
+    assert len({case[1] for case in (first, sibling, late)}) == 3
+    for case in (sibling, late):
+        root, out, report, bindings, index = case
+        assert (root / TEST_PATH).read_bytes() == execution_inputs.source
+        assert (out / "test-execution-facts.json").read_bytes() == execution_inputs.facts
+        assert (out / "pytest-exact-head.log").read_bytes() == execution_inputs.log
+        assert (out / "pytest-exact-head.xml").read_bytes() == execution_inputs.junit
+        assert report == json.loads(execution_inputs.report)
+        assert bindings == json.loads(execution_inputs.bindings)
+        assert index == json.loads(execution_inputs.index)
+        bound = bind(case)["test_decisions"][0]["verification"]
+        assert bound["status"] == "passed"
+        assert bound["reached_tests"] == sorted([CASE, PARAM_CASE])
 
 
 def test_binds_only_reviewed_execution_fields_from_real_pytest(execution, monkeypatch):
@@ -97,7 +176,8 @@ def test_binds_only_reviewed_execution_fields_from_real_pytest(execution, monkey
 
 
 @pytest.mark.parametrize("mutation", ["absent", "skipped", "mismatched", "duplicate", "log-missing", "log-duplicate", "junit-failed"])
-def test_grounding_binding_rejects_unreached_skipped_and_mismatched_cases(execution, mutation):
+def test_grounding_binding_rejects_unreached_skipped_and_mismatched_cases(matrix_execution, mutation):
+    execution = matrix_execution
     root, out, _, bindings, index = execution
     entry = bindings[TEST_PATH][0]
     if mutation in {"absent", "skipped"}:
@@ -128,7 +208,8 @@ def test_grounding_binding_rejects_unreached_skipped_and_mismatched_cases(execut
 
 
 @pytest.mark.parametrize("mutation", ["stale-facts", "stale-index", "log", "junit", "exit", "unknown", "command", "symlink"])
-def test_grounding_binding_rejects_tampered_or_stale_execution(execution, mutation, tmp_path):
+def test_grounding_binding_rejects_tampered_or_stale_execution(matrix_execution, mutation, tmp_path):
+    execution = matrix_execution
     root, out, _, _, index = execution
     facts_path = out / "test-execution-facts.json"
     facts = json.loads(facts_path.read_text())
@@ -199,7 +280,8 @@ def test_renamed_test_cannot_reuse_execution_of_old_path(execution):
 
 
 @pytest.mark.parametrize("mutation", ["missing", "hash", "symlink", "parent-symlink", "traversal", "alias"])
-def test_execution_proofs_are_published_only_from_verified_paths(execution, mutation, tmp_path):
+def test_execution_proofs_are_published_only_from_verified_paths(matrix_execution, mutation, tmp_path):
+    execution = matrix_execution
     root, out, _, _, _ = execution
     report = bind(execution)
     proof = report["test_decisions"][0]["verification"]
