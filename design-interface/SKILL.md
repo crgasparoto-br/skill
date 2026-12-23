@@ -20,7 +20,7 @@ Quando composta, ler `references/delivery-contract.md`. Carregar `interface-stan
 
 ## Aplicabilidade
 
-Aplicar somente para efeito percebido ou operado pelo usuario: texto, icone, ordem, layout, dimensao, estado, interacao, permissao visivel, responsividade ou navegacao. Mudanca interna sem efeito visivel e `not-applicable`.
+Aplicar somente para efeito percebido ou operado pelo usuario: texto, icone, ordem, layout, dimensao, estado, interacao, permissao visivel, responsividade ou navegacao. Mudanca interna sem efeito visivel e `not-applicable` ao gate de produto. Mudanca normativa do catalogo segue a [rota de prova documental](references/visual-audit.md#escopo-da-prova).
 
 ## Composicao
 
