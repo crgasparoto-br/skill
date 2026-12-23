@@ -309,6 +309,33 @@ jobs:
         payload = self.report()
         self.assertEqual([row["kind"] for row in payload["workflows"]], ["direct", "indirect"])
 
+    def test_repository_ci_wrapper_is_inventoried_without_junit(self):
+        root = SCRIPTS.parents[1]
+        workflow = ".github/workflows/validate.yml"
+        rows = [row for row in baseline.workflow_inventory(root, None) if row["workflow"] == workflow]
+        step = [row for row in rows if row["job"] == "validate" and row["step"] == "Run skill tests"]
+        self.assertEqual(len(step), 1)
+        self.assertEqual((step[0]["kind"], step[0]["runner"]), ("indirect", "repository-pytest-runner"))
+        self.assertEqual(step[0]["command"], "python scripts/run_tests_ci.py --root . --workers 4 --require-clean")
+        self.assertFalse(step[0]["junit_configured"])
+
+        for command in ("python scripts/run_tests_ci.py", "python3 ./scripts/run_tests_ci.py --serial"):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    baseline.pytest_invocations(command), ("indirect", "repository-pytest-runner"),
+                )
+        for command in (
+            "python scripts/run_tests_ci.py --help",
+            "python3 ./scripts/run_tests_ci.py -h",
+            "cat scripts/run_tests_ci.py",
+            "echo python scripts/run_tests_ci.py --root .",
+            "# python scripts/run_tests_ci.py --root .",
+            "python -c \"open('scripts/run_tests_ci.py').read()\"",
+            "python entregar-issue/scripts/test_path_discovery.py",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(baseline.pytest_invocations(command))
+
     def test_mcp_suite_without_workflow_step_is_unknown(self):
         payload = self.report()
         self.assertEqual(payload["mcp_suite"]["status"], "UNKNOWN")

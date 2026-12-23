@@ -607,6 +607,14 @@ def validate_facts(facts: dict[str, Any], identity: dict[str, Any], junit_digest
 def pytest_invocations(run: str) -> tuple[str, str] | None:
     if re.search(r"(?:^|[\s;&|'\"=])pytest(?:\s|$|['\"])", run) or re.search(r"-m\s+pytest(?:\s|$|['\"])", run):
         return "direct", "pytest"
+    # O wrapper oficial roda pytest internamente. Reconhecer apenas a chamada
+    # simples evita contar comentários, inspeção do script ou pedido de ajuda.
+    wrapper = re.fullmatch(
+        r"python3?[ \t]+(?:\./)?scripts/run_tests_ci\.py(?P<args>(?:[ \t]+[\w./-]+)*)",
+        run.strip(),
+    )
+    if wrapper and not {"-h", "--help"} & set(wrapper.group("args").split()):
+        return "indirect", "repository-pytest-runner"
     for script, runner in INDIRECT_RUNNERS.items():
         # O script precisa ser o alvo do `python`, não um caminho lido por `-c` ou citado em
         # argumento: ler IMAGE/TEST_COMMAND não executa a suíte e não é invocação indireta.
