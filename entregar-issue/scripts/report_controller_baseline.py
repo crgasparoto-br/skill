@@ -70,6 +70,7 @@ INDIRECT_RUNNERS = {
 # Argumentos que mudam o modo do coletor: `run_main_evidence_tests.py --verify` só lê recibos e
 # não executa pytest, então o passo não pode ser somado à suíte.
 INDIRECT_VERIFY_ONLY = {"run_main_evidence_tests.py": {"--verify"}}
+REPOSITORY_PYTEST_RUNNER = "repository-pytest-runner"
 FLOW_KINDS = {
     "plan", "check", "suite", "publish", "wait", "reuse", "retry", "resume", "escalate",
     "collect", "limit", "re-read", "re-query", "plan-deviation", "routing-failure", "recurrence",
@@ -605,6 +606,17 @@ def validate_facts(facts: dict[str, Any], identity: dict[str, Any], junit_digest
 
 
 def pytest_invocations(run: str) -> tuple[str, str] | None:
+    # O wrapper possui só estas opções de execução e não aceita JUnit.
+    # Tratar o alvo primeiro: uma raiz chamada "pytest" é argumento, não comando.
+    command = run.strip()
+    wrapper = re.match(r"python3?[ \t]+(?:\./)?scripts/run_tests_ci\.py(?=[ \t]|$)", command)
+    if wrapper:
+        options = re.fullmatch(
+            r"(?:[ \t]+(?:--root[ \t]+[\w./][\w./-]*|--workers[ \t]+[+-]?[0-9]+"
+            r"|--require-clean|--serial))*",
+            command[wrapper.end():],
+        )
+        return ("indirect", REPOSITORY_PYTEST_RUNNER) if options else None
     if re.search(r"(?:^|[\s;&|'\"=])pytest(?:\s|$|['\"])", run) or re.search(r"-m\s+pytest(?:\s|$|['\"])", run):
         return "direct", "pytest"
     for script, runner in INDIRECT_RUNNERS.items():
@@ -725,7 +737,9 @@ def step_inventory(workflow: str, job_id: str, steps: list[Any], purpose: dict[s
             "workflow": workflow, "kind": invocation[0], "runner": invocation[1],
             "job": job_id, "step": step.get("name") or f"step-{index + 1}",
             "triggers": trigger_names, "command": " ".join(run.split()),
-            "junit_configured": any(option in run for option in JUNIT_OPTIONS) or invocation[1] == "measured-suite",
+            "junit_configured": invocation[1] != REPOSITORY_PYTEST_RUNNER and (
+                any(option in run for option in JUNIT_OPTIONS) or invocation[1] == "measured-suite"
+            ),
             "purpose": purpose.get("purpose") if purpose else "UNKNOWN",
             "ownership": purpose.get("ownership") if purpose else "UNKNOWN",
         })
@@ -748,7 +762,7 @@ def declared_test_commands(workflow: str, job_id: str, job: dict[str, Any], purp
             "workflow": workflow, "kind": invocation[0], "runner": invocation[1],
             "job": job_id, "step": f"with.{key}", "triggers": trigger_names,
             "command": " ".join(value.split()),
-            "junit_configured": any(option in value for option in JUNIT_OPTIONS),
+            "junit_configured": invocation[1] != REPOSITORY_PYTEST_RUNNER and any(option in value for option in JUNIT_OPTIONS),
             "purpose": purpose.get("purpose") if purpose else "UNKNOWN",
             "ownership": purpose.get("ownership") if purpose else "UNKNOWN",
         })
