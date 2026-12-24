@@ -149,6 +149,26 @@ def test_allowance_that_covers_a_file_passes(tmp_path: Path) -> None:
     assert validate_context_budget(root) == []
 
 
+def test_bytes_allowance_does_not_waive_the_line_default(tmp_path: Path) -> None:
+    root = build_root(
+        tmp_path,
+        allowances={"alpha/SKILL.md": {"max_bytes": 201, "reason": "dívida de bytes"}},
+    )
+    write_file(root / "alpha" / "SKILL.md", padded(201, 81))
+    errors = validate_context_budget(root)
+    assert any("alpha/SKILL.md" in error and "max_line_chars=81" in error for error in errors), errors
+
+
+def test_line_allowance_does_not_waive_the_bytes_default(tmp_path: Path) -> None:
+    root = build_root(
+        tmp_path,
+        allowances={"alpha/SKILL.md": {"max_line_chars": 81, "reason": "dívida de linha"}},
+    )
+    write_file(root / "alpha" / "SKILL.md", padded(201, 81))
+    errors = validate_context_budget(root)
+    assert any("alpha/SKILL.md" in error and "max_bytes=201" in error for error in errors), errors
+
+
 def test_allowance_for_a_compliant_file_blocks(tmp_path: Path) -> None:
     root = build_root(
         tmp_path,

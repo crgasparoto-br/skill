@@ -6,6 +6,8 @@ Ler quando for construir ou reabrir o fechamento de requisitos, incluindo flags,
 
 ## Índice
 
+
+- [Procedimento por fase](#procedimento-por-fase)
 - [Objetivo](#objetivo)
 - [Artefato obrigatório](#artefato-obrigatório)
 - [Flags de fechamento](#flags-de-fechamento)
@@ -167,3 +169,13 @@ Todos começam como `pending`. `not-applicable` só é válido com justificativa
 ## Fechamento de entrada nao confiavel
 
 Quando o contrato ou o diff envolver entrada nao confiavel ou parser, preencher `risk_profile.input_parser_contract` e comprovar F34 conforme [input-parser-gate.md](input-parser-gate.md). O fechamento deve atomizar representacao bruta, ordem de validacao, modos aceitos, campos consumidos, posicionamentos estruturais, codigo de erro e ausencia de efeitos; “arquivo invalido” ou “parser suporta XML/SGML” nao sao requisitos atomicos suficientes.
+
+## Procedimento por fase
+
+**Readiness e contrato**
+
+4. Produzir `requirement-closure.json` com prova esperada para cada requisito antes de editar e validar que nenhum candidato extraido das fontes canonicas desapareceu do fechamento. Preservar em cada obrigacao `source_id`, `source_sha256`, `source_line`, `source_text` e `flags` exatamente como no snapshot; chave/candidate count sem o texto canonico nao e fechamento valido. Tratar todo item de lista Markdown sob secoes normativas como `Escopo/Scope`, `Requisitos/Requirements`, `Criterios de aceite/Acceptance criteria` e `Invariantes/Invariants` como candidato obrigatorio mesmo quando o verbo inicial nao estiver no vocabulario heuristico; excluir explicitamente secoes `Fora de escopo/Out of scope` e `Referencias/References`. O controle deve possuir teste transferivel que prove captura de verbos antes desconhecidos e falha de cobertura quando um item normativo for removido da closure.
+
+**Implementacao interna**
+
+4. Fechar cada requisito com arquivos, comportamento, teste positivo, `risk_surfaces`, controle negativo primario por superficie, casos irmaos discriminantes e regressao e registrar tudo em `requirement-attack-matrix.json`. Para requisito com varias obrigacoes, preencher `obligation_control_map` cobrindo todas as obrigacoes com controles primarios distintos; para clausula que enumera cobertura de testes, preencher `test_coverage_contract` sem omitir nenhum caso e ligar cada caso a um controle `test` distinto. Para requisito estrutural, executar tambem o gate de `references/structural-invariant-gate.md`; resultado publico correto nao substitui a prova da forma de implementacao exigida.

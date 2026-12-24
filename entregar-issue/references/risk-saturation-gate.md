@@ -6,6 +6,8 @@ Consultar antes do freeze, ao validar familias materiais, superficies adversaria
 
 ## Indice
 
+
+- [Procedimento por fase](#procedimento-por-fase)
 - [Objetivo](#objetivo)
 - [Familias canonicas](#familias-canonicas)
 - [Precisao da inferencia](#precisao-da-inferencia)
@@ -96,3 +98,10 @@ Se houver rejeicao independente anterior, o caller deve passar `--audit-escape-c
 ## Fontes nao circulares de materialidade
 
 A aplicabilidade final e a uniao minima de: obrigacoes canonicas preservadas na `requirement-closure`, familias/superficies da matriz, controles herdados ativos e `documentation_consistency.status=passed`. Nao permitir que uma regeneracao da matriz reduza essa uniao. Apos rejeicao independente, `not-applicable` em controle herdado exige prova exact-head e e invalido enquanto a fonte canonica ainda exigir a familia; use `superseded` quando o mecanismo de controle mudou.
+
+## Procedimento por fase
+
+**Readiness e contrato**
+
+6. Inicializar `requirement-attack-matrix.json`; consultar `audit-escape-pattern-catalog.json` e ativar padroes anteriores cujos sinais aparecam no contrato atual, carregando `required_attack_dimensions` como piso de cobertura e ampliando-o quando a arquitetura atual expuser novas superficies. Nao aceitar a matriz como autoridade sobre a propria aplicabilidade: rederivar familias/superficies de `source_texts`, inclusive `idempotency:duplicate-processing` para retry/callback/replay/reprocessamento, `authorization:session-target-binding` quando o alvo vem da sessao autenticada, `public-boundary:request-target-override` quando body/request nao pode escolher o alvo, `tenant-isolation:tenant-scope-isolation` quando tenant/perfil/organizacao/workspace deve permanecer isolado, segregado ou sem vazamento, `structural-contract:canonical-source-consistency` para catalogo/definicao canonica compartilhada,
+    `structural-contract:specified-test-matrix` quando a fonte enumera casos que os testes devem cobrir, `structural-contract:semantic-identity-propagation` quando o contrato contiver dois ou mais campos de identidade vizinhos e `structural-contract:relational-semantic-integrity` quando houver fonte unica/canonica, proibicao de mistura/conversao implicita ou uma dimensao material repetida em registros ligados. `authorization` nao satisfaz nem substitui `tenant-isolation`: quando ambas forem exigidas pela mesma clausula, manter as duas familias e controles discriminantes separados. Inferir `concurrency-atomicity` apenas de sinais concretos de concorrencia/serializacao/lock; a flag ampla `atomicity` ou a palavra `canônico` nao bastam. Nao inferir reporting temporal de palavras soltas como `complete/completa`: exigir contexto de cobertura, disponibilidade, janela, retencao ou relatorio.

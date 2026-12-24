@@ -32,3 +32,9 @@ Novo finding nao substitui controles antigos. Corrigir A-003 nao permite deixar 
 ## Aposentadoria contra o contrato canonico
 
 `retired_controls.disposition=not-applicable` nao e uma forma de reduzir saturacao. Antes de aceitar a aposentadoria, rederivar `risk_family` e superficie a partir da `requirement-closure` canonica. Se a familia/superficie do controle anterior continuar exigida, bloquear `not-applicable`; manter o controle ativo ou usar `superseded` com substituto ativo, passed e executado no SHA atual.
+
+## Procedimento por fase
+
+**Remediacao eficiente**
+
+10. Reexecutar cumulativamente no novo SHA todos os controles herdados ainda aplicaveis de auditorias anteriores, nao apenas os findings da ultima auditoria. Um controle nao pode ser aposentado como `not-applicable` enquanto a `requirement-closure` canonica ainda exigir sua `risk_family`/superficie; nesse caso somente `superseded` por controle ativo equivalente pode remover o ID anterior. Comparar obrigatoriamente com o `inherited-controls.json` do handoff anterior: cada ID anterior deve continuar ativo ou receber em `retired_controls` uma disposicao explicita `superseded|not-applicable` com evidencia exact-head; `superseded` exige substituto ativo. Preservar tambem todos os `source_audits`. Registrar `subject_sha`, procedimento, esperado, observado e hash da evidencia; nao promover controle por inferencia de CI/diff.

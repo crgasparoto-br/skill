@@ -6,6 +6,8 @@ Ler ao fechar uma rejeicao independente ou ao diagnosticar o envelope de uma rej
 
 ## Índice
 
+
+- [Procedimento por fase](#procedimento-por-fase)
 - [Objetivo](#objetivo)
 - [Aplicabilidade](#aplicabilidade)
 - [Fechamento da classe, nao do sintoma](#fechamento-da-classe-nao-do-sintoma)
@@ -201,3 +203,9 @@ Exigir evidencia no SHA final para caso literal e casos irmaos. `status=passed` 
 ## Regra de reenvio
 
 Nao congelar nem encaminhar para nova auditoria independente enquanto qualquer escape estiver `open`, `failed`, `not-run`, sem `required_attack_dimensions` suficientes ou com uma dimensao obrigatoria nao coberta no novo SHA. Depois do fechamento, executar novamente o gate adversarial interno completo afetado. A auditoria independente seguinte deve confirmar a defesa, nao ser a primeira a executar uma nova superficie da mesma classe.
+
+## Procedimento por fase
+
+**Remediacao eficiente**
+
+9. Produzir `audit-escape-closure.json` cumulativo para cada escape e exigir `status=passed` mais `required_attack_dimensions` cobertas no novo SHA; preservar todos os `escape_id` do fechamento anterior e bloquear qualquer remocao silenciosa; incorporar cada `escape_class`, suas superficies/dimensoes obrigatorias em `audit-escape-pattern-catalog.json` e seus controles em `inherited-controls.json` antes de novo freeze/handoff.
