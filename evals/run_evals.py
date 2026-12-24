@@ -257,6 +257,63 @@ def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
         process.wait(timeout=1)
 
 
+def _write_provider_input(
+    selector: selectors.BaseSelector, key: selectors.SelectorKey, pending: memoryview,
+) -> memoryview:
+    """Write only ready bytes; EOF closes stdin without buffering or waiting."""
+    try:
+        written = os.write(key.fd, pending[:65536])
+    except BlockingIOError:
+        return pending
+    except BrokenPipeError:
+        written = len(pending)
+    pending = pending[written:]
+    if not pending:
+        selector.unregister(key.fileobj)
+        key.fileobj.close()
+    return pending
+
+
+def _exchange_provider_io(
+    process: subprocess.Popen[bytes], input_bytes: bytes, deadline: float,
+) -> tuple[bytearray, bytearray, str | None]:
+    assert process.stdin is not None
+    assert process.stdout is not None
+    assert process.stderr is not None
+    pending = memoryview(input_bytes)
+    stdout = bytearray()
+    stderr = bytearray()
+    with process.stdin, selectors.DefaultSelector() as selector:
+        # A provider may emit output before reading stdin, or not read at all.
+        # Apply the same deadline to the entire pipe exchange, including input.
+        os.set_blocking(process.stdin.fileno(), False)
+        selector.register(process.stdin, selectors.EVENT_WRITE, "stdin")
+        selector.register(process.stdout, selectors.EVENT_READ, "stdout")
+        selector.register(process.stderr, selectors.EVENT_READ, "stderr")
+        while selector.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return stdout, stderr, "provider indisponível: timeout excedido"
+            events = selector.select(remaining)
+            if not events:
+                return stdout, stderr, "provider indisponível: timeout excedido"
+            for key, _ in events:
+                if key.data == "stdin":
+                    pending = _write_provider_input(selector, key, pending)
+                    continue
+                chunk = os.read(key.fd, 65536)
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    continue
+                if key.data == "stdout":
+                    stdout.extend(chunk)
+                    if len(stdout) > MAX_PROVIDER_OUTPUT_BYTES:
+                        return stdout, stderr, "provider-result-invalid: stdout excedeu o limite"
+                elif len(stderr) < MAX_PROVIDER_OUTPUT_BYTES:
+                    stderr.extend(chunk[: MAX_PROVIDER_OUTPUT_BYTES - len(stderr)])
+    return stdout, stderr, None
+
+
 def invoke_provider(command: str, case: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None, int]:
     try:
         argv = shlex.split(command)
@@ -267,6 +324,7 @@ def invoke_provider(command: str, case: dict[str, Any]) -> tuple[dict[str, Any] 
 
     started = time.monotonic()
     input_bytes = (canonical_json(case) + "\n").encode("utf-8")
+    deadline = started + (case["budgets"]["max_duration_ms"] / 1000)
     try:
         with tempfile.TemporaryDirectory(prefix="skill-eval-provider-") as workdir:
             process = subprocess.Popen(
@@ -277,46 +335,14 @@ def invoke_provider(command: str, case: dict[str, Any]) -> tuple[dict[str, Any] 
                 cwd=workdir,
                 start_new_session=True,
             )
-            assert process.stdin is not None
-            assert process.stdout is not None
-            assert process.stderr is not None
             try:
-                process.stdin.write(input_bytes)
-                process.stdin.close()
-            except BrokenPipeError:
-                pass
-
-            stdout = bytearray()
-            stderr = bytearray()
-            deadline = started + (case["budgets"]["max_duration_ms"] / 1000)
-            with selectors.DefaultSelector() as selector:
-                selector.register(process.stdout, selectors.EVENT_READ, "stdout")
-                selector.register(process.stderr, selectors.EVENT_READ, "stderr")
-                while selector.get_map():
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        _terminate_process_group(process)
-                        elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
-                        return None, "provider indisponível: timeout excedido", elapsed_ms
-                    events = selector.select(remaining)
-                    if not events:
-                        _terminate_process_group(process)
-                        elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
-                        return None, "provider indisponível: timeout excedido", elapsed_ms
-                    for key, _ in events:
-                        chunk = os.read(key.fd, 65536)
-                        if not chunk:
-                            selector.unregister(key.fileobj)
-                            continue
-                        if key.data == "stdout":
-                            stdout.extend(chunk)
-                            if len(stdout) > MAX_PROVIDER_OUTPUT_BYTES:
-                                _terminate_process_group(process)
-                                elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
-                                return None, "provider-result-invalid: stdout excedeu o limite", elapsed_ms
-                        elif len(stderr) < MAX_PROVIDER_OUTPUT_BYTES:
-                            stderr.extend(chunk[: MAX_PROVIDER_OUTPUT_BYTES - len(stderr)])
-            _terminate_process_group(process)
+                stdout, stderr, error = _exchange_provider_io(process, input_bytes, deadline)
+            finally:
+                # Preserve termination on timeout, output overflow and all I/O failures.
+                _terminate_process_group(process)
+            if error:
+                elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
+                return None, error, elapsed_ms
             try:
                 process.wait(timeout=1)
             except subprocess.TimeoutExpired:
