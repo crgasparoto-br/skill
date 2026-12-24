@@ -1,0 +1,456 @@
+"""Real Chrome behavior of the public synthetic design-interface component.
+
+This is one pytest case in the existing suite, not a consumer homologation.
+No dependency installation, external navigation, privileged browser or sandbox override.
+The confirmation harness is synthetic, not an application API or persistence.
+Computed CSS is not pixel analysis or an accessibility-tree audit. This does not
+establish OS-level network, filesystem or credential isolation.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import http.client
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+FIXTURE = Path(__file__).parent / "fixtures" / "operational-submit.html"
+FIXTURE_SHA256 = "d9628488a69f2a430875b3a6edc4dda4cf28a8d64199e462668dc2d041102412"
+TAB, ENTER, SPACE = "\ue004", "\ue007", "\ue00d"
+ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf"
+SNAPSHOT = """
+const box = id => {
+  const e = document.getElementById(id), r = e.getBoundingClientRect();
+  return [r.x, r.y, r.width, r.height];
+};
+const submit = document.getElementById('submit');
+const status = document.getElementById('status');
+const style = getComputedStyle(submit);
+const background = getComputedStyle(document.getElementById('component')).backgroundColor;
+return {
+  viewport: [innerWidth, innerHeight],
+  scrollWidth: document.documentElement.scrollWidth,
+  reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+  variant: document.documentElement.dataset.negative,
+  focus: document.activeElement.id,
+  entered: document.getElementById('description').value === 'registro ficticio',
+  inputFocusVisible: document.getElementById('description').matches(':focus-visible'),
+  visibleFocus: submit.matches(':focus-visible'),
+  outline: [style.outlineStyle, parseFloat(style.outlineWidth), style.outlineColor,
+            parseFloat(style.outlineOffset)],
+  colors: [style.color, style.backgroundColor, getComputedStyle(status).color,
+           getComputedStyle(status).backgroundColor, background],
+  duration: style.transitionDuration,
+  boxes: ['component', 'description', 'submit', 'status'].map(box),
+  pending: submit.getAttribute('aria-disabled'),
+  counts: document.getElementById('result').textContent,
+  status: status.textContent,
+};
+"""
+
+
+class BrowserProtocolError(RuntimeError):
+    """The real browser transport or capability is unavailable."""
+
+
+class Driver:
+    def __init__(self, port: int) -> None:
+        self.port = port
+        self.session = ""
+
+    def request(self, method: str, route: str, body: Any = None) -> Any:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            payload = None if body is None else json.dumps(body)
+            connection.request(method, route, payload, {"Content-Type": "application/json"})
+            response = connection.getresponse()
+            value = json.loads(response.read())["value"]
+            if response.status != 200:
+                raise BrowserProtocolError("WebDriver command rejected")
+            return value
+        except (OSError, ValueError, KeyError, http.client.HTTPException) as exc:
+            raise BrowserProtocolError("WebDriver transport unavailable") from exc
+        finally:
+            connection.close()
+
+    def call(self, method: str, suffix: str, body: Any = None) -> Any:
+        return self.request(method, f"/session/{self.session}{suffix}", body)
+
+    def cdp(self, command: str, parameters: dict[str, Any]) -> None:
+        self.call("POST", "/goog/cdp/execute", {"cmd": command, "params": parameters})
+
+    def keys(self, *keys: str) -> None:
+        actions = [
+            {"type": event, "value": key}
+            for key in keys
+            for event in ("keyDown", "keyUp")
+        ]
+        self.call("POST", "/actions", {"actions": [{"type": "key", "id": "keyboard", "actions": actions}]})
+
+    def click_confirmation(self) -> None:
+        element = self.call("POST", "/element", {"using": "css selector", "value": "#confirm"})
+        self.call("POST", f"/element/{element[ELEMENT_KEY]}/click", {})
+
+    def snapshot(self) -> dict[str, Any]:
+        return self.call("POST", "/execute/sync", {"script": SNAPSHOT, "args": []})
+
+
+def available_binaries() -> tuple[str, str] | None:
+    chrome = shutil.which("google-chrome") or shutil.which("google-chrome-stable")
+    driver = shutil.which("chromedriver")
+    if not driver and os.environ.get("CHROMEWEBDRIVER"):
+        driver = shutil.which(str(Path(os.environ["CHROMEWEBDRIVER"]) / "chromedriver"))
+    if not chrome or not driver or os.name != "posix":
+        return None
+    return chrome, driver
+
+
+def local_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+def wait_for_driver(driver: Driver, process: subprocess.Popen) -> None:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and process.poll() is None:
+        try:
+            if driver.request("GET", "/status")["ready"]:
+                return
+        except BrowserProtocolError:
+            pass
+        time.sleep(0.1)
+    raise BrowserProtocolError("ChromeDriver did not start")
+
+
+def signal_driver_group(pgid: int, sig: int) -> bool:
+    try:
+        os.killpg(pgid, sig)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def reap_driver(process: subprocess.Popen) -> None:
+    try:
+        process.wait(timeout=3)
+    except subprocess.TimeoutExpired as exc:
+        raise BrowserProtocolError("ChromeDriver leader did not exit during cleanup") from exc
+
+
+def wait_for_group_exit(process: subprocess.Popen) -> bool:
+    deadline = time.monotonic() + 3
+    while True:
+        process.poll()  # Reap the leader; its exit alone does not prove group exit.
+        if not signal_driver_group(process.pid, 0):
+            reap_driver(process)
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
+def cleanup_driver(process: subprocess.Popen) -> None:
+    # Popen created this process group with start_new_session=True. Do not
+    # enumerate/signal unrelated processes. This is best-effort group cleanup:
+    # escaped descendants and reuse of a PID/group ID cannot be ruled out.
+    # Stop signaling permanently as soon as absence is observed.
+    if not signal_driver_group(process.pid, signal.SIGTERM):
+        reap_driver(process)
+        return
+    if wait_for_group_exit(process):
+        return
+    if not signal_driver_group(process.pid, signal.SIGKILL):
+        reap_driver(process)
+        return
+    if not wait_for_group_exit(process):
+        reap_driver(process)
+        raise BrowserProtocolError("ChromeDriver process group still present after bounded cleanup")
+
+
+@contextmanager
+def browser(tmp_path: Path, binaries: tuple[str, str]):
+    chrome, executable = binaries
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    environment = {"HOME": str(home), "TMPDIR": str(home), "PATH": os.defpath, "LANG": "C.UTF-8"}
+    driver = Driver(local_port())
+    # ChromeDriver's default listener accepts local connections only.
+    process = subprocess.Popen(
+        [executable, f"--port={driver.port}"], cwd=home, env=environment,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+    )
+    try:
+        wait_for_driver(driver, process)
+        result = driver.request("POST", "/session", {
+            "capabilities": {"alwaysMatch": {
+                "browserName": "chrome",
+                "goog:chromeOptions": {"binary": chrome, "args": [
+                    "--headless", "--disable-background-networking", "--no-first-run",
+                    f"--user-data-dir={home / 'profile'}",
+                ]},
+            }},
+        })
+        driver.session = result["sessionId"]
+        caps = result["capabilities"]
+        driver.call("POST", "/timeouts", {"script": 5000, "pageLoad": 5000, "implicit": 0})
+        yield driver, caps
+    finally:
+        try:
+            if driver.session:
+                driver.call("DELETE", "")
+        finally:
+            cleanup_driver(process)
+
+
+def navigate(driver: Driver, uri: str, variant: str, width: int, height: int, reduced: bool) -> None:
+    driver.cdp("Emulation.setDeviceMetricsOverride", {
+        "width": width, "height": height, "deviceScaleFactor": 1, "mobile": False,
+    })
+    driver.cdp("Emulation.setEmulatedMedia", {
+        "media": "", "features": [{"name": "prefers-reduced-motion", "value": "reduce" if reduced else "no-preference"}],
+    })
+    # Fragment navigation alone would preserve the previous synthetic state.
+    driver.call("POST", "/url", {"url": "about:blank"})
+    driver.call("POST", "/url", {"url": uri + ("#" + variant if variant else "")})
+    initial = driver.snapshot()
+    assert initial["viewport"] == [width, height]
+    assert initial["reduced"] is reduced
+    assert initial["variant"] == variant
+    assert initial["counts"] == "Aceitos: 0 · Confirmados: 0"
+    assert initial["pending"] == "false"
+
+
+def rgb(value: str) -> tuple[float, float, float, float]:
+    match = re.fullmatch(r"rgba?\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)(?:,\s*(\d+(?:\.\d+)?))?\)", value)
+    assert match, "Unexpected computed color syntax"
+    channels = tuple(float(item) for item in match.groups()[:3])
+    alpha = float(match.group(4) or 1)
+    assert all(0 <= channel <= 255 for channel in channels) and 0 <= alpha <= 1
+    return (*channels, alpha)
+
+
+def luminance(color: tuple[float, float, float, float]) -> float:
+    values = [channel / 255 for channel in color[:3]]
+    linear = [value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4 for value in values]
+    return sum(value * weight for value, weight in zip(linear, (0.2126, 0.7152, 0.0722), strict=True))
+
+
+def contrast(foreground: str, background: str) -> float:
+    fg, bg = rgb(foreground), rgb(background)
+    assert bg[3] == 1, "Background must be opaque in this fixture"
+    blended = tuple(fg[i] * fg[3] + bg[i] * (1 - fg[3]) for i in range(3))
+    low, high = sorted((luminance((*blended, 1)), luminance(bg)))
+    return (high + 0.05) / (low + 0.05)
+
+
+def stable_layout(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    return all(abs(old - new) <= 0.5 for old_box, new_box in zip(before["boxes"], after["boxes"], strict=True)
+               for old, new in zip(old_box, new_box, strict=True))
+
+
+def visible_action(snapshot: dict[str, Any]) -> bool:
+    width, height = snapshot["viewport"]
+    x, y, w, h = snapshot["boxes"][2]
+    return snapshot["scrollWidth"] <= width and 0 <= x < x + w <= width and 0 <= y < y + h <= height
+
+
+def visual_measurements(snapshot: dict[str, Any], baseline: dict[str, Any], *, keyboard: bool) -> dict[str, Any]:
+    style, outline_width, outline_color, offset = snapshot["outline"]
+    text, button, feedback, feedback_bg, component = snapshot["colors"]
+    focus_ratio = contrast(outline_color, component)
+    return {
+        "focus": snapshot["focus"] == "submit",
+        "focus_visible": not keyboard or (snapshot["visibleFocus"] and style != "none"
+                                         and outline_width >= 2 and offset >= 0 and focus_ratio >= 3),
+        "focus_ratio": round(focus_ratio, 3),
+        "button_ratio": round(contrast(text, button), 3),
+        "status_ratio": round(contrast(feedback, feedback_bg), 3),
+        "layout": stable_layout(baseline, snapshot) and visible_action(snapshot),
+        "duration": snapshot["duration"],
+    }
+
+
+def evaluate_visual(snapshot: dict[str, Any], measure: dict[str, Any], reduced: bool) -> set[str]:
+    errors = set()
+    if not measure["focus"] or not measure["focus_visible"]:
+        errors.add("focus")
+    # Compare unrounded values for the actual assertion.
+    text, button, feedback, feedback_bg, _ = snapshot["colors"]
+    if contrast(text, button) < 4.5 or contrast(feedback, feedback_bg) < 4.5:
+        errors.add("contrast")
+    if not measure["layout"]:
+        errors.add("layout")
+    duration = measure["duration"]
+    assert re.fullmatch(r"\d+(?:\.\d+)?s", duration), "Unexpected transition-duration syntax"
+    if (float(duration[:-1]) == 0) != reduced:
+        errors.add("motion")
+    return errors
+
+
+def behavior(snapshot: dict[str, Any], accepted: int, confirmed: int, pending: bool) -> set[str]:
+    errors = set()
+    if snapshot["counts"] != f"Aceitos: {accepted} · Confirmados: {confirmed}":
+        errors.add("counts")
+    if snapshot["pending"] != str(pending).lower():
+        errors.add("pending")
+    expected = ("Envio simulado em andamento." if pending else
+                "Envio simulado concluído." if confirmed else "Pronto para enviar.")
+    if snapshot["status"] != expected:
+        errors.add("feedback")
+    return errors
+
+
+def inspect_case(driver: Driver, uri: str, variant: str, width: int, height: int, reduced: bool) -> dict[str, Any]:
+    navigate(driver, uri, variant, width, height, reduced)
+    driver.keys(TAB)
+    focused = driver.snapshot()
+    assert focused["focus"] == "description" and focused["inputFocusVisible"], "Tab failed to reach input"
+    driver.keys(*"registro ficticio", TAB)
+    baseline = driver.snapshot()
+    assert baseline["focus"] == "submit" and baseline["entered"], "Keyboard input or Tab failed"
+    driver.keys(ENTER)
+    pending = driver.snapshot()
+    driver.keys(SPACE)
+    repeated = driver.snapshot()
+    driver.click_confirmation()
+    confirmed = driver.snapshot()
+    driver.keys(SPACE)
+    second = driver.snapshot()
+    driver.click_confirmation()
+    finished = driver.snapshot()
+    frames = (baseline, pending, repeated, confirmed, second, finished)
+    assert all(frame["viewport"] == [width, height] and frame["reduced"] is reduced for frame in frames)
+    expected = ((0, 0, False), (1, 0, True), (1, 0, True), (1, 1, False), (2, 1, True), (2, 2, False))
+    measures = [visual_measurements(frame, baseline, keyboard=index not in (3, 5))
+                for index, frame in enumerate(frames)]
+    visual = [evaluate_visual(frame, measure, reduced) for frame, measure in zip(frames, measures, strict=True)]
+    actions = [behavior(frame, *values) for frame, values in zip(frames, expected, strict=True)]
+    return {
+        "variant": variant or "positive", "viewport": [width, height], "reduced": reduced,
+        "visual_errors": [sorted(errors) for errors in visual],
+        "behavior_errors": [sorted(errors) for errors in actions],
+        "measurements": measures,
+        # Record only fixed-shape numerics/booleans or classifications, never arbitrary DOM text.
+        "observed_pending": [frame["pending"] == "true" for frame in frames],
+        "observed_counts": [parse_counts(frame["counts"]) for frame in frames],
+        "observed_layout": [frame["boxes"] for frame in frames],
+    }
+
+
+def parse_counts(value: str) -> list[int]:
+    matched = re.fullmatch(r"Aceitos: (\d+) · Confirmados: (\d+)", value)
+    assert matched, "Unexpected synthetic counts"
+    return [int(item) for item in matched.groups()]
+
+
+def assert_discriminator(result: dict[str, Any], variant: str) -> None:
+    visual = set().union(*(set(errors) for errors in result["visual_errors"]))
+    behavior_errors = result["behavior_errors"]
+    if variant in {"focus", "contrast", "layout", "motion"}:
+        assert visual == {variant} and not any(behavior_errors), result
+    elif variant == "handler":
+        assert not visual and "counts" in behavior_errors[1] and "pending" in behavior_errors[1], result
+    elif variant == "duplicate":
+        assert not visual and not behavior_errors[1] and "counts" in behavior_errors[2], result
+        assert result["observed_counts"][2] == [2, 0], result
+    elif variant == "premature":
+        assert not visual and behavior_errors[1] == ["feedback"], result
+        assert result["observed_counts"][1] == [1, 0] and result["observed_pending"][1], result
+    else:
+        assert not visual and not any(behavior_errors), result
+
+
+def safe_version(value: Any) -> str:
+    # Capabilities are external data: version fields only, never paths, raw caps or command lines.
+    match = re.match(r"\d+(?:\.\d+)+", value or "")
+    return match.group(0) if match else "UNKNOWN"
+
+
+def runner_metadata() -> dict[str, str]:
+    def safe_env(name: str, pattern: str) -> str:
+        value = os.environ.get(name, "")
+        return value if re.fullmatch(pattern, value) else "UNKNOWN"
+
+    checkout = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=FIXTURE.parent, capture_output=True, text=True,
+        check=True, timeout=5,
+    ).stdout.strip()
+    assert re.fullmatch(r"[a-f0-9]{40}", checkout)
+    assert checkout == safe_env("GITHUB_SHA", r"[a-f0-9]{40}"), "Hosted exact-SHA mismatch"
+    return {
+        "checkout": checkout, "run_id": safe_env("GITHUB_RUN_ID", r"\d+"),
+        "attempt": safe_env("GITHUB_RUN_ATTEMPT", r"\d+"),
+        "runner_os": safe_env("RUNNER_OS", r"[A-Za-z0-9_-]{1,40}"),
+        "runner_arch": safe_env("RUNNER_ARCH", r"[A-Za-z0-9_-]{1,40}"),
+        "image_os": safe_env("ImageOS", r"[A-Za-z0-9_.-]{1,60}"),
+        "image_version": safe_env("ImageVersion", r"[A-Za-z0-9_.-]{1,60}"),
+    }
+
+
+def evidence_summary(record: dict[str, Any]) -> None:
+    location = os.environ.get("GITHUB_STEP_SUMMARY")
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    assert location, "NOT_RUN: hosted step summary location missing"
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    summary = Path(location)
+    assert runner_temp and summary.is_absolute() and summary.is_file() and not summary.is_symlink()
+    assert summary.resolve().is_relative_to(Path(runner_temp).resolve()), "Hosted summary outside runner temp"
+    # Only fixed-shape fields produced by the harness are serialized; no fixture text is rendered.
+    with summary.open("a", encoding="utf-8") as stream:
+        stream.write("\n### #214 AC4 — synthetic component, not product homologation\n")
+        stream.write("\n```json\n" + json.dumps(record, ensure_ascii=True, allow_nan=False) + "\n```\n")
+
+
+def test_real_component_keyboard_loading_and_reduced_motion(tmp_path: Path) -> None:
+    hosted = os.environ.get("GITHUB_ACTIONS") == "true"
+    fixture = FIXTURE.read_bytes()
+    fingerprint = hashlib.sha256(fixture).hexdigest()
+    assert fingerprint == FIXTURE_SHA256
+    record: dict[str, Any] = {"fixture_sha256": fingerprint, "scope": "synthetic-computed-css-and-keyboard",
+                              "result": "NOT_RUN", "cases": []}
+    binaries = available_binaries()
+    try:
+        if hosted:
+            record.update(runner_metadata())
+            assert "UNKNOWN" not in (record["run_id"], record["attempt"])
+        if not binaries:
+            if hosted:
+                pytest.fail("NOT_RUN: Chrome or ChromeDriver not available on hosted runner")
+            pytest.skip("NOT_RUN: local Chrome or ChromeDriver unavailable")
+        with browser(tmp_path, binaries) as (driver, caps):
+            record["result"] = "INCOMPLETE_OR_FAILED"
+            record["browser_version"] = safe_version(caps.get("browserVersion"))
+            record["driver_version"] = safe_version(caps.get("chrome", {}).get("chromedriverVersion"))
+            assert "UNKNOWN" not in (record["browser_version"], record["driver_version"])
+            uri = "data:text/html;base64," + base64.b64encode(fixture).decode("ascii")
+            cases = [("", width, height, reduced) for width, height in ((1280, 800), (360, 640))
+                     for reduced in (False, True)]
+            cases.extend((variant, 360, 640, variant == "motion") for variant in
+                         ("focus", "contrast", "layout", "motion", "handler", "duplicate", "premature"))
+            for case in cases:
+                result = inspect_case(driver, uri, *case)
+                result["verdict"] = "MISMATCH"
+                record["cases"].append(result)
+                assert_discriminator(result, case[0])
+                result["verdict"] = "NEGATIVE_DETECTED" if case[0] else "PASS"
+            assert len(record["cases"]) == 11
+        record["result"] = "PASS_SYNTHETIC"
+    except BrowserProtocolError as exc:
+        # Capabilities/setup are never mistaken for a failed negative or an affirmative result.
+        record["result"] = "NOT_RUN_OR_INCOMPLETE"
+        pytest.fail(str(exc))
+    finally:
+        evidence_summary(record)

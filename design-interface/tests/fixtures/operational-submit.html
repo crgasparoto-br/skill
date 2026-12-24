@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Componente operacional — fixture sintética</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #eef2f6; color: #152d43; font: 1rem/1.5 system-ui, sans-serif; }
+main { width: min(100% - 2rem, 30rem); margin: 2rem auto; }
+#component { background: #fff; border: 1px solid #53687c; border-radius: .5rem; padding: 1rem; }
+h1 { font-size: 1.25rem; margin: 0 0 1rem; }
+label, input, #submit { display: block; width: 100%; }
+input { font: inherit; color: #152d43; background: #fff; border: 1px solid #53687c; border-radius: .25rem; padding: .625rem; margin: .25rem 0 1rem; }
+#submit { font: inherit; font-weight: 600; color: #fff; background: #15436b; border: 2px solid #15436b; border-radius: .25rem; padding: .625rem; transition: background-color 150ms ease; }
+#submit:hover { background: #103657; }
+#submit:active { background: #0d2b46; }
+input:focus-visible, #submit:focus-visible { outline: 3px solid #0b2e50; outline-offset: 3px; }
+#submit[aria-disabled="true"] { cursor: wait; }
+#status { color: #152d43; background: #fff; min-height: 3em; margin: .75rem 0 0; }
+#harness { margin-top: 1rem; padding: .75rem; border: 1px dashed #53687c; }
+#confirm { font: inherit; padding: .5rem; }
+output { display: block; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { #submit { transition: none; } }
+html[data-negative="focus"] #submit:focus-visible { outline-color: transparent; }
+html[data-negative="contrast"] #submit { color: #b6c5d5; background: #c4d2de; }
+html[data-negative="layout"] #component[data-pending="true"] #submit { margin-top: 2rem; }
+html[data-negative="motion"] #submit { transition: background-color 150ms ease; }
+</style>
+</head>
+<body><main>
+<section id="component" aria-labelledby="heading" data-pending="false">
+<h1 id="heading">Registro de teste</h1>
+<form id="form">
+<label for="description">Descrição sintética</label>
+<input id="description" type="text" required autocomplete="off">
+<button id="submit" type="submit" aria-disabled="false">Enviar simulação</button>
+<p id="status" role="status" aria-live="polite">Pronto para enviar.</p>
+</form>
+</section>
+<aside id="harness" aria-label="Controle externo de teste">
+<p>FIXTURE SINTÉTICA — sem rede ou persistência.</p>
+<button id="confirm" type="button">Confirmar resposta sintética</button>
+<output id="result">Aceitos: 0 · Confirmados: 0</output>
+<output id="variant">Positivo</output>
+</aside>
+</main>
+<script>
+'use strict';
+const modes = ['focus','contrast','layout','motion','handler','duplicate','premature'];
+const mode = modes.includes(location.hash.slice(1)) ? location.hash.slice(1) : '';
+document.documentElement.dataset.negative = mode;
+const component = document.getElementById('component');
+const form = document.getElementById('form');
+const submit = document.getElementById('submit');
+const status = document.getElementById('status');
+const result = document.getElementById('result');
+const confirm = document.getElementById('confirm');
+let pending = false, accepted = 0, confirmed = 0;
+document.getElementById('variant').textContent = mode ? 'NEGATIVO: ' + mode : 'Positivo';
+function showCounts() { result.textContent = `Aceitos: ${accepted} · Confirmados: ${confirmed}`; }
+function showPending(value) {
+  pending = value;
+  component.dataset.pending = String(value);
+  submit.setAttribute('aria-disabled', String(value));
+}
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  if (mode === 'handler' || (pending && mode !== 'duplicate')) return;
+  accepted += 1;
+  showCounts();
+  showPending(true);
+  status.textContent = mode === 'premature' ? 'Envio simulado concluído.' : 'Envio simulado em andamento.';
+});
+confirm.addEventListener('mousedown', event => event.preventDefault());
+confirm.addEventListener('click', () => {
+  if (!pending) return;
+  confirmed += 1;
+  showCounts();
+  showPending(false);
+  status.textContent = 'Envio simulado concluído.';
+});
+</script></body></html>
