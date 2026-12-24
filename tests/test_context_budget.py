@@ -18,7 +18,6 @@ from scripts.validate_context_budget import measure, validate_context_budget
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_RELATIVE = "config/context-budget.json"
 ALLOWED_FILES = (
-    "entregar-issue/SKILL.md",
     "auditar-issue/references/report-template.md",
     "corrigir-ci/SKILL.md",
     "entregar-issue/references/terminal-handoff.md",
@@ -104,13 +103,22 @@ def test_auditar_control_plane_requires_no_allowance() -> None:
         assert observed[key] <= maximum, f"{relative}:{key} excedeu o padrão"
 
 
+def test_entregar_control_plane_requires_no_allowance() -> None:
+    config = json.loads((ROOT / CONFIG_RELATIVE).read_text(encoding="utf-8"))
+    relative = "entregar-issue/SKILL.md"
+    assert relative not in config["allowances"]
+    observed = measure(ROOT / relative)
+    for key, maximum in config["defaults"]["control_plane"].items():
+        assert observed[key] <= maximum, f"{relative}:{key} excedeu o padrão"
+
+
 def test_shipped_allowance_blocks_growth(tmp_path: Path) -> None:
     root = shipped_subset_root(tmp_path)
     assert validate_context_budget(root) == []
-    target = root / "entregar-issue" / "SKILL.md"
+    target = root / "auditar-issue" / "references" / "report-template.md"
     target.write_bytes(target.read_bytes() + b"x")
     errors = validate_context_budget(root)
-    assert any("entregar-issue/SKILL.md" in error and "medição atual" in error for error in errors), errors
+    assert any("auditar-issue/references/report-template.md" in error and "medição atual" in error for error in errors), errors
 
 
 def test_control_plane_exactly_at_the_default_passes(tmp_path: Path) -> None:

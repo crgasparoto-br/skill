@@ -7,6 +7,8 @@ Ler quando for construir ou reabrir o fechamento de requisitos, incluindo flags,
 ## Índice
 
 
+
+- [Gatilhos e invariantes do control plane](#gatilhos-e-invariantes-do-control-plane)
 - [Procedimento por fase](#procedimento-por-fase)
 - [Objetivo](#objetivo)
 - [Artefato obrigatório](#artefato-obrigatório)
@@ -179,3 +181,10 @@ Quando o contrato ou o diff envolver entrada nao confiavel ou parser, preencher 
 **Implementacao interna**
 
 4. Fechar cada requisito com arquivos, comportamento, teste positivo, `risk_surfaces`, controle negativo primario por superficie, casos irmaos discriminantes e regressao e registrar tudo em `requirement-attack-matrix.json`. Para requisito com varias obrigacoes, preencher `obligation_control_map` cobrindo todas as obrigacoes com controles primarios distintos; para clausula que enumera cobertura de testes, preencher `test_coverage_contract` sem omitir nenhum caso e ligar cada caso a um controle `test` distinto. Para requisito estrutural, executar tambem o gate de `references/structural-invariant-gate.md`; resultado publico correto nao substitui a prova da forma de implementacao exigida.
+
+## Gatilhos e invariantes do control plane
+
+**Autoridade e invariantes**
+
+5. Exigir por requisito comportamental evidencia positiva, controle negativo discriminante e regressao no nivel definido pelo `evidence_profile`. `standard` e o perfil padrao e usa `standard-evidence.json`; `critical` adiciona matriz de ataques, saturacao e controles herdados; `light` preserva somente closure/gates aplicaveis. Em `obligation_control_map`, permitir reutilizar o mesmo controle primario apenas entre obrigacoes semanticamente equivalentes cuja familia/superficie derivada aceite o mesmo ataque; obrigacoes heterogeneas continuam exigindo controles distintos.
+   Clausula canonica que enumere cenarios de teste exige um `control_type=test` distinto por caso enumerado. Nenhum gate terminal de `requirement-closure.json` pode permanecer `pending`; `scope_reduction_review` e `pass_c` devem estar `passed`, e os demais fechamentos terminais devem estar `passed|not-applicable`.

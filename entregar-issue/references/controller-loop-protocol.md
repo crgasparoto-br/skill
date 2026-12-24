@@ -1,5 +1,25 @@
 # Protocolo do loop
 
+## Quando ler este arquivo
+
+Ler quando o SKILL.md exige o procedimento, antes da fase correspondente.
+
+## Índice
+
+- [Unidade de ciclo](#unidade-de-ciclo)
+- [Estados](#estados)
+- [Contagem](#contagem)
+- [Identidade](#identidade)
+- [Baseline e regressao](#baseline-e-regressao)
+- [Estagnacao](#estagnacao)
+- [Recomendacoes opcionais](#recomendacoes-opcionais)
+- [Idempotencia](#idempotencia)
+- [Persistencia](#persistencia)
+- [Aprovacao interna e portao independente](#aprovacao-interna-e-portao-independente)
+- [Escapes de auditoria](#escapes-de-auditoria)
+- [Autoridade única do ciclo](#autoridade-única-do-ciclo)
+- [Gatilhos e invariantes do control plane](#gatilhos-e-invariantes-do-control-plane)
+
 ## Unidade de ciclo
 
 Um ciclo completo contem contrato vigente, implementacao ou correcao, validacoes internas, freeze, auditoria e decisao persistida. Nova implementacao seguida de nova auditoria consome ciclo. Analise de causa sem mudanca e sem novo freeze nao consome ciclo.
@@ -78,3 +98,33 @@ No primeiro escape independente, ignorar a regra comum de recorrencia 1/2/3 e tr
 ## Autoridade única do ciclo
 
 Somente `entregar-issue` incrementa `controller_cycle`. Estados internos do Entregar Issue espelham esse valor e não o avançam em mudanças de SHA. Uma auditoria que exige nova implementação é o único evento comum de avanço; mudanças de identidade apenas invalidam dependências dentro do ciclo vigente.
+
+## Gatilhos e invariantes do control plane
+
+**Autoridade e invariantes**
+
+9. Publicar somente candidato material localmente verde. Em `certified-handoff`, qualquer escrita material apos freeze invalida o certificado e exige `post-write-refreeze`; somente o `result-only-child` allowlisted preserva a identidade material. Em `native-github-audit`, qualquer escrita material apos freeze invalida as evidencias exact-head e exige revalidacao equivalente, sem criar artefato `.audit`.
+9.1. Tratar `recovery_scope` e `requires_refreeze` vindos de `auditar-issue` como **piso de recuperacao**, nunca como sugestao. `recovery_scope=post-write-refreeze` ou `requires_refreeze=true` proibe `handoff-only` ate existir novo freeze no head material corrente. O motivo generico `handoff-stale` nunca pode rebaixar esse piso. Antes de escolher fast path, combinar a orientacao da auditoria com identidade remota fresca via `scripts/classify_handoff_recovery.py`; prevalece sempre o escopo mais conservador.
+9.2. Manter um latch conceitual `material_dirty_since_freeze`: qualquer commit/path material criado ou observado depois do freeze o ativa. O latch so pode ser limpo por gate final + novo freeze no SHA material resultante; publicar um filho `result-only` nao limpa material drift anterior. Nenhuma saida apta a auditoria e permitida enquanto o latch estiver ativo.
+
+**Remediacao**
+
+2. Quando a entrada vier de auditoria estruturada imediatamente anterior, validar a identidade uma vez e converter findings com ID, severidade, causa e remediacao em work items sem redescobrir requisitos nao afetados. Preservar tambem `reason`, `recovery_scope`, `requires_refreeze`, `material_head_sha`/`certified_material_head_sha` e `current_head_sha` informados pela auditoria.
+   Antes de qualquer fast path de handoff, executar `scripts/classify_handoff_recovery.py` com leitura remota fresca; `post-write-refreeze`/`requires_refreeze=true` e um piso que nao pode ser rebaixado por `handoff-stale` ou pela ausencia de finding funcional.
+3. Executar todos os checks baratos que possam revelar erros irmaos antes de iniciar nova edicao.
+4. Nao repetir comando ou mudanca sem nova hipotese, input alterado ou evidencia adicional.
+5. Incrementar ciclo somente depois de verificacao que exija nova implementacao.
+6. Se o mesmo fingerprint reaparecer, parar tentativa cega e executar causa raiz.
+
+**Fast paths**
+
+- `finalize-after-ci`: validar checkpoint e aplicar `references/finalize-after-ci.md`, sem repetir discovery/readiness/plano/suite material; refreeze somente se material mudou, rota nativa sem `.audit`.
+- `post-ci-refreeze`, `recovery_scope=post-write-refreeze`, `requires_refreeze=true` ou qualquer pos-escrita material: usar o mesmo `post-write-refreeze` de `references/terminal-handoff.md`; invalidar apenas descendentes do delta, refazer gate final/freeze no head material corrente e publicar novo result-only child. O envelope v2 de `corrigir-ci` seleciona este recorte por `next_phase=finalize-after-ci`; nao existe callback da subskill para o controlador.
+- correcao exclusiva de `result-only-child` em PR aberta: aplicar `references/result-only-pr-recovery.md` e `scripts/validate_result_only_pr_recovery.py` antes de branch/PR nova.
+- `handoff-not-produced|handoff-stale`: executar `scripts/classify_handoff_recovery.py` com certificado, identidade remota e piso de auditoria frescos. `handoff-only` exige retorno explicito do classificador, mesmo target e nenhum refreeze pendente; `foreign-target` exige reconstrucao, e material drift exige `post-write-refreeze`.
+- findings estruturados de auditoria imediatamente anterior: usar os findings como work items prontos; nao repetir discovery, readiness ou decomposicao integral da issue.
+- ambiente sem checkout executavel: selecionar uma vez `connector-only` ou `artifact-bundle`; nao repetir clone/instalacao sem evidencia material nova.
+- PR `dirty`/conflitada: aplicar `references/pr-conflict-resolution.md` antes gate final/CI, mesma branch/PR; resolucao material invalida freeze/CI descendentes.
+- CI nao terminal no material head: aplicar `references/remote-gate.md`, delegar automaticamente a `corrigir-ci`, retomar em `finalize-after-ci`; nunca novo acionamento, discovery ou ping-pong.
+- documentacao/assets isolados: perfil `light`; config/schema, testes ou gerados preservam apenas os gates aplicaveis.
+- finding novo nos mesmos arquivos: novo `work_item_fingerprint`; igualdade de paths nao autoriza reuso.

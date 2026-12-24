@@ -59,3 +59,9 @@ Executar:
 `python scripts/validate_evidence_freshness.py --evidence-provenance <arquivo> --material-head-sha <sha>`
 
 Quando a matriz contiver controle `evidence_kind=quantitative`, executar tambem `validate_requirement_attack_matrix.py` com `--evidence-provenance`. Falha de proveniencia impede `INTERNALLY_APPROVED`, freeze e handoff independente.
+
+## Gatilhos e invariantes do control plane
+
+**Autoridade e invariantes**
+
+11. Evidencia quantitativa fecha requisito apenas com `subject_sha == material_head_sha` e `freshness_policy=exact-material-head`; mudanca material posterior torna a medicao stale. Controles ativos e escapes revalidados nao podem afirmar em `observed`/`literal_case.observed` que um SHA ancestral e o candidato/material head atual; narrativa contraditoria invalida o fechamento mesmo quando os campos estruturados apontam para o SHA correto.

@@ -22,3 +22,13 @@ Inspecionar arquivos tocados e consumidores diretos. Corrigir somente:
 - Aceitar `no-change`.
 - Executar somente validacoes invalidadas pelo safe-fix.
 - Declarar cada caminho ou simbolo substituido conforme `GROUND-DEAD-001` em `codebase-grounding-gate.md`.
+
+## Gatilhos e invariantes do control plane
+
+**Higiene**
+
+- Inspecionar apenas arquivos tocados e consumidores diretos.
+- Corrigir somente duplicidade, codigo morto, dependencia sem uso ou complexidade introduzida/agravada pela entrega.
+- Aceitar `no-change` sem chamada externa.
+- Nao iniciar refatoracao ampla, reformatacao global ou melhoria opcional.
+- Reexecutar apenas checks invalidados pelo safe-fix.

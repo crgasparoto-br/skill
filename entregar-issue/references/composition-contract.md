@@ -52,3 +52,28 @@ Para `corrigir-ci`, o envelope minimo de retorno e:
 ```
 
 `entregar-issue` valida esse envelope com `scripts/finalize_after_ci_checkpoint.py`, compara o delta, invalida somente gates e evidencias dependentes, revalida o novo material head, refaz o freeze quando necessario e resolve `audit_transport`. Em `certified-handoff`, gera novo `handoff-ready.json` e publica novo result-only child; em `native-github-audit`, nao publica `.audit` e fecha por evidencia remota exact-head. A mudanca ser apenas formatacao ou arquivo colateral fora da allowlist de resultados nao permite reutilizar certificado do material head anterior.
+
+## Gatilhos e invariantes do control plane
+
+**Autoridade e invariantes**
+
+1. Possuir com exclusividade identidade, `controller_cycle`, plano, estado, work items, freeze, findings globais e decisao.
+2. Calcular o plano uma vez por conjunto de inputs materiais; o `produced_diff` nao reabre a propria implementacao. Reabrir apenas por novo `work_item_fingerprint` ou mudanca material de fonte, contrato ou identidade.
+3. Definir um unico `write_owner` por caminho. Skills condicionais nao recriam plano/estado nem disputam arquivos com o nucleo.
+4. Nao enfraquecer requisito, risco, gate, severidade ou cobertura para concluir; requisitos estruturais sao de primeira classe.
+
+**Plano unico**
+
+Executar `scripts/plan_execution.py` uma vez com contexto, requisitos, caminhos, plano anterior e work items; o formato do plano e `schemas/execution-plan.schema.json`.
+
+O plano deve:
+
+- separar fingerprints de fontes, baseline, workflows, politica, permissoes e identidade;
+- detectar impacto visual a partir do contrato **e** dos caminhos planejados, sem depender do diff ja produzido; qualquer nova pagina/tela/rota navegavel ou arquivo de UI planejado cria duas chamadas de `design-interface`: `guidance` em `pre-implementation` e `internal-verification` em `post-implementation`;
+- manter `implementation_scope` separado de `produced_diff`;
+- atribuir `write_owner` unico por caminho;
+- produzir `run`, `reuse-candidate`, `not-applicable` ou `conditional` para especialidades;
+- incluir `work_item_fingerprint` em toda remediacao;
+- ignorar timestamps e telemetria para invalidacao.
+
+O diff da propria implementacao atualiza evidencia e gates descendentes, mas nao transforma automaticamente a implementacao em `run` novamente.

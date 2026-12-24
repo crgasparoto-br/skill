@@ -68,3 +68,9 @@ Se a publicacao da substituta revelar uma falha de pacote que deveria ter sido d
 **Fast path exclusivo do filho**
 
 - correcao exclusiva de `result-only-child` em PR aberta: antes de criar branch/PR nova, executar `scripts/validate_result_only_pr_recovery.py`. Se retornar `replace-result-only-child-in-original-pr`, prevalidar localmente o filho novo e substituir somente o ref da PR original conforme `references/result-only-pr-recovery.md`; se retornar `publish-in-original-pr`, publicar normalmente na mesma PR.
+
+## Gatilhos e invariantes do control plane
+
+**Autoridade e invariantes**
+
+10.1. Preservar a PR original em recuperacoes de handoff. Aplicar estritamente `references/result-only-pr-recovery.md`; force-update permitido somente entre filhos `result-only` irmaos do mesmo material, apos prevalidacao e releitura remota, nunca reescrever material; `replacement_pr_budget=1`.
