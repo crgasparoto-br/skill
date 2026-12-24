@@ -19,11 +19,16 @@ Depois de aceitar o checkpoint:
 1. reconsultar somente identidade remota corrente (PR/head/base/merge preview);
 2. se `material_head_sha` mudou desde o freeze, executar `post-write-refreeze` apenas nos descendentes invalidados pelo delta;
 3. se o SHA material nao mudou, reutilizar gate final, freeze, closure, matriz/saturacao e evidencias exact-SHA ainda validas;
-4. atualizar apenas os artefatos de entrega exigidos pelo perfil/remediacao e que dependem do novo SHA/finding;
+4. atualizar apenas os artefatos de entrega exigidos pelo perfil/remediacao e pelo `audit_transport` resolvido no trusted anchor que dependem do novo SHA/finding, sem `.audit` em `native-github-audit`.
+
+Somente em `certified-handoff`, continuar:
+
 5. construir localmente o `result-only-child` prospectivo e executar a simulacao terminal;
 6. publicar um unico filho direto do material head contendo somente paths allowlisted;
 7. fazer nova leitura remota depois da ultima escrita e executar `validate_terminal_handoff.py`;
 8. se workflows forem disparados exclusivamente pelo filho result-only, observar somente esses workflows em modo observe-only; uma falha que nao toca material retorna ao pacote de handoff, nunca a discovery/implementacao.
+
+Em `native-github-audit`, nao construir ou publicar `result-only-child` nem executar `validate_terminal_handoff.py`; reconsultar identidade/CI exact-head segundo o contrato nativo e fechar `terminal_native_audit_ready=READY` somente quando satisfeitos os gates aplicaveis.
 
 ## Proibicoes
 
