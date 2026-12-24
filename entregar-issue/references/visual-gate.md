@@ -29,7 +29,7 @@ Por rota:
 - tabelas/listas com roles e `aria-rowcount` coerente;
 - dialogs com label, descricao quando necessaria, foco inicial, Escape e restauracao de foco.
 
-Inicializar as metricas com `python <skill>/scripts/init_visual_accessibility_metrics.py --head-sha <material-head> --out <visual-metrics.json>`; elas devem satisfazer `schemas/visual-metrics.schema.json` e o contrato da rota.
+Inicializar as metricas com `python <skill>/scripts/init_visual_accessibility_metrics.py --head-sha <material-head> --out <visual-metrics.json>`; elas devem satisfazer `schemas/visual-metrics.schema.json` e o contrato da rota. O template inicial com `routes=[]` ainda nao e evidencia. Rotulos de viewport nao repetidos e arvore nao vazia sao condicoes estruturais; nao comprovam dimensoes distintas, captura efetiva, identidade do SHA ou execucao dos controles.
 
 ## Superficies dinamicas
 
