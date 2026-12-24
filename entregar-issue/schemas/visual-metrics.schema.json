@@ -14,10 +14,10 @@
         "required": ["route", "viewports", "long_content_or_zoom", "keyboard_only", "accessibility_tree"],
         "properties": {
           "route": {"type": "string", "minLength": 1},
-          "viewports": {"type": "array", "minItems": 3, "items": {"type": "string", "minLength": 1}},
+          "viewports": {"type": "array", "minItems": 3, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
           "long_content_or_zoom": {"const": true},
           "keyboard_only": {"const": true},
-          "accessibility_tree": {"type": "object"}
+          "accessibility_tree": {"type": "object", "minProperties": 1}
         }
       }
     }
