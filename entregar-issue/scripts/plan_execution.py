@@ -507,14 +507,12 @@ def validate_inspection_context(context: dict[str, Any], plan: dict[str, Any]) -
 
 
 def validate_inspection_graph(
-    context: dict[str, Any], plan: dict[str, Any], fingerprints: dict[str, Any], stage: str
+    context: dict[str, Any], plan: dict[str, Any], fingerprints: dict[str, Any]
 ) -> None:
     deps = load_object(ROOT / 'contracts/stage-dependencies.json')
     if deps.get('contract_version') != CONTRACT_VERSION:
         raise ValueError('stage dependency contract version mismatch')
     expected = deps['stages']
-    if stage not in expected:
-        raise ValueError(f'unknown stage: {stage}')
     if plan['execution_order'] != list(expected):
         raise ValueError('execution plan stage order differs from canonical stage dependencies')
     stages = plan['stages']
@@ -717,14 +715,12 @@ def project_inspection_stage(
     }
 
 
-def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> dict[str, Any]:
-    """Project plan declarations for one exact stage; never authorize execution.
-
-    Neither a self-consistent fingerprint nor an observed local file establishes
-    provenance, remote currency, capabilities, or a completed checkpoint.
-    """
+def validate_current_plan_declarations(
+    context: dict[str, Any], plan: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """Validate current declarative plan identity and consistency, not provenance."""
     fingerprints = validate_inspection_context(context, plan)
-    validate_inspection_graph(context, plan, fingerprints, stage)
+    validate_inspection_graph(context, plan, fingerprints)
     registry, gates = inspection_gate_declarations(plan)
     requirements, implementation_scope, changed = inspection_internal_work(plan)
     requests = inspection_domain_requests(plan)
@@ -732,6 +728,18 @@ def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> 
         context, plan, fingerprints, requirements, implementation_scope, changed, requests, gates,
     )
     validate_inspection_skill_work(plan, requests, requirements)
+    return fingerprints, registry, gates
+
+
+def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> dict[str, Any]:
+    """Project plan declarations for one exact stage; never authorize execution.
+
+    Neither a self-consistent fingerprint nor an observed local file establishes
+    provenance, remote currency, capabilities, or a completed checkpoint.
+    """
+    fingerprints, registry, gates = validate_current_plan_declarations(context, plan)
+    if stage not in plan['stages']:
+        raise ValueError(f'unknown stage: {stage}')
     return project_inspection_stage(context, plan, stage, fingerprints, registry, gates)
 
 

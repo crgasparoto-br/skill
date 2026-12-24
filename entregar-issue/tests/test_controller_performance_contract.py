@@ -1,4 +1,5 @@
 import json
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -42,7 +43,7 @@ def test_efficiency_report_uses_runtime_metrics(
         sys.executable, str(ROOT / "scripts/controller_cli.py"), "refresh-context",
         "--context", str(context),
         "--metric", "planning_runs=1", "--metric", "focused_checks=3",
-        "--metric", "full_suites=1", "--metric", f"material_commits={material_commits}",
+        "--metric", "full_suites=1", "--metric", "subskill_calls=3", "--metric", f"material_commits={material_commits}",
         "--metric", f"handoff_commits={handoff_commits}", "--metric", f"remote_collections={remote_collections}",
     ], check=True)
     changed = tmp_path / "changed.json"
@@ -70,13 +71,16 @@ def test_efficiency_report_uses_runtime_metrics(
     }
     assert payload["kpis"]["publication_amplification"] == publication
     assert payload["kpis"]["remote_collections_per_material_commit"] == collections
+    assert payload["plan_counts"]["applicable_skills"] == 0
+    assert payload["raw_metrics"]["subskill_calls"] == 3
+    assert payload["kpis"]["delegation_amplification"] is None
+    unknowns = {"delegation_amplification": "zero_applicable_skills"}
     if material_commits == 0:
-        assert payload["kpi_unknowns"] == {
+        unknowns.update({
             "publication_amplification": "zero_material_commits",
             "remote_collections_per_material_commit": "zero_material_commits",
-        }
-    else:
-        assert "kpi_unknowns" not in payload
+        })
+    assert payload["kpi_unknowns"] == unknowns
     assert payload["plan_counts"]["stages"] >= 1
 
 
@@ -123,3 +127,95 @@ def test_efficiency_report_consumes_controller_baseline(tmp_path):
         "provenance": "observed", "cases": 7, "sum_case_seconds": 2.5,
         "wall_status": "serial", "unknowns": ["budget-unknown:audit"],
     }
+
+
+def efficiency_inputs(root: Path, changed_path: str = "src/ui/Form.tsx", issue: str = "1"):
+    root.mkdir(parents=True, exist_ok=True)
+    context = root / "context.json"
+    subprocess.run([
+        sys.executable, str(ROOT / "scripts/controller_cli.py"), "init-context",
+        "--repository", "owner/repo", "--repository-path", str(root),
+        "--issue", issue, "--base-ref", "main", "--branch", f"issue-{issue}", "--out", str(context),
+    ], check=True)
+    changed = root / "changed.json"
+    changed.write_text(json.dumps([changed_path]))
+    plan = root / "plan.json"
+    subprocess.run([
+        sys.executable, str(ROOT / "scripts/plan_execution.py"),
+        "--controller-context", str(context), "--changed-files", str(changed), "--out", str(plan),
+    ], check=True)
+    return context, plan
+
+
+def efficiency_command(context: Path, plan: Path, report: Path):
+    return [
+        sys.executable, str(ROOT / "scripts/report_controller_efficiency.py"),
+        "--context", str(context), "--plan", str(plan), "--out", str(report),
+    ]
+
+
+@pytest.mark.parametrize(("case", "diagnostic"), [
+    ("foreign-context", "controller_context_id mismatch"),
+    ("stale-cycle", "controller_revision mismatch"),
+    ("stale-head", "material fingerprints mismatch"),
+    ("empty-plan", "execution plan missing fields"),
+    ("duplicate-skill", "applicable_skills"),
+    ("rehashed-gates", "required gates differ"),
+])
+def test_efficiency_report_rejects_plan_not_current_or_inconsistent(tmp_path, case, diagnostic):
+    context, plan = efficiency_inputs(tmp_path / "current")
+    if case == "foreign-context":
+        _, plan = efficiency_inputs(tmp_path / "foreign", issue="2")
+    elif case == "stale-cycle":
+        subprocess.run([
+            sys.executable, str(ROOT / "scripts/controller_cli.py"), "advance-cycle",
+            "--context", str(context),
+        ], check=True)
+    elif case == "stale-head":
+        # An edited or stale material declaration cannot inherit the count even
+        # if the caller supplies the unchanged revision number.
+        payload = json.loads(context.read_text())
+        payload["identity"]["head_sha"] = "a" * 40
+        context.write_text(json.dumps(payload))
+    elif case == "empty-plan":
+        plan.write_text("{}")
+    else:
+        payload = json.loads(plan.read_text())
+        if case == "duplicate-skill":
+            payload["applicable_skills"].append("design-interface")
+        else:
+            payload["required_gates"].remove("contract")
+        canonical = runpy.run_path(str(ROOT / "scripts/planning_contract_runtime.py"))
+        payload["plan_fingerprint"] = canonical["execution_plan_fingerprint"](payload)
+        plan.write_text(json.dumps(payload))
+    report = tmp_path / "efficiency.json"
+    before = context.read_bytes(), plan.read_bytes()
+    result = subprocess.run(efficiency_command(context, plan, report), capture_output=True, text=True, check=False)
+    assert result.returncode != 0
+    assert diagnostic in result.stderr
+    assert not report.exists()
+    assert (context.read_bytes(), plan.read_bytes()) == before
+
+
+def test_efficiency_report_accepts_metric_only_update_without_replanning(tmp_path):
+    context, plan = efficiency_inputs(tmp_path / "current")
+    before = json.loads(context.read_text())
+    declared = json.loads(plan.read_text())
+    assert declared["applicable_skills"] == ["design-interface"]
+    subprocess.run([
+        sys.executable, str(ROOT / "scripts/controller_cli.py"), "record-metric",
+        "--context", str(context), "--metric", "subskill_calls", "--amount", "2",
+    ], check=True)
+    updated = json.loads(context.read_text())
+    assert updated["controller_revision"] == before["controller_revision"]
+    report = tmp_path / "efficiency.json"
+    subprocess.run(efficiency_command(context, plan, report), check=True)
+    payload = json.loads(report.read_text())
+    assert payload["raw_metrics"]["subskill_calls"] == 2
+    assert payload["raw_metrics_scope"] == "cumulative-controller-context"
+    assert payload["kpis"]["delegation_amplification"] == 2.0
+    assert "delegation_amplification" not in payload["kpi_unknowns"]
+    assert payload["controller_revision"] == before["controller_revision"]
+    assert payload["plan_fingerprint"] == declared["plan_fingerprint"]
+    assert payload["plan_context_fingerprints"] == declared["context_fingerprints"]
+    assert payload["plan_provenance"] == "UNKNOWN"
