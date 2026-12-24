@@ -152,6 +152,6 @@ python entregar-issue/scripts/report_controller_baseline.py --root . \
 
 O checkout posterior à medição é aceito como `stored-record` apenas se o SHA medido for ancestral e sua árvore conferir. Após o upload, `entregar-issue/scripts/record_baseline_artifact.py` lê run e artefato pela API oficial, verifica o HEAD e registra os SHA-256 do artefato e dos arquivos em `baseline-artifact.json`, acrescentando `artifact` à identidade. Artefato sem registro ou `junit.xml` de outro run são recusados.
 
-`scripts/report_controller_efficiency.py --baseline baseline.json` lê a baseline sem recomputar nem declarar ganho. A #247 usa custo e risco; a #248 compara carga equivalente.
+`scripts/report_controller_efficiency.py --baseline baseline.json` exige plano atual consistente; baseline histórica separada; não a recalcula nem alega ganho. #247: custo/risco. #248: carga equivalente.
 
-Nos KPIs `publication_amplification` e `remote_collections_per_material_commit`, divida respectivamente `material_commits + handoff_commits` e `remote_collections` por `material_commits`. Os contadores do contexto são mantidos em `raw_metrics`. Denominador zero gera `null` e o motivo `zero_material_commits` em `kpi_unknowns` por KPI; com denominador positivo, numerador zero é zero observado.
+`raw_metrics`: contadores cumulativos, não execução do plano. `publication_amplification` e `remote_collections_per_material_commit` dividem `material_commits + handoff_commits` e `remote_collections` por `material_commits`. Divisor zero: `null`/`kpi_unknowns` (`zero_material_commits`, `zero_applicable_skills` na delegação); numerador zero com divisor positivo = zero.

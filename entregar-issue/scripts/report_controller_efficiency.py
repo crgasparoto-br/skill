@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from controller_contract_runtime import validate_controller_context
+from plan_execution import validate_current_plan_declarations
 
 
 def load(path: Path) -> dict[str, Any]:
@@ -17,8 +18,8 @@ def load(path: Path) -> dict[str, Any]:
     return value
 
 
-def ratio(n: int | float, d: int | float) -> float:
-    return round(float(n) / max(1.0, float(d)), 4)
+def ratio(n: int | float, d: int | float) -> float | None:
+    return round(float(n) / float(d), 4) if d else None
 
 
 def baseline_summary(report: dict[str, Any]) -> dict[str, Any]:
@@ -47,32 +48,42 @@ def main() -> int:
     parser.add_argument('--baseline', help='relatório controller-baseline do material medido')
     args = parser.parse_args()
     context = load(Path(args.context))
-    validate_controller_context(context)
+    validate_controller_context(context)  # Preserve delivery's artifact_reuse validation.
     plan = load(Path(args.plan))
+    # Reuse the current plan's canonical declaration checks. No stage selection
+    # or execution, remote authentication, or approval is inferred.
+    fingerprints, _, required_gates = validate_current_plan_declarations(context, plan)
     metrics = context['metrics']
-    stages = plan.get('execution_order', [])
-    reusable = plan.get('reusable_stages', [])
-    applicable = plan.get('applicable_skills', [])
-    required_gates = plan.get('required_gates', [])
+    stages = plan['execution_order']
+    reusable = plan['reusable_stages']
+    applicable = plan['applicable_skills']
     material_commits = metrics['material_commits']
+    measures = {
+        'planning_amplification': (metrics['planning_runs'], context['controller_cycle'], 'zero_controller_cycle'),
+        'validation_amplification': (
+            metrics['focused_checks'] + metrics['full_suites'], len(required_gates), 'zero_required_gates'
+        ),
+        'delegation_amplification': (metrics['subskill_calls'], len(applicable), 'zero_applicable_skills'),
+        'publication_amplification': (
+            material_commits + metrics['handoff_commits'], material_commits, 'zero_material_commits'
+        ),
+        'reuse_ratio': (len(reusable), len(stages), 'zero_stages'),
+        'remote_collections_per_material_commit': (
+            metrics['remote_collections'], material_commits, 'zero_material_commits'
+        ),
+    }
     payload = {
         'schema_version': 1,
         'contract_version': context['contract_version'],
         'controller_context_id': context['controller_context_id'],
+        'controller_revision': context['controller_revision'],
         'controller_cycle': context['controller_cycle'],
+        'plan_fingerprint': plan['plan_fingerprint'],
+        'plan_context_fingerprints': fingerprints,
+        'plan_provenance': 'UNKNOWN',
+        'raw_metrics_scope': 'cumulative-controller-context',
         'raw_metrics': metrics,
-        'kpis': {
-            'planning_amplification': ratio(metrics['planning_runs'], context['controller_cycle']),
-            'validation_amplification': ratio(metrics['focused_checks'] + metrics['full_suites'], len(required_gates)),
-            'delegation_amplification': ratio(metrics['subskill_calls'], len(applicable)),
-            'publication_amplification': (
-                ratio(material_commits + metrics['handoff_commits'], material_commits) if material_commits else None
-            ),
-            'reuse_ratio': ratio(len(reusable), len(stages)),
-            'remote_collections_per_material_commit': (
-                ratio(metrics['remote_collections'], material_commits) if material_commits else None
-            ),
-        },
+        'kpis': {name: ratio(n, d) for name, (n, d, _) in measures.items()},
         'plan_counts': {
             'stages': len(stages),
             'reused_stages': len(reusable),
@@ -80,11 +91,9 @@ def main() -> int:
             'applicable_skills': len(applicable),
         },
     }
-    if material_commits == 0:
-        payload['kpi_unknowns'] = {
-            'publication_amplification': 'zero_material_commits',
-            'remote_collections_per_material_commit': 'zero_material_commits',
-        }
+    unknowns = {name: reason for name, (_, d, reason) in measures.items() if not d}
+    if unknowns:
+        payload['kpi_unknowns'] = unknowns
     if args.baseline:
         payload['baseline'] = baseline_summary(load(Path(args.baseline)))
     out=Path(args.out).resolve()
