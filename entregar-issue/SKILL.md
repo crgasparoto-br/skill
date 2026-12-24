@@ -8,7 +8,7 @@ description: "Conduzir a entrega ponta a ponta de issues em repositorios de soft
 
 ## Objetivo
 
-Candidato minimo, completo, rastreavel e localmente verde. Controlador possui ciclo/identidade/contrato/plano/implementacao/validacoes/higiene/gates/freeze/remediacao/handoff; nao delegar etapa que recrie estado ou releia problema.
+Um candidato minimo, completo, rastreavel e localmente verde. Controlador possui ciclo/identidade/contrato/plano/implementacao/validacoes/higiene/gates/freeze/remediacao/handoff; nao delegar etapa que recrie estado ou releia problema.
 
 Concluir a entrega em **uma unica invocacao de nivel superior**, salvo impedimento real. Estado de CI `pending-no-run`, `queued`, `waiting` ou `in_progress` nunca e motivo para devolver o controle ao usuario: transferir a propriedade temporaria da CI para `corrigir-ci`, aguardar o terminal e retomar automaticamente a entrega.
 

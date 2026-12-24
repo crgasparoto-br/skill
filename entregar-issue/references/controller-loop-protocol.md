@@ -128,3 +128,5 @@ Somente `entregar-issue` incrementa `controller_cycle`. Estados internos do Entr
 - CI nao terminal no material head: aplicar `references/remote-gate.md`, delegar automaticamente a `corrigir-ci`, retomar em `finalize-after-ci`; nunca novo acionamento, discovery ou ping-pong.
 - documentacao/assets isolados: perfil `light`; config/schema, testes ou gerados preservam apenas os gates aplicaveis.
 - finding novo nos mesmos arquivos: novo `work_item_fingerprint`; igualdade de paths nao autoriza reuso.
+
+Nunca encerrar com o rotulo vago `limite-atingido-com-pendencias`; se existir impedimento real, usar a classificacao de `references/controller-result-template.md` com evidencias por obrigacao pendente.
