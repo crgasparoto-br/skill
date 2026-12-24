@@ -73,3 +73,10 @@ Nunca chamar aprovacao interna de conclusao operacional. Nunca usar CI pendente 
 - evidencia do `validate_terminal_handoff.py` para o subject atual antes de liberar auditoria independente, incluindo `published_handoff_head_sha`, `current_head_sha` de leitura remota posterior a ultima escrita e prova de igualdade entre ambos;
 - findings fechados com SHA corretivo;
 - audit escapes, melhorias de Skills e controles reutilizaveis.
+
+## Gatilhos e invariantes do control plane
+
+**Saida**
+
+Nunca afirmar independencia apenas por trocar de Skill no mesmo contexto. Para qualquer saida `aprovado-internamente-pendente-auditoria-independente`, exigir CI material terminal verde e fechamento coerente com `audit_transport`: em `certified-handoff`, `artifact_reuse` sem foreign target ativo e `terminal_handoff=READY` com `repository/work_item/PR`, `material_head_sha` e `published_handoff_head_sha`; em `native-github-audit`, contrato canonico confiavel no trusted anchor, `terminal_native_audit_ready=READY`, identidade remota exact-head e nenhuma dependencia de
+   `.audit/entregar-issue`. Nao usar CI pendente como estado final voluntario e nao usar retorno vago de limite atingido com pendencias; se a execucao realmente nao puder continuar, descrever o impedimento concreto em `bloqueado-por-impedimento-real` e `Libera auditoria: NAO`. Entregar requisitos fechados/abertos, arquivos, comandos, evidencias, findings agrupados, SHA congelado, estado remoto e proximo gate real.

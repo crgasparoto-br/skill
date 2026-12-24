@@ -1,5 +1,19 @@
 # Gate remoto por SHA
 
+## Quando ler este arquivo
+
+Ler quando o SKILL.md exige o procedimento, antes da fase correspondente.
+
+## Índice
+
+- [Snapshot inicial e transferencia de ownership](#snapshot-inicial-e-transferencia-de-ownership)
+- [Falha remota concluida](#falha-remota-concluida)
+- [Base e merge preview](#base-e-merge-preview)
+- [Workflows](#workflows)
+- [Ordem entre CI e handoff terminal](#ordem-entre-ci-e-handoff-terminal)
+- [Procedimento por fase](#procedimento-por-fase)
+- [Gatilhos e invariantes do control plane](#gatilhos-e-invariantes-do-control-plane)
+
 Observacao remota somente leitura do material SHA: snapshot inicial sob `delivery-snapshot`, transferencia para `corrigir-ci` e criterios de aplicabilidade de workflows. Politica de acoes permitidas: `contracts/github-actions-policy.md`.
 
 ## Snapshot inicial e transferencia de ownership
@@ -76,3 +90,24 @@ O pacote de readiness certifica um material head que ja passou pelos gates locai
 **Fast path de CI**
 
 - CI nao terminal no material head: transferir automaticamente para `corrigir-ci` como subrotina e retomar no mesmo controlador somente quando houver terminal verde ou impedimento real. O retorno verde deve cair diretamente em `finalize-after-ci`; nunca exigir novo acionamento do usuario, nunca reiniciar discovery e nunca entrar em ping-pong `entregar -> corrigir -> entregar -> corrigir`.
+
+## Gatilhos e invariantes do control plane
+
+**Autoridade e invariantes**
+
+7. Aplicar `references/remote-gate.md`: `ci_mode=delivery-snapshot` somente ate primeira observacao material; CI nao terminal verde transfere ownership exclusivamente para `corrigir-ci` em `ci-remediation-loop`. Nunca intercalar polling, rerun/dispatch ou devolver CI pendente se a subrotina puder continuar.
+7.1. `corrigir-ci` **nao pode invocar `entregar-issue` de volta** em modo delegado. Ao atingir CI verde, devolver exatamente um envelope validado `return_control_to=entregar-issue`, `next_phase=finalize-after-ci`, `ci_owner_closed=true`, identidade material e evidencias exact-SHA conforme `references/finalize-after-ci.md`.
+7.2. Retomar diretamente em `finalize-after-ci`: aplicar refreeze se material mudou, preservar gates validos se nao mudou; resolver transporte no trusted anchor e fechar somente pela rota aplicavel, sem `.audit` em `native-github-audit`.
+7.3. PR aberta: executar `references/pr-conflict-resolution.md` no preflight e antes gate final/primeira observacao de CI. `dirty` ou merge Git conflitado exige resolucao na mesma PR; `blocked`, `behind`, `unstable` nao sao conflitos por si so. Resolucao e escrita material, nunca `result-only-child`.
+
+**Remoto e handoff**
+
+Usar `ci_mode=delivery-snapshot` somente para a primeira observacao do material SHA, transferir automaticamente a propriedade temporaria para `corrigir-ci` quando o run ainda nao estiver terminal verde e, no retorno, retomar obrigatoriamente em `finalize-after-ci`. Antes do fechamento terminal, resolver `audit_transport` conforme `references/native-github-audit-contract.md`; carregar `references/terminal-handoff.md` somente para `certified-handoff`.
+
+1. Reconsultar head/base e executar `references/pr-conflict-resolution.md`; PR `dirty` exige resolucao material na mesma PR e novo gate/freeze. Reconciliar delta externo sem force-push para restaurar SHA material antigo. Para correcao exclusiva de `result-only-child` stale, aplicar a excecao estreita de `references/result-only-pr-recovery.md` e `scripts/validate_result_only_pr_recovery.py`; nunca force material.
+1.1. PR substituta somente se preservacao segura impossivel, `replacement_pr_budget=1`; aplicar `references/result-only-pr-recovery.md` antes de criar branch/PR, e simular antes de publicar resultados.
+2. Publicar rodada multi-arquivo atomicamente em um commit material quando API permitir. Filho `result-only` terminal somente apos resultado CI material (salvo checkpoint nao auditavel por impedimento real de runtime). Antes de blobs por connector, aplicar `references/large-artifact-transport.md`.
+3. Fazer uma unica observacao inicial somente leitura sob `delivery-snapshot`; aplicar integralmente a transferencia de ownership de `references/remote-gate.md`.
+4. CI nao verde (`pending-no-run`, `queued`, `in_progress`, `waiting`, `completed/failure`, `cancelled` ou outro terminal nao verde): transferir imediatamente para `corrigir-ci` em `ci_mode=ci-remediation-loop` na mesma invocacao, sem novo prompt.
+5. Passar o envelope completo de `references/remote-gate.md`; `actionable-delivery` e remediado pela subrotina, que nao chama `entregar-issue` de volta.
+6. Recebido `ci_state=green` e `ci_owner_closed=true`, executar imediatamente `scripts/finalize_after_ci_checkpoint.py` e aplicar `references/finalize-after-ci.md`: reconsultar PR/head, preservar gates validos se material identico; caso contrario `material_dirty_since_freeze` e `reason=post-ci-refreeze`. Impedimento real implica `bloqueado-por-impedimento-real`, `Libera auditoria: NAO`.

@@ -1,5 +1,21 @@
 # Vinculo do pacote de entrega ao alvo atual
 
+## Quando ler este arquivo
+
+Ler quando o SKILL.md exige o procedimento, antes da fase correspondente.
+
+## Índice
+
+- [Objetivo](#objetivo)
+- [Preflight obrigatorio](#preflight-obrigatorio)
+- [Estados](#estados)
+- [Regra de reset sem destruicao](#regra-de-reset-sem-destruicao)
+- [Connector-only](#connector-only)
+- [Controle discriminante canonico](#controle-discriminante-canonico)
+- [Fronteira de escopo da issue](#fronteira-de-escopo-da-issue)
+- [Procedimento por fase](#procedimento-por-fase)
+- [Gatilhos e invariantes do control plane](#gatilhos-e-invariantes-do-control-plane)
+
 > **Escopo:** as regras de `.audit/entregar-issue` e `result-only-child` deste documento aplicam-se somente a `audit_transport=certified-handoff`. Em `native-github-audit`, vincular o alvo diretamente por identidade remota exact-SHA e pelo contrato canonico confiavel, sem pacote `.audit`.
 
 ## Objetivo
@@ -70,3 +86,17 @@ A identidade do target nao prova autoria de todo o diff acumulado da PR. Captura
 
 3. Antes de reutilizar qualquer artefato existente, aplicar `references/delivery-target-binding.md`. Em checkout local, `controller_cli.py init-context` classifica automaticamente `.audit/entregar-issue` e, quando `base_sha` estiver disponivel, prova origem herdada comparando bytes via Git contra esse SHA exato. Em `connector-only`, materializar `handoff-ready.json` e `specification-snapshot.json` do head remoto quando existirem, materializar os mesmos paths do base SHA em diretorio separado e executar `scripts/delivery_target_binding.py --base-audit-dir <base>`.
 4. Se o estado for `inherited-base-artifact`, `foreign-target`, `partial-current-target` ou `unbound-or-invalid`, manter `reuse_allowed=false`, ignorar o pacote anterior como evidencia e reconstruir os artefatos canonicos da entrega atual. `inherited-base-artifact` e historico neutro da base, nao finding do produto e nao evidencia de que a entrega atual produziu handoff. Isso nao bloqueia a implementacao e nao autoriza apagar historico.
+
+## Gatilhos e invariantes do control plane
+
+**Estado e contratos**
+
+Inicializar contexto uma vez por `scripts/controller_cli.py init-context`; o comando deve registrar `artifact_reuse` classificando qualquer pacote `.audit/entregar-issue` existente antes de permitir reuso. Atualizar identidade, fontes, baseline, workflows e metricas em uma unica chamada `refresh-context` quando possivel; `refresh-context` deve reclassificar o pacote contra `repository/base_ref/branch/PR` atuais mesmo quando nenhum outro campo material mudou.
+   Depois de reconstruir/publicar um pacote que antes era `foreign-target`, executar `refresh-context` novamente e exigir `artifact_reuse.status=current-target` no modo com contexto local, ou a classificacao equivalente via `delivery_target_binding.py` em `connector-only`. Registrar `planning_runs`, `subskill_calls`, `focused_checks`, `full_suites`, `remote_collections`, `material_commits`, `handoff_commits` e reuso; timestamps e telemetria nao invalidam etapas. Gerar KPIs com `scripts/report_controller_efficiency.py` quando avaliar performance do controlador.
+
+**Preflight**
+
+6. Capturar `observed_head_before_work` como `work_item_start_sha` imutavel antes da primeira escrita material. Nunca substituir esse SHA pela base da PR nem pelo head corrente depois da implementacao. Reutilizar descoberta somente quando os fingerprints **e** `artifact_reuse.status=current-target` permitirem; `fresh` significa trabalho novo, nao reuso.
+6.1. Manter identidade canonica separada: `issue_number=controller.issue` e `pull_request_number=controller.pull_request`. Quando a entrada vier como PR, resolver a issue entregue pela relacao remota/closure/handoff; nunca usar o numero da PR como `specification-snapshot.issue`.
+6.2. Se PR aberta, aplicar `references/pr-conflict-resolution.md` antes da primeira escrita material, com head/base remotos frescos; conflito real resolvido na mesma PR.
+6.3. Capturar `observed_head_before_work` no head integrado se antes da implementacao; preservar rastreabilidade e invalidar descendentes se posterior, conforme referencia.

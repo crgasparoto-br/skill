@@ -68,3 +68,14 @@ O validador aplica cinco regras bloqueantes sobre asset permanente: teste numera
 
 11. Para toda **nova** rejeicao independente, consumir o `rejection_id` emitido pela auditoria e produzir `learning-closure.json` com `source_event.kind=independent-rejection` e o mesmo `source_event.rejection_id`; anexar a rejeicao ao fechamento aplicavel. Quando uma reauditoria declarar `same-finding-still-open` e reutilizar explicitamente o `rejection_id` anterior, tratar como continuacao do mesmo evento: atualizar a remediacao existente sem criar novo learning event, novo escape ou controle herdado duplicado. Nunca inventar ou rederivar identificador para fazer o handoff passar. Classificar `implementation-only` ou `systemic-escape`; somente o sistemico exige promocao generica com casos de transferencia e mudancas permanentes de prevencao/deteccao.
 12. Quando houver alteracao permanente de Skill, executar `scripts/validate_skill_genericity.py --skill-root .`; teste numerado por issue, regra historica derivada de issue, caminho absoluto de host, identificador concreto em prosa ou host externo concreto bloqueiam o ciclo. Identificador dentro de trecho ou bloco de codigo e exemplo delimitado, nao prosa normativa, e dominio reservado de exemplo e o mecanismo correto para host ilustrativo.
+
+## Gatilhos e invariantes do control plane
+
+**Autoridade e invariantes**
+
+13. Toda rejeicao independente deve possuir `rejection_id` estavel, aparecer explicitamente em `audit-escape-closure.json` e produzir `learning-closure.json`; `implementation-only` dispensa apenas promocao global, nunca o fechamento do escape. Nunca criar regra permanente acoplada a repositorio, produto, issue, PR, branch, SHA ou path concreto.
+14. Antes de adicionar novo invariant global, tentar representa-lo em risk family/gate existente conforme `references/gate-registry.md`.
+
+**Remediacao**
+
+8. Se uma auditoria independente encontrou finding bloqueante em candidato antes aprovado internamente, classificar primeiro `targeted-remediation|systemic-remediation`. Para targeted, fechar exatamente o caso literal e superficies diretamente impactadas; para systemic, fechar a **classe do escape** com casos irmaos, teste preventivo, controle adversarial reutilizavel e fortalecimento de prevencao + deteccao. Nao promover um defeito local a sistemico apenas porque houve audit escape.

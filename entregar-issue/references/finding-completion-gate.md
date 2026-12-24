@@ -7,6 +7,8 @@ Ler quando houver pedido de implementação de pendências de issue, PR ou audit
 ## Índice
 
 
+
+- [Gatilhos e invariantes do control plane](#gatilhos-e-invariantes-do-control-plane)
 - [Procedimento por fase](#procedimento-por-fase)
 - [Entrada e escopo](#entrada-e-escopo)
 - [Ledger obrigatório](#ledger-obrigatório)
@@ -109,3 +111,10 @@ Usar os nomes efetivos de checks exigidos pela proteção da branch; não inferi
 6. Em bloqueio externo real, registrar motivo e desbloqueio na PR; não pedir novo comando nem prometer trabalho assíncrono.
 
 Anti-padrões proibidos: corrigir só itens simples; deixar casos rotulados sem fonte e apresentar o corpus como certificado; chamar documentação de pendência de implementação; devolver ao usuário por CI pendente; declarar conclusão com P1 aberto.
+
+## Gatilhos e invariantes do control plane
+
+**Completude**
+
+Para qualquer pedido de 'implementar pendências', 'implementar todas as pendências' ou equivalente, seja a fonte uma auditoria, issue, PR, comentários, checklist ou critérios de aceite, aplicar obrigatoriamente `references/finding-completion-gate.md` antes da primeira edição e antes de declarar resultado. Unificar todas as fontes em um ledger e executar cada obrigação aplicável até verificação ou impedimento real comprovado. Publicação de commit, CI iniciada ou CI verde isolada não constitui entrega integral.
+   Aprovacao independente exige contexto separado, mas não impede que toda correção executável seja concluída primeiro. Um commit parcial ou CI iniciado nunca encerram o ledger de achados. 

@@ -31,3 +31,9 @@ Simular mentalmente uma edicao errada que passa por leitura remota mas sobrescre
 ## Relatorio
 
 Registrar na PR paths editados, SHA anterior e posterior, estrategia de escrita (Contents API ou tree/commit/ref), checks executados/nao executados, resultados exact-SHA e pendencias reais. Nao tratar uso de connector como excecao aos contratos de dominio, testes, seguranca ou handoff.
+
+## Gatilhos e invariantes do control plane
+
+**Preflight**
+
+2.1. Se o checkout falhar mas GitHub connector permitir leitura e escrita, **continuar implementacao pelo conector** conforme `references/github-connector-write-fallback.md`, preservando SHA/branch, diff minimo, CAS por blob/ref, leitura pos-escrita e verificacao exact-SHA. Falha de `git clone`, DNS ou ambiente local nao encerra a rodada enquanto houver alternativa remota executavel. Falta de Prettier/Chrome local nao permite atestar teste verde; consumir gates canonicos remotos e delegar CI a `corrigir-ci`, sem relaxar cobertura ou evidencias.

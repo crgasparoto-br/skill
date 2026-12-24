@@ -42,3 +42,14 @@ Nao exigir mudanca textual literal na issue. Se o diff alterar uma dessas regras
 - **Default operacional:** `feature_beta` passa de `disabled-by-default` para `enabled-by-default`, enquanto um runbook continua declarando o default antigo como regra vigente. O gate deve falhar.
 
 O controle deve passar somente quando as alegacoes antigas restantes estiverem explicitamente historicas, aposentadas, de compatibilidade ou exemplo.
+
+## Gatilhos e invariantes do control plane
+
+**Readiness**
+
+10. Se o contrato ou a implementacao pretendida alterar regra normativa de autorizacao, permissao, default, provisionamento, disponibilidade, rota, estado ou comportamento automatico, ativar `references/documentation-semantic-drift-gate.md`; registrar desde o readiness os termos/claims antigos e novos que deverao ser reconciliados no SHA final.
+
+**Remediacao**
+
+13. Depois da remediacao, repetir a saturacao completa das familias afetadas e a colheita barata de blockers antes de consumir outra auditoria independente; **nao reenviar para nova auditoria** enquanto a classe de escape ou qualquer blocker aplicavel permanecer aberto. Para escape `documentation-claim-drift`, a classe so fecha depois de `DOC-SEMANTIC-DRIFT-001` encontrar e reconciliar alegacoes antigas em pelo menos duas superficies documentais sinteticas/transferiveis, sem depender do caso original. Fingerprints iguais sem nova evidencia exigem causa raiz, nao nova tentativa cega.
+14. Se a remediacao criar novo material head depois de uma medicao quantitativa, marcar a medicao stale e reexecutar o protocolo no novo SHA antes do refreeze; nao reancorar o resultado antigo apenas alterando `head_sha` na matriz.

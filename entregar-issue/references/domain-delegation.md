@@ -40,3 +40,13 @@ Validar contrato, `input_fingerprint`, `reused`, identidade, artefatos e caminho
 - `documentacao-repositorio`: acionar somente para reorganizacao ampla, ADR/runbook/API, contradicao global ou impacto documental que exceda o delta local.
 
 Canonicalizar pedidos por `skill + requirements + paths + input_fingerprint`. Para `reuse-candidate`, verificar hash, identidade, resultado e artefato antes de pular a chamada.
+
+## Gatilhos e invariantes do control plane
+
+**Especialidades**
+
+- `design-interface`: duas fases com fingerprints distintos, `mode=guidance` antes primeira edicao visual e `mode=internal-verification` apos diff e antes gate final. Nova tela/pagina/rota navegavel sempre impacto visual material; aplicar verificacao integral em `references/domain-delegation.md`.
+- `fluxos-conversacionais`: continuidade persistida, callbacks, filas, retry, idempotencia, expiracao, cancelamento ou concorrencia.
+- `documentacao-repositorio`: somente impacto amplo, ADR/runbook/API ou contradicao global.
+
+Canonicalizar por `skill + requirements + paths + input_fingerprint`; `reuse-candidate` exige hash, identidade, resultado e artefato.

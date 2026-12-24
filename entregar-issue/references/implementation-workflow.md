@@ -7,6 +7,8 @@ Ler sempre: define preparar, implementar, validar durante a edição e fechar po
 ## Índice
 
 
+
+- [Gatilhos e invariantes do control plane](#gatilhos-e-invariantes-do-control-plane)
 - [Procedimento por fase](#procedimento-por-fase)
 - [Principio](#principio)
 - [Preparar](#preparar)
@@ -120,3 +122,15 @@ Nenhum requisito segue ao gate final com superficie material conhecida sem contr
 
 7. Antes de parecer interno favoravel, repetir o gate final completo no SHA final. Para `failed_gate.deterministic=true`, executar o **mesmo comando** de `failed_gate.command`, sem substituir por teste ou lint parcial. Registrar replay, SHA, exit code zero e evidencia real em `audit-remediation.json`; seu validador deve passar antes do handoff. Se o gate consumir a propria certificacao, aplicar `references/certificate-postconditions.md`: preparacao nao publicavel, replay factual e fechamento final estrito; nos demais casos, replay antes do freeze.
 7.1. Quando checkout local executavel estiver disponivel, alinhar o gate final deterministico com a sequencia dos checks obrigatorios do workflow corrente para os arquivos/superficies afetados (por exemplo formatacao -> lint -> typecheck -> testes -> build quando declarados). Um passo anterior vermelho significa que passos posteriores estao `not-reached`, nunca verdes por inferencia. Em `connector-only`, nao inventar paridade local: exigir evidencia remota existente para o gate especifico antes de marcar o finding como fixed.
+
+## Gatilhos e invariantes do control plane
+
+**Implementacao**
+
+0. `design-interface` em `pre-implementation`: executar `mode=guidance` antes da primeira edicao visual, com requisitos, caminhos, cenarios, design system e fingerprint conforme `references/domain-delegation.md`; preservar `write_owner`.
+1. Antes da primeira edicao material de cada work item, aplicar integralmente `references/controller-adversarial-evidence.md`: converter `plausible_wrong_implementation + risk_surfaces` em testes positivos, controle negativo primario por `risk_family + surface` (discriminante) e regressao; provar que distinguem a implementacao errada quando automatizavel. Especialmente `evidence-effect-scope`, `semantic-identity-propagation`, `relational-semantic-integrity` (`REL-SEM-001`), nunca substituir boundary real por mock ou fixture.
+2. Desempenho/latencia: aplicar `references/performance-critical-path-gate.md` e procedimento de `references/controller-adversarial-evidence.md` no entrypoint produtivo, preencher `performance_contract.operations`, `optimized_branch`; executar `PERF-STAGE-ATTR-001`/`PERF-CRITICAL-WORK-001` e `PERF-BENCH-PATH-001` se benchmark. A/A/B pre-declarado em `references/benchmark-aa-b-plan.json`, `scripts/benchmark_aa_b.py`, `PERF-BENCH-NOISE-001`, `PERF-BENCH-DECISION-001`, `PERF-BENCH-COHORT-001`; UNKNOWN nunca ganho.
+3. Alterar o menor conjunto coeso que entregue o comportamento ponta a ponta e executar validacoes focadas durante a edicao.
+4. Fechar por requisito e por obrigacao com prova positiva, negativa por `risk_surfaces`, casos irmaos e regressao em `requirement-attack-matrix.json`, conforme `references/requirement-closure-gate.md`. `obligation_control_map` e `test_coverage_contract` completos; para requisito estrutural executar `references/structural-invariant-gate.md`, efeito correto nao substitui forma exigida.
+5. Referencia posterior: `REF-LIVE-001`; destino temporal: `TEMP-PERIOD-001`/`TEMP-DEST-001` conforme aplicabilidade. Reporting retido: `coverage_contract.retained_tiers`, controle proprio por tier no entrypoint real e probe de borda/timezone, conforme `references/temporal-consistency-gate.md`.
+6. Quando `produced_diff` estabilizar, executar uma reconciliacao pos-diff das superficies conforme `references/implementation-workflow.md`, incluindo `scripts/map_runtime_consumers.py`, `coverage.complete=false` implica `UNKNOWN`. Nova superficie reabre o mesmo work item sem recalcular o plano inteiro.

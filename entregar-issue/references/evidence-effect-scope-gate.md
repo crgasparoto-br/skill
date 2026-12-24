@@ -44,3 +44,9 @@ Uma implementacao pode validar que existe uma evidencia/aprovacao legitima, vali
 Aplicar a checagem o mais perto possivel da mutacao definitiva. Se houver validacao em service e persistencia concorrente/transacional, preservar o mesmo invariante no ponto de commit quando o escopo puder mudar entre preflight e efeito.
 
 Na rejeicao, provar ausencia de efeito observavel: nenhuma linha, evento, timestamp, chamada outbound, estado parcial ou efeito secundario correspondente ao item nao autorizado.
+
+## Gatilhos e invariantes do control plane
+
+**Readiness**
+
+9. Se o contrato disser que uma operacao, restricao, recurso ou mutacao deve estar relacionada a evidencia, escopo revisado/aprovado ou decisao anterior, ativar `references/evidence-effect-scope-gate.md`, declarar `authorization:evidence-effect-scope` e incluir explicitamente branches emergenciais/override/excecao entre os casos discriminantes quando existirem.
