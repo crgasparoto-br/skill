@@ -8,7 +8,7 @@ description: "Conduzir a entrega ponta a ponta de issues em repositorios de soft
 
 ## Objetivo
 
-Produzir um candidato completo, rastreavel, localmente verde, minimo. Controlador possui ciclo/identidade/contrato/plano/implementacao/validacoes/higiene/gates/freeze/remediacao/handoff; nao delegar etapa que recrie estado ou releia problema.
+Candidato minimo, completo, rastreavel e localmente verde. Controlador possui ciclo/identidade/contrato/plano/implementacao/validacoes/higiene/gates/freeze/remediacao/handoff; nao delegar etapa que recrie estado ou releia problema.
 
 Concluir a entrega em **uma unica invocacao de nivel superior**, salvo impedimento real. Estado de CI `pending-no-run`, `queued`, `waiting` ou `in_progress` nunca e motivo para devolver o controle ao usuario: transferir a propriedade temporaria da CI para `corrigir-ci`, aguardar o terminal e retomar automaticamente a entrega.
 
@@ -168,7 +168,7 @@ Executar `scripts/plan_execution.py` uma vez com contexto, requisitos, plano ant
 Seguir `references/implementation-workflow.md`.
 
 0. Visual: `mode=guidance` antes primeira edicao, `references/domain-delegation.md`, preservar `write_owner`.
-1. Antes de editar, `references/controller-adversarial-evidence.md`: `plausible_wrong_implementation + risk_surfaces`, positivo, controle negativo primario por `risk_family + surface`, regressao; provar discriminacao quando automatizavel. `evidence-effect-scope`, `semantic-identity-propagation`, `relational-semantic-integrity`/`REL-SEM-001` exigem boundary real.
+1. Antes da primeira edicao material de cada work item, `references/controller-adversarial-evidence.md`: `plausible_wrong_implementation + risk_surfaces`, positivo, controle negativo primario por `risk_family + surface`, regressao; provar discriminacao quando automatizavel. `evidence-effect-scope`, `semantic-identity-propagation`, `relational-semantic-integrity`/`REL-SEM-001` exigem boundary real.
 2. Desempenho: `references/performance-critical-path-gate.md`/adversarial, `performance_contract.operations`, `optimized_branch`, `PERF-STAGE-ATTR-001`, `PERF-CRITICAL-WORK-001`, `PERF-BENCH-PATH-001` se benchmark; A/A/B pre-declarado `references/benchmark-aa-b-plan.json` e `scripts/benchmark_aa_b.py`: `PERF-BENCH-NOISE-001`, `PERF-BENCH-DECISION-001`, `PERF-BENCH-COHORT-001`; UNKNOWN nunca ganho.
 3. Menor conjunto coeso, comportamento ponta a ponta, checks focados. Fechar cada obrigacao: `obligation_control_map`, `test_coverage_contract`, provas em `requirement-attack-matrix.json`; exigir `references/structural-invariant-gate.md` quando aplicavel.
 4. `REF-LIVE-001`, `TEMP-PERIOD-001`, `TEMP-DEST-001`, por tier `coverage_contract.retained_tiers` conforme gates. Ao estabilizar diff, reconciliacao pos-diff (`scripts/map_runtime_consumers.py`, `coverage.complete=false` implica `UNKNOWN`); reabrir mesmo work item sem recalcular o plano inteiro.

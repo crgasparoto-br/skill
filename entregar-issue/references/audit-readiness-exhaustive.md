@@ -74,14 +74,15 @@ essa expectativa nao substitui sua capacidade de refutar o candidato.
 
 **Gate final e freeze**
 
+3. Executar `internal-adversarial-gate` e todos os controles especializados aplicaveis no SHA final conforme `references/audit-readiness-exhaustive.md`. Impacto visual exige `internal-verification`; guidance nao fecha. Reaplicar `CANON-DIVERGENCE-001`, `REL-SEM-001`, gates temporal/liveness, `AUTH-EFFECT-SCOPE-001`, `PERF-STAGE-ATTR-001`, `PERF-CRITICAL-WORK-001`, `PERF-BENCH-PATH-001` e A/A/B com `PERF-BENCH-NOISE-001`, `PERF-BENCH-DECISION-001`, `PERF-BENCH-COHORT-001` quando aplicaveis; audit escape reexecuta controles herdados e casos irmaos.
+4. Executar integralmente o protocolo de validadores e saturacao de `references/audit-readiness-exhaustive.md` no SHA final: `validate_specification_coverage.py`, `validate_requirement_attack_matrix.py`, `validate_risk_saturation.py`, `validate_inherited_controls.py`, `validate_handoff_readiness.py`, `validate_audit_escape_lineage.py`, `validate_independent_rejection_closure.py`, `validate_evidence_freshness.py` conforme condicoes ali explicitadas; nenhuma closure terminal `pending`, evidencia ancestral como atual ou superficie material sem controle.
+   Preservar `obligation_control_map`, `test_coverage_contract`, `documentation_consistency.status=passed`, `evidence-provenance.json`, histórico herdado e flags exatas.
+
+**Gate final e freeze**
+
    Antes de liberar o handoff publicado, se o `result-only-child` tocar `inherited-controls.json` ou `audit-escape-closure.json`, comparar os artefatos publicados tambem contra as versoes do **material parent**. A comparacao historica externa nao substitui essa prova local de monotonicidade do filho de resultados.
 5. Fazer blocker-harvest final barato: varrer todos os requisitos atômicos e familias canonicas ainda sem ataque, mesmo que um blocker anterior ja torne o candidato reprovavel. Quando houver mudanca normativa, executar `DOC-SEMANTIC-DRIFT-001` no SHA final e bloquear se `documentation_consistency` nao tiver termos antigos/novos, busca fora do diff, inventario completo ou se `documentation:canonical-claims` estiver ausente da matriz/saturacao.
 6. Congelar o **material head SHA** somente depois de requisitos, documentacao, especialidades, controles de escape, controles herdados, matriz de ataques, saturacao e gates estarem favoraveis. O commit posterior que contenha somente o pacote de handoff autorizado nao muda essa identidade material.
 7. Se houver finding, criar work items agrupados por causa e invalidar apenas descendentes afetados.
 8. Antes do freeze, rejeitar toda evidencia `quantitative` cujo `subject_sha` seja diferente do material head final. Nao aceitar equivalencia estrutural do delta como substituto de reexecucao da medicao.
 
-**Gate final e freeze**
-
-3. Executar `internal-adversarial-gate` e todos os controles especializados aplicaveis no SHA final conforme `references/audit-readiness-exhaustive.md`. Impacto visual exige `internal-verification`; guidance nao fecha. Reaplicar `CANON-DIVERGENCE-001`, `REL-SEM-001`, gates temporal/liveness, `AUTH-EFFECT-SCOPE-001`, `PERF-STAGE-ATTR-001`, `PERF-CRITICAL-WORK-001`, `PERF-BENCH-PATH-001` e A/A/B com `PERF-BENCH-NOISE-001`, `PERF-BENCH-DECISION-001`, `PERF-BENCH-COHORT-001` quando aplicaveis; audit escape reexecuta controles herdados e casos irmaos.
-4. Executar integralmente o protocolo de validadores e saturacao de `references/audit-readiness-exhaustive.md` no SHA final: `validate_specification_coverage.py`, `validate_requirement_attack_matrix.py`, `validate_risk_saturation.py`, `validate_inherited_controls.py`, `validate_handoff_readiness.py`, `validate_audit_escape_lineage.py`, `validate_independent_rejection_closure.py`, `validate_evidence_freshness.py` conforme condicoes ali explicitadas; nenhuma closure terminal `pending`, evidencia ancestral como atual ou superficie material sem controle.
-   Preservar `obligation_control_map`, `test_coverage_contract`, `documentation_consistency.status=passed`, `evidence-provenance.json`, histórico herdado e flags exatas.
