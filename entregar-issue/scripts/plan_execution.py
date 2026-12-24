@@ -294,6 +294,39 @@ def semantic_identity(identity: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def fingerprint_context(context: dict[str, Any]) -> dict[str, str]:
+    """The context fingerprints used by the planner and read-only inspection."""
+    return {
+        'identity': digest(semantic_identity(context['identity'])),
+        'sources': digest(context['source_manifest']),
+        'baseline': digest(context['baseline']),
+        'workflows': digest(context['workflow_inventory']),
+        'policy': digest(context['workflow_policy']),
+        'permissions': digest(context['permissions']),
+    }
+
+
+def preflight_stage_inputs(context: dict[str, Any], fingerprints: dict[str, str]) -> list[Any]:
+    return [
+        context['contract_version'], context['controller_context_id'],
+        context['repository'], context['repository_path'], context['issue'],
+        context['base_ref'], context['branch'], context.get('pull_request'),
+        fingerprints['permissions'], fingerprints['policy'],
+    ]
+
+
+def stage_input_fingerprint(name: str, inputs: Any) -> str:
+    return digest({'stage': name, 'inputs': inputs})
+
+
+def stage_fingerprint(name: str, input_fingerprint: str, dependency_fingerprints: dict[str, str]) -> str:
+    return digest({
+        'stage': name,
+        'input_fingerprint': input_fingerprint,
+        'dependency_fingerprints': dependency_fingerprints,
+    })
+
+
 def build_stages(
     deps: dict[str, Any],
     stage_inputs: dict[str, Any],
@@ -307,15 +340,11 @@ def build_stages(
         missing = [dependency for dependency in dependencies if dependency not in stages]
         if missing:
             raise ValueError(f'stage dependency graph is not topological for {name}: {missing}')
-        input_fingerprint = digest({'stage': name, 'inputs': stage_inputs[name]})
+        input_fingerprint = stage_input_fingerprint(name, stage_inputs[name])
         dependency_fingerprints = {
             dependency: stages[dependency]['fingerprint'] for dependency in dependencies
         }
-        fingerprint = digest({
-            'stage': name,
-            'input_fingerprint': input_fingerprint,
-            'dependency_fingerprints': dependency_fingerprints,
-        })
+        fingerprint = stage_fingerprint(name, input_fingerprint, dependency_fingerprints)
         previous_item = previous_stages.get(name, {}) if isinstance(previous_stages, dict) else {}
         reused = previous_item.get('fingerprint') == fingerprint
         invalidated_by: list[str] = []
@@ -402,6 +431,247 @@ def required_gates_from_registry(registry: dict[str, Any], *, profile: str, clas
     return sorted(result)
 
 
+def domain_skill_plan_item(request: dict[str, Any], stages: dict[str, Any]) -> dict[str, Any]:
+    stage = 'domain-guidance' if request['phase'] == 'pre-implementation' else 'domain-validation'
+    return {
+        'skill': request['skill'],
+        'action': stage_action(stages, stage, True),
+        'reason': request['reason'],
+        'input_fingerprint': digest([stages[stage]['fingerprint'], request['input_fingerprint']]),
+        'requirements': request['requirements'],
+        'paths': request['paths'],
+        'mode': request['mode'],
+        'phase': request['phase'],
+    }
+
+
+def stage_inputs_for_plan(
+    context: dict[str, Any], context_fingerprints: dict[str, str], *,
+    requirements: list[str], requirement_inputs: list[Any] | None,
+    implementation_scope: list[str], changed: list[str],
+    guidance_requests: list[dict[str, Any]], validation_requests: list[dict[str, Any]],
+    work_item_fingerprint: str, profile: str, classification: dict[str, bool],
+    gates: list[str],
+) -> dict[str, Any]:
+    """Rebuild planner inputs; complete structured requirements may be unavailable in a view."""
+    inputs = {
+        'preflight': preflight_stage_inputs(context, context_fingerprints),
+        # Observed changed files are implementation outputs. Keeping them out of this
+        # fingerprint prevents a successful edit from invalidating its own stage.
+        'domain-guidance': [guidance_requests, profile, work_item_fingerprint],
+        'implementation': [implementation_scope, requirements, work_item_fingerprint],
+        'documentation': [changed, classification['docs_only'], requirements, work_item_fingerprint],
+        'domain-validation': [validation_requests, profile, work_item_fingerprint],
+        'hygiene': [changed, classification['hygiene_applicable'], work_item_fingerprint],
+        'final-gate': [sorted(set(gates)), profile, context_fingerprints['baseline'], classification],
+        'internal-adversarial-gate': [semantic_identity(context['identity']), profile, requirements, work_item_fingerprint, sorted(set(gates))],
+        'freeze': [semantic_identity(context['identity'])],
+        'remote-gate': [context_fingerprints['policy'], context_fingerprints['workflows'], context.get('pull_request')],
+        'decision': [context['controller_cycle'], profile],
+    }
+    if requirement_inputs is not None:
+        inputs['contract'] = [context['issue'], context_fingerprints['sources'], *requirement_inputs]
+    return inputs
+
+
+def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> dict[str, Any]:
+    """Project plan declarations for one exact stage; never authorize execution.
+
+    Neither a self-consistent fingerprint nor an observed local file establishes
+    provenance, remote currency, capabilities, or a completed checkpoint.
+    """
+    validate_controller_context(context)
+    # The historic lightweight plan validator can raise TypeError for
+    # malformed nested declarations (for example an unhashable enum value).
+    try:
+        validate_execution_plan(plan)
+    except TypeError as exc:
+        raise ValueError('invalid execution plan declaration') from exc
+    work_item_start_sha = context.get('work_item_start_sha')
+    if work_item_start_sha is not None and not isinstance(work_item_start_sha, str):
+        raise ValueError('context work_item_start_sha must be a string or null')
+    for field in ('contract_version', 'controller_context_id', 'controller_revision', 'controller_cycle'):
+        if plan[field] != context[field]:
+            raise ValueError(f'plan/context {field} mismatch')
+    fingerprints = fingerprint_context(context)
+    if plan['context_fingerprints'] != fingerprints:
+        raise ValueError('plan/context material fingerprints mismatch')
+    deps = load_object(ROOT / 'contracts/stage-dependencies.json')
+    if deps.get('contract_version') != CONTRACT_VERSION:
+        raise ValueError('stage dependency contract version mismatch')
+    expected = deps['stages']
+    if stage not in expected:
+        raise ValueError(f'unknown stage: {stage}')
+    if plan['execution_order'] != list(expected):
+        raise ValueError('execution plan stage order differs from canonical stage dependencies')
+    stages = plan['stages']
+    for name, cfg in expected.items():
+        item = stages[name]
+        parents = cfg['depends_on']
+        parent_fingerprints = {parent: stages[parent]['fingerprint'] for parent in parents}
+        if item['depends_on'] != parents or item['dependency_fingerprints'] != parent_fingerprints:
+            raise ValueError(f'plan stage dependencies mismatch: {name}')
+        if item['fingerprint'] != stage_fingerprint(name, item['input_fingerprint'], parent_fingerprints):
+            raise ValueError(f'plan stage fingerprint mismatch: {name}')
+    if stages['preflight']['input_fingerprint'] != stage_input_fingerprint(
+        'preflight', preflight_stage_inputs(context, fingerprints)
+    ):
+        raise ValueError('plan/context preflight identity mismatch')
+    if plan['work_item_fingerprint'] != digest(plan['work_items']):
+        raise ValueError('plan work item fingerprint mismatch')
+    # Historical v2 plans remain readable by the planner, but their missing
+    # classification cannot establish the current registry's gate declarations.
+    if 'tests_touched' not in plan['change_classification']:
+        raise ValueError('stage inspection requires current classification; regenerate historical plan')
+    registry = load_object(ROOT / 'contracts/gate-registry.json')
+    gates = required_gates_from_registry(
+        registry, profile=plan['profile'], classification=plan['change_classification'],
+        signals=set(plan['risk_signals']),
+    )
+    if plan['required_gates'] != gates:
+        raise ValueError('plan required gates differ from gate registry for declared inputs')
+
+    # The producer's internal-plan documentation-delta entry corresponds to
+    # the canonical documentation stage. All other source names are exact.
+    internal_stage = {'implementation': 'implementation',
+                      'documentation-delta': 'documentation', 'hygiene': 'hygiene'}
+    if sorted(item['stage'] for item in plan['internal_plan']) != sorted(internal_stage):
+        raise ValueError('plan internal stage entries mismatch')
+    for item in plan['internal_plan']:
+        name = internal_stage[item['stage']]
+        if item['input_fingerprint'] != stages[name]['fingerprint']:
+            raise ValueError(f'plan internal stage fingerprint mismatch: {name}')
+        applicable = item['action'] != 'not-applicable'
+        if item['action'] != stage_action(stages, name, applicable):
+            raise ValueError(f'plan internal stage action mismatch: {name}')
+        # These are consistency checks of producer declarations, not grants.
+        if name in {'implementation', 'hygiene'} and item['write_owner'] != 'entregar-issue':
+            raise ValueError(f'plan internal stage owner mismatch: {name}')
+        if name == 'implementation' and not applicable:
+            raise ValueError('plan implementation must be applicable')
+        if name == 'hygiene' and applicable != plan['change_classification']['hygiene_applicable']:
+            raise ValueError('plan hygiene applicability mismatch')
+        if name == 'documentation':
+            expected_owner = 'entregar-issue' if applicable else 'documentacao-repositorio'
+            if item['write_owner'] != expected_owner:
+                raise ValueError('plan documentation owner mismatch')
+
+    by_stage = {item['stage']: item for item in plan['internal_plan']}
+    implementation = by_stage['implementation']
+    documentation = by_stage['documentation-delta']
+    hygiene = by_stage['hygiene']
+    requirements = implementation['requirements']
+    changed = documentation['paths']
+    if hygiene['paths'] != changed or any(
+        item['requirements'] != requirements for item in plan['internal_plan']
+    ):
+        raise ValueError('plan internal requirements or changed paths disagree')
+    # Validate nested phase/mode explicitly: the historic runtime validator
+    # checks request fingerprints, but does not constrain these fields.
+    for request in plan['domain_requests']:
+        if (not isinstance(request.get('phase'), str)
+                or request['phase'] not in {'pre-implementation', 'post-implementation'}
+                or not isinstance(request.get('mode'), str) or not request['mode']):
+            raise ValueError('plan domain request phase or mode is invalid')
+    requests = deduplicate_domain_requests(plan['domain_requests'])
+    if requests != plan['domain_requests']:
+        raise ValueError('plan domain request declarations are not canonical')
+    guidance = [item for item in requests if item['phase'] == 'pre-implementation']
+    validation = [item for item in requests if item['phase'] == 'post-implementation']
+    reconstructed = stage_inputs_for_plan(
+        context, fingerprints, requirements=requirements, requirement_inputs=None,
+        implementation_scope=implementation['paths'], changed=changed,
+        guidance_requests=guidance, validation_requests=validation,
+        work_item_fingerprint=plan['work_item_fingerprint'], profile=plan['profile'],
+        classification=plan['change_classification'], gates=gates,
+    )
+    for name, inputs in reconstructed.items():
+        if stages[name]['input_fingerprint'] != stage_input_fingerprint(name, inputs):
+            raise ValueError(f'plan stage input declaration mismatch: {name}')
+
+    phase_stage = {'pre-contract': 'contract', 'pre-implementation': 'domain-guidance',
+                   'post-implementation': 'domain-validation'}
+    expected_domain_work = [domain_skill_plan_item(request, stages) for request in requests]
+    for item in plan['skill_plan']:
+        if (not isinstance(item.get('phase'), str) or item['phase'] not in phase_stage
+                or not isinstance(item.get('mode'), str) or not item['mode']):
+            raise ValueError('plan skill phase or mode is invalid')
+    readiness = [item for item in plan['skill_plan'] if item.get('phase') == 'pre-contract']
+    if len(readiness) != 1:
+        raise ValueError('plan pre-contract entry count mismatch')
+    initial = readiness[0]
+    if (initial['skill'] != 'revisar-issue' or initial['action'] != 'conditional'
+            or initial.get('mode') != 'orchestrated-readiness-remediation'
+            or initial['requirements'] != requirements or initial['paths']):
+        raise ValueError('plan pre-contract entry is invalid')
+    expected_skills = sorted([initial, *expected_domain_work], key=lambda item: (
+        item['skill'], item['input_fingerprint']
+    ))
+    if plan['skill_plan'] != expected_skills:
+        raise ValueError('plan skill entries disagree with domain request declarations')
+    # Do not emit commands, arbitrary reasons, source contents, repository
+    # paths, publication flags, or any executable instruction.
+    work = [
+        {key: item[key] for key in ('stage', 'action', 'requirements', 'paths', 'write_owner',
+                                    'input_fingerprint')}
+        for item in plan['internal_plan'] if internal_stage[item['stage']] == stage
+    ]
+    skills = [
+        {key: item[key] for key in ('skill', 'action', 'requirements', 'paths', 'phase',
+                                    'mode', 'input_fingerprint')}
+        for item in plan['skill_plan'] if phase_stage[item['phase']] == stage
+    ]
+    return {
+        'kind': 'stage-inspection',
+        'scope': 'local-plan-declarations-only',
+        'contract_version': plan['contract_version'],
+        'controller_context_id': plan['controller_context_id'],
+        'controller_revision': plan['controller_revision'],
+        'controller_cycle': plan['controller_cycle'],
+        'plan_fingerprint': plan['plan_fingerprint'],
+        'context_fingerprints': fingerprints,
+        'identity': {
+            'repository': context['repository'],
+            'issue': context['issue'],
+            'pull_request': context.get('pull_request'),
+            'base_ref': context['base_ref'],
+            'branch': context['branch'],
+            'work_item_start_sha': work_item_start_sha,
+            **semantic_identity(context['identity']),
+        },
+        # This top-level context field is not part of the historic v2 hashes.
+        'work_item_start_sha_binding': 'UNKNOWN',
+        'stage': stage,
+        'stage_declaration': {
+            key: stages[stage][key] for key in (
+                'fingerprint', 'input_fingerprint', 'depends_on', 'dependency_fingerprints',
+                'reused', 'invalidated_by',
+            )
+        },
+        'declared_permissions': context['permissions'],
+        'profile': plan['profile'],
+        'plan_work_items': plan['work_items'],
+        'planned_internal_work': work,
+        'planned_skill_work': skills,
+        'plan_required_gates': gates,
+        # Invalidation is the registry's relationship; it does not specify
+        # which gate executes during a stage or grant authority to run it.
+        'gate_invalidation_controls': [
+            {'gate': item['id'], 'controls': item['controls']}
+            for item in registry['gates']
+            if item['id'] in gates and stage in item['invalidates']
+        ],
+        'contract_inputs': 'UNKNOWN',
+        'required_sources': 'UNKNOWN',
+        'capability_evidence': 'UNKNOWN',
+        'checkpoint': 'UNKNOWN',
+        'remote_identity': 'UNKNOWN',
+        'next_action': 'UNKNOWN',
+        'plan_provenance': 'UNKNOWN',
+        'authorization': False,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--controller-context', required=True)
@@ -419,14 +689,7 @@ def main() -> int:
 
     context = load_object(Path(args.controller_context).resolve())
     validate_controller_context(context)
-    context_fingerprints = {
-        'identity': digest(semantic_identity(context['identity'])),
-        'sources': digest(context['source_manifest']),
-        'baseline': digest(context['baseline']),
-        'workflows': digest(context['workflow_inventory']),
-        'policy': digest(context['workflow_policy']),
-        'permissions': digest(context['permissions']),
-    }
+    context_fingerprints = fingerprint_context(context)
     changed = read_changed_files(Path(args.changed_files).resolve())
     requirements, requirement_text, structured_requirements = read_requirements(
         Path(args.requirements).resolve() if args.requirements else None
@@ -575,27 +838,12 @@ def main() -> int:
     )
 
     deps = load_object(ROOT / 'contracts/stage-dependencies.json')
-    stage_inputs = {
-        'preflight': [
-            context['contract_version'], context['controller_context_id'],
-            context['repository'], context['repository_path'], context['issue'],
-            context['base_ref'], context['branch'], context.get('pull_request'),
-            context_fingerprints['permissions'], context_fingerprints['policy'],
-        ],
-        'contract': [context['issue'], context_fingerprints['sources'], *requirement_inputs],
-        # Observed changed files are implementation outputs. Keeping them out of this
-        # fingerprint prevents a successful edit from invalidating its own stage.
-        'domain-guidance': [guidance_requests, profile, work_item_fingerprint],
-        'implementation': [implementation_scope, requirements, work_item_fingerprint],
-        'documentation': [changed, classification['docs_only'], requirements, work_item_fingerprint],
-        'domain-validation': [validation_requests, profile, work_item_fingerprint],
-        'hygiene': [changed, classification['hygiene_applicable'], work_item_fingerprint],
-        'final-gate': [sorted(set(gates)), profile, context_fingerprints['baseline'], classification],
-        'internal-adversarial-gate': [semantic_identity(context['identity']), profile, requirements, work_item_fingerprint, sorted(set(gates))],
-        'freeze': [semantic_identity(context['identity'])],
-        'remote-gate': [context_fingerprints['policy'], context_fingerprints['workflows'], context.get('pull_request')],
-        'decision': [context['controller_cycle'], profile],
-    }
+    stage_inputs = stage_inputs_for_plan(
+        context, context_fingerprints, requirements=requirements, requirement_inputs=requirement_inputs,
+        implementation_scope=implementation_scope, changed=changed, guidance_requests=guidance_requests,
+        validation_requests=validation_requests, work_item_fingerprint=work_item_fingerprint,
+        profile=profile, classification=classification, gates=gates,
+    )
     missing_stage_inputs = set(deps['stages']) - set(stage_inputs)
     if missing_stage_inputs:
         raise ValueError(f'missing stage inputs: {sorted(missing_stage_inputs)}')
@@ -646,18 +894,7 @@ def main() -> int:
         'phase': 'pre-contract',
     }]
     for request in domain_requests:
-        stage = 'domain-guidance' if request['phase'] == 'pre-implementation' else 'domain-validation'
-        action = stage_action(stages, stage, True)
-        skill_plan.append({
-            'skill': request['skill'],
-            'action': action,
-            'reason': request['reason'],
-            'input_fingerprint': digest([stages[stage]['fingerprint'], request['input_fingerprint']]),
-            'requirements': request['requirements'],
-            'paths': request['paths'],
-            'mode': request['mode'],
-            'phase': request['phase'],
-        })
+        skill_plan.append(domain_skill_plan_item(request, stages))
     skill_plan.sort(key=lambda item: (item['skill'], item['input_fingerprint']))
 
     publication_allowed = bool(args.local_green and args.material_change)

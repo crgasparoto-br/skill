@@ -6,6 +6,8 @@ Ler quando o SKILL.md exige o procedimento, antes da fase correspondente.
 
 ## Índice
 
+- [Inspecao local de etapa](#inspecao-local-de-etapa)
+
 - [Unidade de ciclo](#unidade-de-ciclo)
 - [Estados](#estados)
 - [Contagem](#contagem)
@@ -130,3 +132,11 @@ Somente `entregar-issue` incrementa `controller_cycle`. Estados internos do Entr
 - finding novo nos mesmos arquivos: novo `work_item_fingerprint`; igualdade de paths nao autoriza reuso.
 
 Nunca encerrar com o rotulo vago `limite-atingido-com-pendencias`; se existir impedimento real, usar a classificacao de `references/controller-result-template.md` com evidencias por obrigacao pendente.
+
+## Inspecao local de etapa
+
+Com contexto e plano canonicos ja existentes, `scripts/controller_cli.py inspect-stage --context <controller.json> --plan <plan.json> --stage <stage>` imprime somente uma vista JSON das declaracoes daquela etapa; nao grava estado/resultado no repositorio, altera entradas, executa gate, atualiza checkpoint ou seleciona nova etapa.
+
+A vista recusa divergencias verificaveis de identidade de contexto, revisao/ciclo, fingerprints materiais, ordem/dependencias/gates e entradas de etapa reconstruiveis. O registry informa quais gates invalidam a etapa, nao onde sao executados. Planos historicos sem a classificacao atual continuam suportados pelo planner; esta inspecao exige replanejamento pelo fluxo existente.
+
+O plano v2 nao guarda a especificacao estruturada integral nem comprova sua origem, disponibilidade de fonte/capacidade, checkpoint ou estado remoto. O fingerprint historico de identidade vincula apenas head/base/merge preview; o work_item_start_sha de contexto e declarado, mas nao vinculado por esses hashes, e work_item_start_sha_binding permanece UNKNOWN. Mesmo com fingerprint consistente, estes fatos, `contract_inputs`, `required_sources`, `capability_evidence`, `checkpoint`, `remote_identity`, `next_action` e `plan_provenance` permanecem UNKNOWN. `authorization` e sempre false. `reuse-candidate`, permissoes declaradas e publication.allowed nao concedem execucao, escrita ou aprovacao. O resultado nao substitui leitura normativa, reconsulta remota, preflight ou auditoria independente.
