@@ -53,3 +53,18 @@ Aplicar `replacement_pr_budget=1` por invocacao. Antes de abrir a substituta, ma
 6. somente depois de `READY`, publicar uma unica rodada atomica de resultados e mover a branch uma vez.
 
 Se a publicacao da substituta revelar uma falha de pacote que deveria ter sido detectada pela simulacao, corrigir a causa e, quando a excecao estreita acima for aplicavel, substituir o filho de resultados **na mesma PR substituta**. Nao abrir uma segunda PR substituta automaticamente. Se a mesma PR nao puder ser preservada com seguranca, bloquear com `Libera auditoria: NAO` e reportar o impedimento real.
+
+## Procedimento por fase
+
+**Recuperacao em PR existente**
+
+1. Reconsultar o head e a base antes de escrever e executar o gate de conflitos. Se a PR estiver `dirty`, resolver conforme `references/pr-conflict-resolution.md` antes de qualquer snapshot de CI/handoff; a resolucao cria novo material head e exige gate final/freeze no SHA resultante. Depois disso, reconciliar delta externo sem force-push para restaurar SHA material antigo. Para correcao exclusiva de um `result-only-child` stale, executar `scripts/validate_result_only_pr_recovery.py` e aplicar a excecao estreita de `references/result-only-pr-recovery.md`: force-update apenas do ref da mesma PR, entre filhos irmaos do mesmo material, sem descartar qualquer commit material.
+1.1. Antes de abrir PR substituta, provar que a PR original nao pode ser preservada com seguranca. Se a substituta for realmente necessaria, aplicar `replacement_pr_budget=1`: criar branch/PR uma unica vez no material head, usar o numero atribuido somente para construir o subject final e **nao escrever resultados no remoto** ate concluir a simulacao local completa do filho `result-only`.
+
+**Preservacao da PR**
+
+10.1. Preservar a PR original em recuperacoes de handoff. Se o head corrente for apenas um `result-only-child` stale do mesmo material, preferir substituir esse filho na mesma branch conforme `references/result-only-pr-recovery.md`. Permitir force-update **somente** do ref entre filhos `result-only` irmaos do mesmo material, depois de prevalidacao local completa e releitura remota exata; nunca usar force para reescrever material. Abrir PR substituta apenas como ultimo recurso e aplicar `replacement_pr_budget=1` por invocacao; nunca abrir uma segunda substituta automaticamente por falha de pacote.
+
+**Fast path exclusivo do filho**
+
+- correcao exclusiva de `result-only-child` em PR aberta: antes de criar branch/PR nova, executar `scripts/validate_result_only_pr_recovery.py`. Se retornar `replace-result-only-child-in-original-pr`, prevalidar localmente o filho novo e substituir somente o ref da PR original conforme `references/result-only-pr-recovery.md`; se retornar `publish-in-original-pr`, publicar normalmente na mesma PR.

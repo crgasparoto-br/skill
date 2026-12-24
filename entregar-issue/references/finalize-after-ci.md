@@ -41,3 +41,21 @@ Enquanto repository/PR/base/material_head/finding permanecerem iguais:
 Se a invocacao for interrompida depois de CI material verde, persistir/consumir o checkpoint e retomar em `finalize-after-ci`. A palavra do usuario `Finalizar` deve selecionar este fast path quando a identidade material continuar igual; ela nunca reinicia implementacao ou CI material.
 
 Regra anti-ping-pong: depois de aceitar o checkpoint, a sequencia `entregar -> corrigir -> entregar -> corrigir` e proibida para o mesmo material SHA.
+
+## Procedimento por fase
+
+**Retomada apos CI material verde**
+
+6. Ao receber envelope `ci_state=green` e `ci_owner_closed=true`, executar imediatamente `scripts/finalize_after_ci_checkpoint.py` e entrar no fast path `finalize-after-ci`. Reconsultar PR/head e comparar com o material head entregue a `corrigir-ci`:
+   - mesmo material SHA: preservar gates/freeze ainda validos e continuar;
+   - novo material SHA: ativar `material_dirty_since_freeze`, consumir `reason=post-ci-refreeze`, invalidar somente descendentes do delta, reexecutar gate final necessario e congelar novamente o SHA verde;
+   - impedimento real (`blocked-external`, `blocked-handoff-recertification` ou `interrupted-by-runtime` real): encerrar como `bloqueado-por-impedimento-real`, com `Libera auditoria: NAO`.
+
+**Envelope e retomada do controlador**
+
+7.1. `corrigir-ci` **nao pode invocar `entregar-issue` de volta** quando estiver em modo delegado. Ao atingir CI material verde, deve fechar sua propriedade e devolver exatamente um envelope validado com `return_control_to=entregar-issue`, `next_phase=finalize-after-ci`, `ci_owner_closed=true`, `material_head_sha`, `previous_frozen_sha`, `changed_files` e evidencias exact-SHA. O controlador retoma diretamente em `finalize-after-ci`.
+7.2. Em `finalize-after-ci`, se `corrigir-ci` publicou novo material, ativar `material_dirty_since_freeze` e executar `post-write-refreeze`; se o SHA material permaneceu identico, reutilizar gates/freeze ainda validos. Em ambos os casos, resolver `audit_transport` no trusted anchor. Em `certified-handoff`, seguir sem redescoberta para pacote minimo do perfil -> simulacao pre-publicacao -> `result-only-child` -> leitura remota terminal -> `validate_terminal_handoff`. Em `native-github-audit`, nao criar `.audit`; revalidar identidade/CI exact-head e fechar `terminal_native_audit_ready=READY`.
+
+**Fast path de retomada**
+
+- `finalize-after-ci`: fast path obrigatorio apos retorno de `corrigir-ci`; validar o checkpoint, proibir discovery/readiness/planejamento/suite material repetidos, executar `post-write-refreeze` somente se o material SHA mudou, resolver `audit_transport` e fechar `result-only-child` + handoff terminal apenas em `certified-handoff`; em `native-github-audit`, fechar diretamente `terminal_native_audit_ready=READY` sem `.audit`.

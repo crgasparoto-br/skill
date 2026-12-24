@@ -86,3 +86,9 @@ Nunca concatenar manualmente JSON/base64 grande em uma chamada quando o sharding
 ## Regra anti-degradação
 
 É proibido reduzir evidência, remover controles, omitir requisitos, simplificar matriz ou alterar conteúdo lógico apenas para caber no conector. Se o artefato grande não puder ser transportado, corrigir a camada de transporte, não o contrato de auditoria.
+
+## Procedimento por fase
+
+**Antes de publicar material e transportar artefatos**
+
+2. Publicar uma rodada multi-arquivo atomicamente em um unico commit material quando a API permitir. Nao publicar o `result-only-child` terminal antes de conhecer o resultado da CI material, salvo quando um impedimento real de runtime exigir preservar um checkpoint nao auditavel. Antes de criar blobs por connector, aplicar o orcamento de transporte de `references/large-artifact-transport.md`: preferir perfil/artefato compacto e JSON textual; usar `base64-shards-v1` somente quando o transporte nativo falhar ou o limite objetivo do connector exigir.

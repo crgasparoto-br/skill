@@ -60,3 +60,19 @@ Para cada workflow de PR:
 ## Ordem entre CI e handoff terminal
 
 O pacote de readiness certifica um material head que ja passou pelos gates locais **e pela CI material terminal verde**. `pending-no-run`, `queued`, `in_progress` e `waiting` nao justificam ausencia permanente de handoff; justificam somente transferir ownership para `corrigir-ci` e continuar a mesma invocacao. Publicar o `result-only-child` terminal apenas depois de CI verde evita certificar um material que ainda pode ser alterado pela propria remediacao de CI.
+
+## Procedimento por fase
+
+**Primeira observacao e transferencia**
+
+3. Fazer uma unica observacao inicial do material SHA sob `delivery-snapshot`. Essa observacao e somente leitura e pode coletar run/jobs/steps/logs ja existentes; nunca fazer polling, `sleep`, rerun ou dispatch enquanto `entregar-issue` ainda for o owner.
+4. Se todos os workflows/checks aplicaveis ja estiverem `completed/success`, registrar a evidencia exact-SHA e seguir para o fechamento de auditoria (`certified-handoff` ou `native-github-audit`). Se o estado for `pending-no-run`, `queued`, `in_progress`, `waiting`, `completed/failure`, `cancelled` ou outro terminal nao verde, **transferir imediatamente a propriedade de CI para `corrigir-ci` na mesma invocacao**, sem responder ao usuario. A transferencia encerra `delivery-snapshot` para esse SHA; os dois modos nunca ficam ativos simultaneamente.
+5. Invocar `corrigir-ci` com envelope suficiente para retomar sem redescoberta: repository, PR/branch/base, material head, run/checks ja observados, paths/requisitos da entrega, estado de freeze/handoff existente e `return_control_to=entregar-issue`. `corrigir-ci` deve observar ate CI **material** terminal, diagnosticar toda falha da rodada, corrigir causas `actionable-delivery`, validar, publicar e continuar observando sem novo prompt. Ela nao edita `.audit/entregar-issue/*` e nao chama `entregar-issue`; encerra sua propriedade retornando o envelope v2 `next_phase=finalize-after-ci`. Falha externa/preexistente comprovada pode retornar bloqueio classificado; CI apenas pendente nao pode retornar como resultado final voluntario.
+
+**Invariante de ownership**
+
+7. Tratar GitHub Actions em `entregar-issue` como `ci_mode=delivery-snapshot` **somente ate a primeira observacao do material SHA**. Se o run nao estiver terminal verde, encerrar a propriedade `delivery-snapshot` e invocar `corrigir-ci` como **subrotina de CI** com `ci_mode=ci-remediation-loop`; a partir dessa transferencia, somente `corrigir-ci` observa/remedia o SHA material ate estado terminal. O controlador de nivel superior continua sendo `entregar-issue`. Nunca intercalar polling dos dois owners, nunca rerun/dispatch e nunca devolver CI pendente ao usuario quando a subrotina puder continuar.
+
+**Fast path de CI**
+
+- CI nao terminal no material head: transferir automaticamente para `corrigir-ci` como subrotina e retomar no mesmo controlador somente quando houver terminal verde ou impedimento real. O retorno verde deve cair diretamente em `finalize-after-ci`; nunca exigir novo acionamento do usuario, nunca reiniciar discovery e nunca entrar em ping-pong `entregar -> corrigir -> entregar -> corrigir`.

@@ -71,3 +71,18 @@ Registrar no estado do controlador:
 - reconsulta remota final.
 
 Uma resolucao de conflito nunca conta como handoff `result-only`: ela e material e exige novo freeze e nova CI do SHA resultante.
+
+## Procedimento por fase
+
+**Antes da primeira escrita**
+
+6.2. Se houver PR aberta, executar o primeiro `conflict_gate` de `references/pr-conflict-resolution.md` contra `head_sha` e `base_sha` remotos frescos **antes da primeira escrita material**. Se houver conflito real, resolver na mesma PR, validar a integracao e refrescar identidade/contexto antes de capturar o baseline efetivo da implementacao desta invocacao. Nao confundir `blocked`/`behind`/`unstable` com conflito.
+6.3. Se a resolucao de conflitos gerar novo head antes da implementacao desta invocacao, usar esse head integrado como `observed_head_before_work`; se o conflito surgir depois de ja existir escrita material, preservar a rastreabilidade existente, marcar `material_dirty_since_freeze` e tratar a resolucao como nova escrita material que invalida descendentes.
+
+**Dois gates de conflito**
+
+7.3. Quando houver PR aberta, executar `references/pr-conflict-resolution.md` no preflight e novamente antes do gate final/primeira observacao de CI. `mergeable_state=dirty` ou merge probe Git conflitado exige resolucao na mesma PR antes de prosseguir. `blocked`, `behind` e `unstable` nao sao conflitos por si so. Toda resolucao publicada e escrita material: revalidar o novo head, refazer gates/freeze invalidados e nunca tratar a resolucao como `result-only-child`.
+
+**Conflito no fast path**
+
+- PR `dirty`/conflitada: resolver na mesma branch/PR antes de gate final/CI conforme `references/pr-conflict-resolution.md`; publicar a resolucao como material, revalidar o novo head e refazer freeze/CI descendentes.

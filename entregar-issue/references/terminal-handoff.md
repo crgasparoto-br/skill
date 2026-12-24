@@ -8,6 +8,8 @@ Ler quando houver PR aberta, publicação, CI ou coleta remota com `audit_transp
 
 ## Índice
 
+
+- [Procedimento por fase](#procedimento-por-fase)
 - [Regra central](#regra-central)
 - [Vinculo com o alvo antes do fechamento](#vinculo-com-o-alvo-antes-do-fechamento)
 - [Pre-publicacao e preservacao da PR](#pre-publicacao-e-preservacao-da-pr)
@@ -126,3 +128,13 @@ Pacote `.audit/entregar-issue` de outra issue/PR/SHA nao conta como evidencia co
 O caso `material M -> handoff H -> commit material P` e uma regressao terminal obrigatoria. Mesmo que `H` tenha sido validado quando publicado, nenhuma resposta pode usar essa prova depois de `P`. O gate final deve receber `published_handoff_head_sha=H`, uma observacao remota fresca `current_head_sha=P` e os changed paths do compare `H..P`; a divergencia bloqueia o retorno e, se qualquer commit posterior a `H` tocar caminho fora da allowlist de resultados, exige `RECOVERY: post-write-refreeze`.
 
 O valor `published_handoff_head_sha` e historico da publicacao; `current_head_sha` e estado remoto observado depois da ultima escrita. Nunca colapsar os dois campos em uma unica variavel ou inferir que continuam iguais sem nova leitura.
+
+## Procedimento por fase
+
+**Barreira universal pos-escrita**
+
+10. Quando `audit_transport=certified-handoff`, nenhum retorno apto a auditoria independente ocorre sem `handoff-ready.json` do material head final e `validate_terminal_handoff.py` favoravel usando **duas identidades distintas**: o `published_handoff_head_sha` produzido e um `current_head_sha` obtido por nova leitura remota depois da ultima escrita no repositorio. Se diferirem, bloquear; path material no head corrente exige `post-write-refreeze`. Aplicar `references/terminal-handoff.md` como barreira pos-escrita desse transporte e tratar essa etapa como **barreira universal pos-escrita**. Quando `audit_transport=native-github-audit`, substituir essa barreira pelo fechamento GitHub-native exact-SHA de `references/native-github-audit-contract.md`, sem `handoff-ready.json`, `result-only-child` ou `.audit/entregar-issue`.
+
+**Leitura remota posterior**
+
+8. Em `certified-handoff`, guardar o SHA retornado pela publicacao como `published_handoff_head_sha` e aplicar integralmente a barreira pos-escrita de `references/terminal-handoff.md`. Em `native-github-audit`, nao existe filho de resultados: depois da ultima escrita material, fazer nova consulta remota e exigir que `current_head_sha == material_head_sha` congelado e que os checks/runs obrigatorios desse SHA continuem verdes; qualquer drift material exige revalidacao/refreeze antes de liberar auditoria.

@@ -59,3 +59,14 @@ Esperado: quando os arquivos de identidade de A forem byte-identicos ao `base_sh
 ## Fronteira de escopo da issue
 
 A identidade do target nao prova autoria de todo o diff acumulado da PR. Capturar `work_item_start_sha` antes da primeira escrita material e certificar `work_item_start_sha..material_head_sha` como `issue_changed_paths`. Um path presente apenas em `base_ref..PR head` e ausente do issue-local diff e `inherited-pr-delta`: contexto historico, nao alteracao da issue corrente.
+
+## Procedimento por fase
+
+**Antes do reuso e a cada mudanca de identidade**
+
+15. Antes de reutilizar qualquer `.audit/entregar-issue`, provar o vinculo semantico com o alvo atual. Quando houver `base_sha`, comparar os artefatos de identidade do head contra os mesmos paths no commit base exato; igualdade byte-a-byte + subject estrangeiro deve produzir `inherited-base-artifact`. Em connector-only, materializar os mesmos paths do base SHA e comparar bytes. `inherited-base-artifact`, `foreign-target`, `partial-current-target` ou `unbound-or-invalid` implicam `reuse_allowed=false`, reconstrucao dos artefatos correntes e novo handoff; certificado herdado de outro alvo nunca ativa `handoff-only`. Artefato estrangeiro alterado no head continua `foreign-target`. Reclassificar `artifact_reuse` sempre que `base_ref`, branch ou PR forem atualizados e novamente depois de reconstruir/publicar o pacote, para que a decisao final nunca dependa de uma classificacao feita antes da identidade terminal existir.
+
+**Preflight antes da primeira escrita**
+
+3. Antes de reutilizar qualquer artefato existente, aplicar `references/delivery-target-binding.md`. Em checkout local, `controller_cli.py init-context` classifica automaticamente `.audit/entregar-issue` e, quando `base_sha` estiver disponivel, prova origem herdada comparando bytes via Git contra esse SHA exato. Em `connector-only`, materializar `handoff-ready.json` e `specification-snapshot.json` do head remoto quando existirem, materializar os mesmos paths do base SHA em diretorio separado e executar `scripts/delivery_target_binding.py --base-audit-dir <base>`.
+4. Se o estado for `inherited-base-artifact`, `foreign-target`, `partial-current-target` ou `unbound-or-invalid`, manter `reuse_allowed=false`, ignorar o pacote anterior como evidencia e reconstruir os artefatos canonicos da entrega atual. `inherited-base-artifact` e historico neutro da base, nao finding do produto e nao evidencia de que a entrega atual produziu handoff. Isso nao bloqueia a implementacao e nao autoriza apagar historico.
