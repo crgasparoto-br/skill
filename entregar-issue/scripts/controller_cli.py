@@ -339,6 +339,17 @@ def validate_contracts(args: argparse.Namespace) -> int:
     return 0
 
 
+def inspect_stage_view(args: argparse.Namespace) -> int:
+    # Lazy import keeps existing controller commands on their existing path.
+    from plan_execution import inspect_stage
+
+    context = load(Path(args.context).resolve())
+    plan = load(Path(args.plan).resolve())
+    view = inspect_stage(context, plan, args.stage)
+    print(json.dumps(view, ensure_ascii=False, indent=2, allow_nan=False))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -388,6 +399,11 @@ def build_parser() -> argparse.ArgumentParser:
     contracts = sub.add_parser("validate-contracts")
     contracts.add_argument("--skills-root", required=True)
     contracts.set_defaults(func=validate_contracts)
+    view = sub.add_parser("inspect-stage", help="Read a stage's local plan declarations; no execution authority")
+    view.add_argument("--context", required=True)
+    view.add_argument("--plan", required=True)
+    view.add_argument("--stage", required=True)
+    view.set_defaults(func=inspect_stage_view)
     return parser
 
 

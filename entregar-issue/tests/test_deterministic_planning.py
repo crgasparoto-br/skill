@@ -489,6 +489,227 @@ class PlanningTests(unittest.TestCase):
             self.assertLess(order.index("final-gate"), order.index("internal-adversarial-gate"))
             self.assertLess(order.index("internal-adversarial-gate"), order.index("freeze"))
 
+
+    def read_stage_view(self, context: Path, plan: Path, stage: str) -> dict:
+        before = {path: path.read_bytes() for path in context.parent.rglob("*") if path.is_file()}
+        stdout = io.StringIO()
+        with patch.object(sys, "argv", [str(CONTROLLER.__file__), "inspect-stage",
+                                       "--context", str(context), "--plan", str(plan), "--stage", stage]), contextlib.redirect_stdout(stdout):
+            self.assertEqual(CONTROLLER.main(), 0)
+        after = {path: path.read_bytes() for path in context.parent.rglob("*") if path.is_file()}
+        self.assertEqual(after, before)
+        return json.loads(stdout.getvalue())
+
+    def assert_stage_view_rejected(self, context: Path, plan: Path, stage: str, message: str) -> None:
+        before = {path: path.read_bytes() for path in context.parent.rglob("*") if path.is_file()}
+        stderr = io.StringIO()
+        stdout = io.StringIO()
+        with patch.object(sys, "argv", [str(CONTROLLER.__file__), "inspect-stage",
+                                       "--context", str(context), "--plan", str(plan), "--stage", stage]), contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(stdout), self.assertRaises(SystemExit) as error:
+            CONTROLLER.main()
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn(message, stderr.getvalue())
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual({path: path.read_bytes() for path in context.parent.rglob("*") if path.is_file()}, before)
+
+    def test_stage_view_is_read_only_and_scopes_plan_declarations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            context = self.init_context(temp)
+            changed = temp / "changed.json"
+            requirements = temp / "requirements.json"
+            changed.write_text(json.dumps(["src/ui/Form.tsx"]))
+            requirements.write_text(json.dumps({"requirements": [
+                {"id": "UI-1", "statement": "Criar uma pagina responsiva."},
+            ]}))
+            path = temp / "plan.json"
+            plan = self.run_plan(context, changed, path, "--requirements", str(requirements),
+                                 "--local-green", "--material-change")
+            self.assertTrue(plan["publication"]["allowed"])
+            view = self.read_stage_view(context, path, "implementation")
+            self.assertEqual(view["stage_declaration"], plan["stages"]["implementation"])
+            self.assertEqual(view["planned_internal_work"][0]["requirements"], ["UI-1"])
+            self.assertEqual(view["planned_internal_work"][0]["paths"], ["src/ui/Form.tsx"])
+            self.assertEqual(view["planned_internal_work"][0]["write_owner"], "entregar-issue")
+            self.assertEqual(view["planned_skill_work"], [])
+            self.assertEqual(view["plan_required_gates"], plan["required_gates"])
+            self.assertEqual(view["plan_applicable_skills"], plan["applicable_skills"])
+            self.assertEqual(view["context_fingerprints"], plan["context_fingerprints"])
+            self.assertNotIn("publication", view)
+            self.assertIs(view["authorization"], False)
+            for field in ("required_sources", "contract_inputs", "capability_evidence",
+                          "checkpoint", "remote_identity", "next_action", "plan_provenance"):
+                self.assertEqual(view[field], "UNKNOWN")
+            guidance = self.read_stage_view(context, path, "domain-guidance")
+            validation = self.read_stage_view(context, path, "domain-validation")
+            self.assertEqual(guidance["planned_skill_work"][0]["mode"], "guidance")
+            self.assertEqual(validation["planned_skill_work"][0]["mode"], "internal-verification")
+            self.assertEqual(guidance["planned_internal_work"], [])
+            self.assertFalse(guidance["authorization"])
+            self.assert_stage_view_rejected(context, path, "independent-audit", "unknown stage")
+
+    def test_stage_view_detects_stale_context_even_without_revision_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            context = self.init_context(temp)
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/current.py"]))
+            path = temp / "plan.json"
+            self.run_plan(context, changed, path)
+            original = context.read_bytes()
+            mutations = [
+                ("controller_context_id", "another-context", "controller_context_id mismatch"),
+                ("controller_revision", 2, "controller_revision mismatch"),
+                ("controller_cycle", 2, "controller_cycle mismatch"),
+                ("contract_version", "invalid", "contract_version"),
+                ("source_manifest", {"source": "changed"}, "material fingerprints mismatch"),
+                ("baseline", {"data": "changed"}, "material fingerprints mismatch"),
+                ("workflow_inventory", [{"name": "changed"}], "material fingerprints mismatch"),
+                ("branch", "foreign-branch", "preflight identity mismatch"),
+                ("repository", "owner/foreign", "preflight identity mismatch"),
+                ("issue", 9, "preflight identity mismatch"),
+            ]
+            for key, value, message in mutations:
+                with self.subTest(field=key):
+                    state = json.loads(original)
+                    state[key] = value
+                    context.write_text(json.dumps(state))
+                    self.assert_stage_view_rejected(context, path, "implementation", message)
+            for key, nested, value in (
+                ("identity", "head_sha", "a" * 40),
+                ("workflow_policy", "workflow_change_authorized", True),
+                ("permissions", "may_write_code", False),
+            ):
+                with self.subTest(field=nested):
+                    state = json.loads(original)
+                    state[key][nested] = value
+                    context.write_text(json.dumps(state))
+                    self.assert_stage_view_rejected(context, path, "implementation", "material fingerprints mismatch")
+            context.write_bytes(original)
+            self.assertFalse(self.read_stage_view(context, path, "implementation")["authorization"])
+
+    def test_stage_view_rejects_rehashed_inconsistent_plan_declarations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            context = self.init_context(temp)
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/ui/Form.tsx"]))
+            path = temp / "plan.json"
+            self.run_plan(context, changed, path)
+            original = path.read_bytes()
+            for case, message in (
+                ("missing-gate", "required gates differ"),
+                ("applicable-skill", "applicable skills disagree"),
+                ("dependency", "stage dependencies mismatch"),
+                ("stage-fingerprint", "stage fingerprint mismatch"),
+                ("owner", "internal stage owner mismatch"),
+                ("scope", "stage input declaration mismatch"),
+                ("skill", "skill entries disagree"),
+                ("work-items", "work item fingerprint mismatch"),
+                ("historical", "requires current classification"),
+                ("domain-phase", "domain request phase or mode is invalid"),
+                ("domain-mode", "domain request phase or mode is invalid"),
+                ("skill-phase", "skill phase or mode is invalid"),
+                ("skill-mode", "skill phase or mode is invalid"),
+                ("malformed-action", "invalid execution plan declaration"),
+            ):
+                with self.subTest(case=case):
+                    plan = json.loads(original)
+                    if case == "missing-gate":
+                        plan["required_gates"].remove("contract")
+                    elif case == "applicable-skill":
+                        plan["applicable_skills"].remove("design-interface")
+                    elif case == "dependency":
+                        plan["stages"]["implementation"]["depends_on"] = []
+                    elif case == "stage-fingerprint":
+                        plan["stages"]["decision"]["fingerprint"] = "a" * 64
+                    elif case == "owner":
+                        plan["internal_plan"][0]["write_owner"] = "auditar-issue"
+                    elif case == "scope":
+                        plan["internal_plan"][0]["paths"] = ["src/foreign.py"]
+                    elif case == "skill":
+                        item = next(item for item in plan["skill_plan"] if item["skill"] == "design-interface")
+                        item["paths"] = ["src/foreign.py"]
+                    elif case == "work-items":
+                        plan["work_items"] = ["unexpected"]
+                    elif case == "historical":
+                        plan["change_classification"].pop("tests_touched")
+                    elif case == "domain-phase":
+                        plan["domain_requests"][0]["phase"] = []
+                    elif case == "domain-mode":
+                        plan["domain_requests"][0]["mode"] = []
+                    elif case == "skill-phase":
+                        plan["skill_plan"][0]["phase"] = []
+                    elif case == "skill-mode":
+                        plan["skill_plan"][0]["mode"] = []
+                    elif case == "malformed-action":
+                        plan["internal_plan"][0]["action"] = []
+                    plan["plan_fingerprint"] = PLANNER.execution_plan_fingerprint(plan)
+                    path.write_text(json.dumps(plan))
+                    self.assert_stage_view_rejected(context, path, "implementation", message)
+            path.write_bytes(original)
+            self.assertFalse(self.read_stage_view(context, path, "implementation")["authorization"])
+
+    def test_stage_view_remediation_resume_and_read_only_are_declarations_not_authority(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            context = self.init_context(temp)
+            state = json.loads(context.read_text())
+            state["permissions"]["may_write_code"] = False
+            context.write_text(json.dumps(state))
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/current.py"]))
+            findings = temp / "findings.json"
+            findings.write_text(json.dumps({"work_items": [{"id": "finding-1", "paths": ["src/current.py"]}]}))
+            path = temp / "plan.json"
+            first = self.run_plan(context, changed, path, "--work-items", str(findings))
+            self.assertTrue(first["work_items"])
+            resumed = temp / "resumed.json"
+            second = self.run_plan(context, changed, resumed, "--work-items", str(findings),
+                                   "--previous-plan", str(path))
+            self.assertTrue(second["stages"]["implementation"]["reused"])
+            view = self.read_stage_view(context, resumed, "implementation")
+            self.assertEqual(view["plan_work_items"], second["work_items"])
+            self.assertEqual(view["planned_internal_work"][0]["action"], "reuse-candidate")
+            self.assertTrue(view["stage_declaration"]["reused"])
+            self.assertFalse(view["declared_permissions"]["may_write_code"])
+            self.assertEqual(view["checkpoint"], "UNKNOWN")
+            self.assertEqual(view["next_action"], "UNKNOWN")
+            self.assertEqual(view["plan_provenance"], "UNKNOWN")
+            self.assertFalse(view["authorization"])
+            self.assertEqual(self.read_stage_view(context, resumed, "remote-gate")["remote_identity"], "UNKNOWN")
+
+
+
+    def test_stage_view_does_not_claim_work_item_start_sha_binding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            context = self.init_context(temp)
+            state = json.loads(context.read_text())
+            state["identity"]["head_sha"] = "a" * 40
+            state["work_item_start_sha"] = "b" * 40
+            context.write_text(json.dumps(state))
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/current.py"]))
+            path = temp / "plan.json"
+            self.run_plan(context, changed, path)
+            first = self.read_stage_view(context, path, "implementation")
+            self.assertEqual(first["identity"]["work_item_start_sha"], "b" * 40)
+            self.assertEqual(first["work_item_start_sha_binding"], "UNKNOWN")
+            self.assertFalse(first["authorization"])
+            # The historic plan hashes do not bind this top-level field.
+            # Same-head changed start must not become an authenticated fact.
+            state["work_item_start_sha"] = "c" * 40
+            context.write_text(json.dumps(state))
+            second = self.read_stage_view(context, path, "implementation")
+            self.assertEqual(second["identity"]["head_sha"], first["identity"]["head_sha"])
+            self.assertEqual(second["context_fingerprints"], first["context_fingerprints"])
+            self.assertEqual(second["identity"]["work_item_start_sha"], "c" * 40)
+            self.assertEqual(second["work_item_start_sha_binding"], "UNKNOWN")
+            self.assertEqual(second["plan_provenance"], "UNKNOWN")
+            self.assertEqual(second["next_action"], "UNKNOWN")
+            self.assertFalse(second["authorization"])
+
 if __name__ == "__main__":
     unittest.main()
 
