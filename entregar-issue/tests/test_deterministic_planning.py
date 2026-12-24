@@ -505,9 +505,8 @@ class PlanningTests(unittest.TestCase):
         stderr = io.StringIO()
         stdout = io.StringIO()
         with patch.object(sys, "argv", [str(CONTROLLER.__file__), "inspect-stage",
-                                       "--context", str(context), "--plan", str(plan), "--stage", stage]), contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(stdout):
-            with self.assertRaises(SystemExit) as error:
-                CONTROLLER.main()
+                                       "--context", str(context), "--plan", str(plan), "--stage", stage]), contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(stdout), self.assertRaises(SystemExit) as error:
+            CONTROLLER.main()
         self.assertEqual(error.exception.code, 2)
         self.assertIn(message, stderr.getvalue())
         self.assertEqual(stdout.getvalue(), "")
@@ -534,6 +533,7 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual(view["planned_internal_work"][0]["write_owner"], "entregar-issue")
             self.assertEqual(view["planned_skill_work"], [])
             self.assertEqual(view["plan_required_gates"], plan["required_gates"])
+            self.assertEqual(view["plan_applicable_skills"], plan["applicable_skills"])
             self.assertEqual(view["context_fingerprints"], plan["context_fingerprints"])
             self.assertNotIn("publication", view)
             self.assertIs(view["authorization"], False)
@@ -599,6 +599,7 @@ class PlanningTests(unittest.TestCase):
             original = path.read_bytes()
             for case, message in (
                 ("missing-gate", "required gates differ"),
+                ("applicable-skill", "applicable skills disagree"),
                 ("dependency", "stage dependencies mismatch"),
                 ("stage-fingerprint", "stage fingerprint mismatch"),
                 ("owner", "internal stage owner mismatch"),
@@ -616,6 +617,8 @@ class PlanningTests(unittest.TestCase):
                     plan = json.loads(original)
                     if case == "missing-gate":
                         plan["required_gates"].remove("contract")
+                    elif case == "applicable-skill":
+                        plan["applicable_skills"].remove("design-interface")
                     elif case == "dependency":
                         plan["stages"]["implementation"]["depends_on"] = []
                     elif case == "stage-fingerprint":

@@ -474,12 +474,19 @@ def stage_inputs_for_plan(
     return inputs
 
 
-def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> dict[str, Any]:
-    """Project plan declarations for one exact stage; never authorize execution.
+INSPECTION_INTERNAL_STAGES = {
+    'implementation': 'implementation',
+    'documentation-delta': 'documentation',
+    'hygiene': 'hygiene',
+}
+INSPECTION_SKILL_PHASES = {
+    'pre-contract': 'contract',
+    'pre-implementation': 'domain-guidance',
+    'post-implementation': 'domain-validation',
+}
 
-    Neither a self-consistent fingerprint nor an observed local file establishes
-    provenance, remote currency, capabilities, or a completed checkpoint.
-    """
+
+def validate_inspection_context(context: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
     validate_controller_context(context)
     # The historic lightweight plan validator can raise TypeError for
     # malformed nested declarations (for example an unhashable enum value).
@@ -496,6 +503,12 @@ def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> 
     fingerprints = fingerprint_context(context)
     if plan['context_fingerprints'] != fingerprints:
         raise ValueError('plan/context material fingerprints mismatch')
+    return fingerprints
+
+
+def validate_inspection_graph(
+    context: dict[str, Any], plan: dict[str, Any], fingerprints: dict[str, Any], stage: str
+) -> None:
     deps = load_object(ROOT / 'contracts/stage-dependencies.json')
     if deps.get('contract_version') != CONTRACT_VERSION:
         raise ValueError('stage dependency contract version mismatch')
@@ -519,6 +532,9 @@ def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> 
         raise ValueError('plan/context preflight identity mismatch')
     if plan['work_item_fingerprint'] != digest(plan['work_items']):
         raise ValueError('plan work item fingerprint mismatch')
+
+
+def inspection_gate_declarations(plan: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     # Historical v2 plans remain readable by the planner, but their missing
     # classification cannot establish the current registry's gate declarations.
     if 'tests_touched' not in plan['change_classification']:
@@ -531,14 +547,17 @@ def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> 
     if plan['required_gates'] != gates:
         raise ValueError('plan required gates differ from gate registry for declared inputs')
 
+    return registry, gates
+
+
+def inspection_internal_work(plan: dict[str, Any]) -> tuple[list[str], list[str], list[str]]:
+    stages = plan['stages']
     # The producer's internal-plan documentation-delta entry corresponds to
     # the canonical documentation stage. All other source names are exact.
-    internal_stage = {'implementation': 'implementation',
-                      'documentation-delta': 'documentation', 'hygiene': 'hygiene'}
-    if sorted(item['stage'] for item in plan['internal_plan']) != sorted(internal_stage):
+    if sorted(item['stage'] for item in plan['internal_plan']) != sorted(INSPECTION_INTERNAL_STAGES):
         raise ValueError('plan internal stage entries mismatch')
     for item in plan['internal_plan']:
-        name = internal_stage[item['stage']]
+        name = INSPECTION_INTERNAL_STAGES[item['stage']]
         if item['input_fingerprint'] != stages[name]['fingerprint']:
             raise ValueError(f'plan internal stage fingerprint mismatch: {name}')
         applicable = item['action'] != 'not-applicable'
@@ -566,6 +585,10 @@ def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> 
         item['requirements'] != requirements for item in plan['internal_plan']
     ):
         raise ValueError('plan internal requirements or changed paths disagree')
+    return requirements, implementation['paths'], changed
+
+
+def inspection_domain_requests(plan: dict[str, Any]) -> list[dict[str, Any]]:
     # Validate nested phase/mode explicitly: the historic runtime validator
     # checks request fingerprints, but does not constrain these fields.
     for request in plan['domain_requests']:
@@ -576,11 +599,20 @@ def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> 
     requests = deduplicate_domain_requests(plan['domain_requests'])
     if requests != plan['domain_requests']:
         raise ValueError('plan domain request declarations are not canonical')
+    return requests
+
+
+def validate_inspection_inputs(
+    context: dict[str, Any], plan: dict[str, Any], fingerprints: dict[str, Any],
+    requirements: list[str], implementation_scope: list[str], changed: list[str],
+    requests: list[dict[str, Any]], gates: list[str],
+) -> None:
+    stages = plan['stages']
     guidance = [item for item in requests if item['phase'] == 'pre-implementation']
     validation = [item for item in requests if item['phase'] == 'post-implementation']
     reconstructed = stage_inputs_for_plan(
         context, fingerprints, requirements=requirements, requirement_inputs=None,
-        implementation_scope=implementation['paths'], changed=changed,
+        implementation_scope=implementation_scope, changed=changed,
         guidance_requests=guidance, validation_requests=validation,
         work_item_fingerprint=plan['work_item_fingerprint'], profile=plan['profile'],
         classification=plan['change_classification'], gates=gates,
@@ -589,11 +621,14 @@ def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> 
         if stages[name]['input_fingerprint'] != stage_input_fingerprint(name, inputs):
             raise ValueError(f'plan stage input declaration mismatch: {name}')
 
-    phase_stage = {'pre-contract': 'contract', 'pre-implementation': 'domain-guidance',
-                   'post-implementation': 'domain-validation'}
+
+def validate_inspection_skill_work(
+    plan: dict[str, Any], requests: list[dict[str, Any]], requirements: list[str]
+) -> None:
+    stages = plan['stages']
     expected_domain_work = [domain_skill_plan_item(request, stages) for request in requests]
     for item in plan['skill_plan']:
-        if (not isinstance(item.get('phase'), str) or item['phase'] not in phase_stage
+        if (not isinstance(item.get('phase'), str) or item['phase'] not in INSPECTION_SKILL_PHASES
                 or not isinstance(item.get('mode'), str) or not item['mode']):
             raise ValueError('plan skill phase or mode is invalid')
     readiness = [item for item in plan['skill_plan'] if item.get('phase') == 'pre-contract']
@@ -609,17 +644,26 @@ def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> 
     ))
     if plan['skill_plan'] != expected_skills:
         raise ValueError('plan skill entries disagree with domain request declarations')
+    if plan['applicable_skills'] != sorted({request['skill'] for request in requests}):
+        raise ValueError('plan applicable skills disagree with domain request declarations')
+
+
+def project_inspection_stage(
+    context: dict[str, Any], plan: dict[str, Any], stage: str,
+    fingerprints: dict[str, Any], registry: dict[str, Any], gates: list[str],
+) -> dict[str, Any]:
+    stages = plan['stages']
     # Do not emit commands, arbitrary reasons, source contents, repository
     # paths, publication flags, or any executable instruction.
     work = [
         {key: item[key] for key in ('stage', 'action', 'requirements', 'paths', 'write_owner',
                                     'input_fingerprint')}
-        for item in plan['internal_plan'] if internal_stage[item['stage']] == stage
+        for item in plan['internal_plan'] if INSPECTION_INTERNAL_STAGES[item['stage']] == stage
     ]
     skills = [
         {key: item[key] for key in ('skill', 'action', 'requirements', 'paths', 'phase',
                                     'mode', 'input_fingerprint')}
-        for item in plan['skill_plan'] if phase_stage[item['phase']] == stage
+        for item in plan['skill_plan'] if INSPECTION_SKILL_PHASES[item['phase']] == stage
     ]
     return {
         'kind': 'stage-inspection',
@@ -636,7 +680,7 @@ def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> 
             'pull_request': context.get('pull_request'),
             'base_ref': context['base_ref'],
             'branch': context['branch'],
-            'work_item_start_sha': work_item_start_sha,
+            'work_item_start_sha': context.get('work_item_start_sha'),
             **semantic_identity(context['identity']),
         },
         # This top-level context field is not part of the historic v2 hashes.
@@ -650,6 +694,7 @@ def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> 
         },
         'declared_permissions': context['permissions'],
         'profile': plan['profile'],
+        'plan_applicable_skills': plan['applicable_skills'],
         'plan_work_items': plan['work_items'],
         'planned_internal_work': work,
         'planned_skill_work': skills,
@@ -670,6 +715,24 @@ def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> 
         'plan_provenance': 'UNKNOWN',
         'authorization': False,
     }
+
+
+def inspect_stage(context: dict[str, Any], plan: dict[str, Any], stage: str) -> dict[str, Any]:
+    """Project plan declarations for one exact stage; never authorize execution.
+
+    Neither a self-consistent fingerprint nor an observed local file establishes
+    provenance, remote currency, capabilities, or a completed checkpoint.
+    """
+    fingerprints = validate_inspection_context(context, plan)
+    validate_inspection_graph(context, plan, fingerprints, stage)
+    registry, gates = inspection_gate_declarations(plan)
+    requirements, implementation_scope, changed = inspection_internal_work(plan)
+    requests = inspection_domain_requests(plan)
+    validate_inspection_inputs(
+        context, plan, fingerprints, requirements, implementation_scope, changed, requests, gates,
+    )
+    validate_inspection_skill_work(plan, requests, requirements)
+    return project_inspection_stage(context, plan, stage, fingerprints, registry, gates)
 
 
 def main() -> int:
