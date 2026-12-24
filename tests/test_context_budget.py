@@ -19,7 +19,6 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG_RELATIVE = "config/context-budget.json"
 ALLOWED_FILES = (
     "entregar-issue/SKILL.md",
-    "auditar-issue/SKILL.md",
     "auditar-issue/references/report-template.md",
     "corrigir-ci/SKILL.md",
     "entregar-issue/references/terminal-handoff.md",
@@ -94,6 +93,15 @@ def test_shipped_allowances_are_live_measurements() -> None:
         for key in ("max_bytes", "max_line_chars"):
             if key in allowance:
                 assert allowance[key] == observed[key], f"{relative}:{key} divergiu da medição"
+
+
+def test_auditar_control_plane_requires_no_allowance() -> None:
+    config = json.loads((ROOT / CONFIG_RELATIVE).read_text(encoding="utf-8"))
+    relative = "auditar-issue/SKILL.md"
+    assert relative not in config["allowances"]
+    observed = measure(ROOT / relative)
+    for key, maximum in config["defaults"]["control_plane"].items():
+        assert observed[key] <= maximum, f"{relative}:{key} excedeu o padrão"
 
 
 def test_shipped_allowance_blocks_growth(tmp_path: Path) -> None:
