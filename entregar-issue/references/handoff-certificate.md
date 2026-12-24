@@ -6,6 +6,8 @@ Ler quando for produzir ou consumir o certificado de handoff independente, inclu
 
 ## Índice
 
+
+- [Procedimento por fase](#procedimento-por-fase)
 - [Objetivo](#objetivo)
 - [Regra](#regra)
 - [Preflight contra pacote herdado](#preflight-contra-pacote-herdado)
@@ -144,3 +146,36 @@ O certificado schema v2 pode registrar `artifact_transport.version=1`. Cada entr
 ### Integracao deterministica
 
 O builder de certificados executa o validador sobre os artefatos aplicaveis e exige `--source-repository-root` materializado no SHA exato quando encontrar enderecos. Em checkouts incompletos, acrescentar `--source-checkout-partial`. Caso o contrato exija referencias explicitas, informar `--require-source-locations` (zero referencias bloqueia). O certificado registra `controls.source_locations` com aplicabilidade, resultado, contagem e SHA material; o validador de certificados exige esta declaracao para certificados emitidos pelo builder atualizado e confronta os artefatos certificados. Quando o auditor tiver a arvore exata, `validate_handoff_certificate.py --source-repository-root` reexecuta o gate independentemente. Ausencia de fontes exigidas nunca se converte em aprovacao automatica.
+
+## Procedimento por fase
+
+**Antes do freeze e handoff**
+
+10.2. Se o perfil exigir localizacoes `arquivo:linha[-linha]`, antes do freeze e do handoff `certified-handoff`, executar `scripts/validate_evidence_source_locations.py` sobre JSONs de evidencia aplicaveis, com `--repository-root` no SHA material. Zero ancoras obrigatorias, caminho ausente, linha invalida ou basename ambiguo bloqueiam; sem referencias aplicaveis, registrar `not-applicable` justificado, sem criar citacoes ficticias. Em `connector-only`, conferir SHA dos arquivos materializados; se a arvore for parcial, usar `--require-qualified-paths` para impedir busca de basename em indice incompleto. Reexecutar apos movimentar codigo, atualizar evidencias e recertificar; CI verde ou texto narrativo nunca substituem este gate.
+
+**Inventario antes de inicializar estado certificado**
+
+Quando `audit_transport=certified-handoff`, manter em `.audit/entregar-issue/`:
+
+- `controller-context.json`;
+- `source-manifest.json`;
+- `specification-snapshot.json`;
+- `requirement-closure.json`;
+- `risk-profile.json`;
+- `applicability-ledger.json`;
+- `execution-plan.json`;
+- `documentation-impact.json`;
+- `requirement-attack-matrix.json`;
+- `evidence-provenance.json` quando houver evidencia quantitativa/exact-SHA;
+- `risk-saturation.json`;
+- `inherited-controls.json`;
+- `audit-escape-pattern-catalog.json`;
+- `learning-closure.json` quando houver rejeicao independente;
+- `handoff-ready.json`;
+- atestacoes, freeze, historico e handoff.
+
+
+**Apos CI material verde e antes da publicacao do filho**
+
+   - `certified-handoff`: gerar o pacote neutro e `handoff-ready.json` usando `evidence_profile=standard` por padrao; promover para `critical` somente pelos sinais objetivos de `references/execution-profiles.md`, e usar `light` somente quando realmente nao houver comportamento material. Antes do builder, calcular o **issue-local diff** `work_item_start_sha..material_head_sha`, normalizar sua lista de paths e certifica-la em `scope.work_item_start_sha`, `scope.material_head_sha`, `scope.issue_changed_paths` e `scope.issue_delta_sha256`. Certificar tambem `subject.issue_number` e `subject.pull_request_number` separadamente. O diff `base_ref..PR head` e apenas contexto acumulado e nunca substitui o issue-local diff. O pacote pode usar shards somente depois de o JSON logico ter passado os gates; o sharding e transporte, nao nova evidencia. Se `artifact_reuse.status != current-target`, nenhuma existencia previa de `handoff-ready.json`
+    satisfaz esta etapa; gerar certificado novo a partir das fontes/artefatos correntes. **Antes da primeira escrita remota do filho de resultados**, construir localmente o commit `result-only-child` exato, com parent material, blobs/manifests/shards finais e changed paths prospectivos; executar `validate_terminal_handoff.py` em modo de simulacao local usando esse SHA local como `published_head_sha=current_head_sha`, mais snapshots historicos/material-parent aplicaveis. Corrigir localmente ate `READY`. Somente entao publicar o pacote completo em filho direto `result-only-child` e validar parent + allowlist.
