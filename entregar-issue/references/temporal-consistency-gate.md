@@ -65,3 +65,14 @@ Para cada defeito temporal encontrado, executar ao menos passado, atual e futuro
 ## Portao
 
 Registrar controles em `requirement-attack-matrix.json`/`negative_control_evidence` com IDs estaveis, evidencia bruta e SHA congelado. Ausencia de controle aplicavel impede `INTERNALLY_APPROVED`.
+
+## Procedimento por fase
+
+**Readiness e contrato**
+
+7. Se o contrato contiver `continua valido/acessivel`, `revalidar`, `apos aprovacao`, `no momento de release/execucao` ou equivalente, ativar `reference-liveness`. Se contiver `futuro`, `passado`, `semana`, `periodo`, `vigencia` ou data de destino, ativar o gate temporal mesmo sem calculo. Se uma consulta/relatorio declarar cobertura, qualidade, `availableFrom/availableTo`, `complete|partial`, janela disponivel ou retencao, ativar `temporal-consistency:reporting-availability-window` e exigir `TEMP-COVERAGE-001`; teste de purge/retencao isolado nao comprova o rotulo de cobertura.
+    Quando a especificacao definir tiers retidos em granularidades distintas, gerar `coverage_contract` a partir de **todas** as obrigacoes canonicas, inclusive quando retencao e reporting estiverem em requisitos diferentes; classificar cada tier `used|not-used`, exigir controle dedicado por tier usado e probe de borda nao alinhada para impedir que um teste mensal sature cobertura diaria ou vice-versa.
+
+**Implementacao interna**
+
+5. Para referencias usadas em etapa posterior, executar `REF-LIVE-001` e caso irmao aplicavel; para destinos temporais, executar os controles `TEMP-PERIOD-001`/`TEMP-DEST-001` quando aplicaveis. Para reporting com retencao, preencher `coverage_contract.retained_tiers`; cada tier usado deve possuir controle de cobertura proprio no entrypoint real. Em granularidade de bucket, usar cutoff fora da borda e provar que purge, query e `availableFrom` normalizam para a mesma borda/timezone; requisitar exatamente desde a borda deve retornar `complete`.

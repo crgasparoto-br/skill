@@ -1,5 +1,21 @@
 # Evidencia adversarial discriminante
 
+## Quando ler este arquivo
+
+Ler nas fases em que o SKILL.md exige este procedimento, antes da etapa correspondente.
+
+## Índice
+
+- [Objetivo](#objetivo)
+- [Contrato do controle negativo](#contrato-do-controle-negativo)
+- [Qualidade minima](#qualidade-minima)
+- [Desempenho e instrumentacao](#desempenho-e-instrumentacao)
+- [Evidencia que restringe efeito posterior](#evidencia-que-restringe-efeito-posterior)
+- [Parsers e adaptadores de entrada](#parsers-e-adaptadores-de-entrada)
+- [Mudancas de estado documental](#mudancas-de-estado-documental)
+- [Artefato obrigatorio de ataque](#artefato-obrigatorio-de-ataque)
+- [Procedimento por fase](#procedimento-por-fase)
+
 ## Objetivo
 
 Impedir que um requisito seja aprovado apenas porque existe um teste chamado "negativo". Um controle negativo valido deve distinguir a implementacao correta de uma implementacao plausivel, executavel e incorreta.
@@ -85,3 +101,20 @@ Quando uma funcionalidade muda de ausente, futura, parcial, experimental ou pend
 Quando `input-parser` estiver ativo, produzir `input-parser-attack-matrix.json` antes do freeze com `accepted_modes`, `consumed_fields`, `field_scope_placements`, matriz completa `mode_field_scope_matrix`, `raw_boundary_cases`, `error_precedence_cases`, `control_ids`, evidencias e hashes por celula requerida.
 
 Os controles minimos sao `IP-RAW-001`, `IP-MODE-001`, `IP-SCOPE-001`, `IP-INACTIVE-001` e `IP-EFFECT-001`. Ausencia de uma celula requerida, de um campo consumido ou de evidencia no SHA congelado impede `INTERNALLY_APPROVED`.
+
+## Procedimento por fase
+
+**Readiness e contrato**
+
+8. Se houver latencia, desempenho, percentis, `*_ms`, instrumentacao por etapa, benchmark, caminho critico ou remocao de operacao nao essencial, ativar `references/performance-critical-path-gate.md`; o planner deve inferir `performance` e incluir o gate declarativo `performance-critical-path`. Derivar `stage-attribution-completeness` quando houver metricas por etapa, `critical-path-necessity` quando houver otimizacao/reducao de trabalho e `benchmark-path-fidelity` quando houver benchmark/caminho produtivo ou comparacao com metrica de desempenho. Inicializar e preencher `performance_contract` na matriz com entrypoint produtivo, boundary terminal, inventario exact-head de operacoes, matriz de branches e cobertura/ponte do harness.
+    Para percentil, custo, contagem, cardinalidade, media movel, projecao, percentual/ratio ou outra metrica observada, tratar `evidence-provenance.json` exact-material-head como obrigatorio mesmo que a matriz omita `evidence_kind`.
+
+**Implementacao interna**
+
+1. Antes da primeira edicao material de cada work item, converter `plausible_wrong_implementation + risk_surfaces` da `requirement-attack-matrix.json` em controles focados: caminho positivo, controle negativo primario por `risk_family + surface` e regressao. Quando automatizavel, provar que o controle distingue a implementacao errada plausivel antes de considerar a superficie coberta; nao deixar o desenho do ataque para o gate final. Para `evidence-effect-scope`, usar fonte e efeito deliberadamente divergentes e provar rejeicao sem efeitos antes de aceitar o caminho coincidente. Para `semantic-identity-propagation`, usar valores deliberadamente distintos para os campos vizinhos e observar o boundary de mapeamento/persistencia em cada produtor material; mockar o adaptador sob teste nao fecha a superficie.
+    Para `relational-semantic-integrity`, executar `REL-SEM-001`: usar valores incompatíveis em registros ligados, atravessar `create`/`update` ou produtor equivalente e provar rejeicao/transformacao explicita antes de observar aggregate/consumer; fixture coerente no consumidor nao fecha a superficie.
+
+**Implementacao interna**
+
+2. Para trabalho de desempenho/latencia, inventariar o caminho produtivo **a partir do entrypoint real usado pela aplicacao**, incluindo wrappers, lookups e resolucoes anteriores ao sub-handler: I/O e operacoes diretas/transitivas/paralelas, etapa semantica, metrica que as cobre e necessidade por ramo. Preencher `performance_contract.operations` e fazer cada `optimized_branch` classificar todas as operacoes before-terminal. Executar `PERF-STAGE-ATTR-001` e/ou `PERF-CRITICAL-WORK-001`; o primeiro deve provar atribuicao completa por etapa e o segundo zero invocacoes no ramo onde o trabalho e desnecessario. Quando houver benchmark, executar tambem `PERF-BENCH-PATH-001`: o harness deve iniciar no mesmo entrypoint produtivo ou declarar cada operacao bridged com evidencia exact-head; `sleep`, fixture ou valor ja resolvido nao contam como equivalencia silenciosa.
+    Quando houver comparacao antes/depois, pre-declarar o plano A/A/B em `references/benchmark-aa-b-plan.json` (coorte, ambiente, SHAs, rodadas, metricas, denominador e regra decisoria) e executar `scripts/benchmark_aa_b.py` com `PERF-BENCH-NOISE-001`, `PERF-BENCH-DECISION-001` e `PERF-BENCH-COHORT-001`; fixture, UNKNOWN ou projecao nunca viram ganho.

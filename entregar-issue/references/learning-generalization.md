@@ -61,3 +61,10 @@ Fixtures permanentes devem usar nomes sinteticos como `canonical_adapter`, `spec
 Executar `scripts/validate_learning_closure.py` para validar o evento. Quando houver promocao de Skill, executar tambem `scripts/validate_skill_genericity.py --skill-root .` e a suite da Skill/ecossistema antes de novo handoff.
 
 O validador aplica cinco regras bloqueantes sobre asset permanente: teste numerado por issue, regra historica derivada de issue, caminho absoluto de host, identificador concreto em prosa Markdown e host externo concreto. Identificador dentro de trecho ou bloco de codigo e exemplo delimitado e nao bloqueia; dominio reservado de exemplo e o mecanismo correto para host ilustrativo. A regra de caminho cobre raiz POSIX de home/mount e raiz de usuario Windows, e nao uma letra de unidade solta, que nao pode ser distinguida de sequencia de escape em texto arbitrario.
+
+## Procedimento por fase
+
+**Remediacao eficiente**
+
+11. Para toda **nova** rejeicao independente, consumir o `rejection_id` emitido pela auditoria e produzir `learning-closure.json` com `source_event.kind=independent-rejection` e o mesmo `source_event.rejection_id`; anexar a rejeicao ao fechamento aplicavel. Quando uma reauditoria declarar `same-finding-still-open` e reutilizar explicitamente o `rejection_id` anterior, tratar como continuacao do mesmo evento: atualizar a remediacao existente sem criar novo learning event, novo escape ou controle herdado duplicado. Nunca inventar ou rederivar identificador para fazer o handoff passar. Classificar `implementation-only` ou `systemic-escape`; somente o sistemico exige promocao generica com casos de transferencia e mudancas permanentes de prevencao/deteccao.
+12. Quando houver alteracao permanente de Skill, executar `scripts/validate_skill_genericity.py --skill-root .`; teste numerado por issue, regra historica derivada de issue, caminho absoluto de host, identificador concreto em prosa ou host externo concreto bloqueiam o ciclo. Identificador dentro de trecho ou bloco de codigo e exemplo delimitado, nao prosa normativa, e dominio reservado de exemplo e o mecanismo correto para host ilustrativo.

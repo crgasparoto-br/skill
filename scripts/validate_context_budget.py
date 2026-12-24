@@ -144,6 +144,12 @@ def validate_allowance(
     if kind is None or observed is None:
         errors.append(f"{label} não corresponde a arquivo descoberto")
         return
+    for key in LIMIT_KEYS:
+        if key not in declared and observed[key] > defaults[key]:
+            errors.append(
+                f"{relative}: {key}={observed[key]} excede o padrão de {kind} ({defaults[key]}) "
+                "sem exceção declarada"
+            )
     for key in declared:
         value = allowance[key]
         if not positive_int(value):
