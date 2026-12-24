@@ -327,6 +327,98 @@ def test_cleanup_attempts_sigkill_when_sigterm_group_is_already_gone(monkeypatch
     assert calls == [eval_harness.signal.SIGTERM, eval_harness.signal.SIGKILL]
 
 
+@pytest.fixture
+def large_provider_case(monkeypatch: pytest.MonkeyPatch) -> dict:
+    case = fixture_case()
+    # The schema permits intentionally oversized transport-stress input. Keep
+    # original budgets; this does not prove production context admissibility.
+    case["task"]["context_summary"] += "x" * (2 * 1024 * 1024)
+    assert case["budgets"] == fixture_case()["budgets"]
+    assert eval_harness.schema_errors(case, eval_harness.load_schema(ROOT, "eval-case.schema.json")) == []
+    path = ROOT / "evals" / "cases" / f"{CASE_ID}.json"
+    monkeypatch.setattr(eval_harness, "discover_cases", lambda _root: [(path, case)])
+    return case
+
+
+def provider_input_bytes(case: dict) -> bytes:
+    return (eval_harness.canonical_json(case) + "\n").encode("utf-8")
+
+
+# Each synthetic provider has its own finite watchdog, distinct from the runner
+# deadline. A marker before voluntary exit distinguishes late/unbounded input
+# handling from the intended timeout; no test can wait indefinitely on RED.
+PIPE_WATCHDOG = (
+    "import fcntl, os, pathlib, signal, sys\n"
+    "base = pathlib.Path(sys.argv[1])\n"
+    "def expired(*_):\n"
+    "  base.with_suffix('.expired').touch()\n"
+    "  os._exit(70)\n"
+    "signal.signal(signal.SIGALRM, expired); signal.alarm(4)\n"
+    "base.write_text(str(os.getpid()))\n"
+    "base.with_suffix('.capacity').write_text(str(fcntl.fcntl(sys.stdin.fileno(), fcntl.F_GETPIPE_SZ)))\n"
+)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="requires Linux pipe-capacity readback and process-group oracle")
+def test_provider_deadline_includes_unread_large_stdin(tmp_path: Path, large_provider_case: dict) -> None:
+    provider = tmp_path / "provider.py"
+    pid_file = tmp_path / "provider.pid"
+    provider.write_text(PIPE_WATCHDOG + "while True: signal.pause()\n", encoding="utf-8")
+    record = provider_lifecycle_report(provider, pid_file, CASE_ID)
+    assert record["status"] == "NOT_RUN"
+    assert record["reasons"] == ["provider indisponível: timeout excedido"]
+    assert_pid_dead(pid_file, expected=1)
+    assert int(pid_file.with_suffix(".capacity").read_text()) < len(provider_input_bytes(large_provider_case))
+    assert not pid_file.with_suffix(".expired").exists(), "provider reached its own watchdog before runner cleanup"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="requires Linux pipe-capacity readback and process-group oracle")
+def test_provider_large_input_and_output_progress_together(tmp_path: Path, large_provider_case: dict) -> None:
+    provider = tmp_path / "provider.py"
+    pid_file = tmp_path / "provider.pid"
+    output = tmp_path / "result.json"
+    result = fixture_result()
+    result["runtime"] = {
+        "status": "available", "provider": "test-provider", "model": "test-model",
+        "adapter": "generic", "trust": "provider-untrusted", "attestation": None,
+    }
+    output.write_text(json.dumps(result), encoding="utf-8")
+    prefix_length = 512 * 1024
+    provider.write_text(
+        PIPE_WATCHDOG
+        + "import hashlib, json\n"
+        + "base.with_suffix('.stdout-capacity').write_text(str(fcntl.fcntl(sys.stdout.fileno(), fcntl.F_GETPIPE_SZ)))\n"
+        + f"sys.stdout.buffer.write(b' ' * {prefix_length}); sys.stdout.buffer.flush()\n"
+        + "raw = sys.stdin.buffer.read()\n"
+        + "base.with_suffix('.receipt').write_text(json.dumps([len(raw), hashlib.sha256(raw).hexdigest()]))\n"
+        + "print(pathlib.Path(sys.argv[2]).read_text(), flush=True)\n",
+        encoding="utf-8",
+    )
+    report = run_evaluations(ROOT, provider_command=shlex.join([sys.executable, str(provider), str(pid_file), str(output)]))
+    assert report["summary"] == {"total": 1, "passed": 0, "failed": 0, "not_run": 1, "invalid": 0}
+    assert_pid_dead(pid_file, expected=1)
+    assert not pid_file.with_suffix(".expired").exists(), "duplex exchange stalled until the fixture watchdog"
+    expected = provider_input_bytes(large_provider_case)
+    assert int(pid_file.with_suffix(".capacity").read_text()) < len(expected)
+    assert int(pid_file.with_suffix(".stdout-capacity").read_text()) < prefix_length
+    assert json.loads(pid_file.with_suffix(".receipt").read_text()) == [len(expected), eval_harness.sha256_bytes(expected)]
+    assert report["cases"][0]["observed_outcome"] == "PASS"
+    assert report["cases"][0]["reasons"] == ["resultado de provider-command não é uma atestação confiável"]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="requires Linux pipe-capacity readback and process-group oracle")
+def test_provider_early_stdin_close_preserves_result_classification(tmp_path: Path, large_provider_case: dict) -> None:
+    provider = tmp_path / "provider.py"
+    pid_file = tmp_path / "provider.pid"
+    provider.write_text(PIPE_WATCHDOG + "os.close(sys.stdin.fileno()); print('{}', flush=True)\n", encoding="utf-8")
+    record = provider_lifecycle_report(provider, pid_file, CASE_ID)
+    assert record["status"] == "INVALID"
+    assert any("schema_version" in reason and "required property" in reason for reason in record["reasons"])
+    assert_pid_dead(pid_file, expected=1)
+    assert int(pid_file.with_suffix(".capacity").read_text()) < len(provider_input_bytes(large_provider_case))
+    assert not pid_file.with_suffix(".expired").exists()
+
+
 def test_provider_result_with_wrong_case_id_is_invalid(tmp_path: Path) -> None:
     provider = tmp_path / "provider.py"
     provider.write_text(

@@ -58,7 +58,7 @@ python evals/run_evals.py \
 
 O provider é executado em um diretório temporário; use um caminho absoluto ou um executável disponível no `PATH`.
 
-O runner não usa `shell=True`, executa o provider em diretório temporário, limita stdout, não escolhe um modelo por conta própria e não transforma runtime ausente em `PASS`. Saídas de `provider-command` são sempre `provider-untrusted` e nunca podem aprovar um caso.
+O runner não usa `shell=True`, executa o provider em diretório temporário, limita stdout, não escolhe um modelo por conta própria e não transforma runtime ausente em `PASS`. A troca de stdin/stdout/stderr usa o mesmo prazo durante a escrita e leitura; entrada não consumida ou saída anterior à leitura não pode bloquear indefinidamente a captura. O prazo controla a troca de dados, não garante duração total exata de criação e limpeza do processo. Saídas de `provider-command` são sempre `provider-untrusted` e nunca podem aprovar um caso.
 
 O trust `attested` possui contrato estrutural, mas permanece `NOT_RUN` até existir um verificador criptográfico confiável. O replay pode aprovar somente fixtures determinísticos no diretório canônico; esses fixtures validam o contrato e o baseline versionado, não afirmam que um modelo real foi executado. Para avaliações em lote com LLM, o adapter deve descobrir o catálogo de modelos e declarar provider, modelo, métricas e limites no resultado.
 
