@@ -279,7 +279,8 @@ def verify_runner_proof(inventory: dict[str, dict], markers: str,
     if (any(lines.count(marker) != 1 for marker in expected_markers)
             or sum(line.startswith("RUNNER_EXECUTION:") for line in lines) != 1):
         raise ValueError("runner proof source markers differ from authenticated receipt")
-    expected = item.get("replacement_tests") if item["operation"] == "deleted" else [item["path"]]
+    from bind_grounding_execution import expected_test_paths
+    expected = expected_test_paths(item)
     paths = {canonical_source(path) for path in expected if is_runner_source(path)}
     reached = item["verification"]["reached_tests"]
     covered, identities = set(), set()

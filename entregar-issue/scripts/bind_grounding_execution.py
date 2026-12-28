@@ -86,14 +86,83 @@ def execution_sources(out: Path, head: str, index: dict) -> tuple[dict, bytes, s
     return execution, sources["pytest-exact-head.log"], source_markers
 
 
+MANIFEST_ROLES = {"positive", "negative", "regression"}
+MANIFEST_ASPECTS = {"toolchain", "module-semantics"}
+
+
+def manifest_control_entries(item: dict) -> dict[str, dict[str, str]] | None:
+    """Only explicit controls for added/modified package.json, never path aliases."""
+    if "manifest_test_controls" not in item:
+        return None
+    path = canonical_path(item["path"])
+    controls = item["manifest_test_controls"]
+    if (PurePosixPath(path).name != "package.json" or item["operation"] not in {"added", "modified"}
+            or not isinstance(controls, dict) or not controls or not set(controls) <= MANIFEST_ASPECTS):
+        raise ValueError("manifest controls require an added or modified package.json")
+    entries, all_identities = {}, set()
+    for roles in controls.values():
+        if not isinstance(roles, dict) or set(roles) != MANIFEST_ROLES:
+            raise ValueError("manifest controls require explicit positive, negative and regression roles")
+        for entry in roles.values():
+            if (not isinstance(entry, dict) or set(entry) != {"case", "test_case_id"}
+                    or not all(isinstance(value, str) and value for value in entry.values())):
+                raise ValueError("invalid manifest control identity")
+            case, identity = entry["case"], entry["test_case_id"]
+            test_path, separator, remainder = case.partition("::")
+            canonical_path(test_path)
+            if not separator or not remainder or test_path == path or identity in all_identities:
+                raise ValueError("manifest controls require distinct executable cases")
+            all_identities.add(identity)
+            if case in entries and entries[case] != entry:
+                raise ValueError("ambiguous manifest control identity")
+            entries[case] = entry
+    if len({entry["test_case_id"] for entry in entries.values()}) != len(entries):
+        raise ValueError("manifest controls cannot alias an executed case")
+    return entries
+
+
+def expected_test_paths(item: dict) -> list[str]:
+    controls = manifest_control_entries(item)
+    if controls is not None:
+        return sorted({case.partition("::")[0] for case in controls})
+    return item.get("replacement_tests") if item["operation"] == "deleted" else [item["path"]]
+
+
+def require_reviewed_manifest_controls(item: dict, entries: object, obligation_bindings: object) -> None:
+    controls = manifest_control_entries(item)
+    if controls is None:
+        return
+    if (not isinstance(entries, list) or len(entries) != len(controls)
+            or any(not isinstance(entry, dict) or controls.get(entry.get("case")) != entry
+                   for entry in entries)
+            or len({entry["case"] for entry in entries}) != len(controls)):
+        raise ValueError("manifest grounding must bind exactly its reviewed executable cases")
+    requirement = item.get("requirement")
+    reviewed = obligation_bindings.get(requirement) if isinstance(obligation_bindings, dict) else None
+    if not isinstance(reviewed, dict) or set(reviewed) != MANIFEST_ROLES:
+        raise ValueError("manifest grounding requires the exact reviewed obligation")
+    for roles in item["manifest_test_controls"].values():
+        for role, entry in roles.items():
+            if not isinstance(reviewed[role], list) or entry["test_case_id"] not in reviewed[role]:
+                raise ValueError("manifest grounding case lacks the reviewed obligation role")
+
+
+def require_pending_manifest_controls(item: dict, entries: object, obligation_bindings: object) -> None:
+    if (PurePosixPath(item["path"]).name == "package.json"
+            and item["operation"] in {"added", "modified"}
+            and manifest_control_entries(item) is None):
+        raise ValueError("package.json needs explicit reviewed manifest controls")
+    require_reviewed_manifest_controls(item, entries, obligation_bindings)
+
+
 def verified_reached_cases(root: Path, item: dict, entries: object,
                            observed: dict, statuses: dict, *,
                            runner_inventory: dict | None = None) -> dict[str, str]:
     """Confirm one reviewed decision and every required replacement path."""
-    path = canonical_path(item["path"])
+    canonical_path(item["path"])
     if item.get("decision") in {"not-testable", "blocked", "not-testable/blocked"}:
         raise ValueError("a blocked or not-testable decision cannot acquire passed execution")
-    expected = item.get("replacement_tests") if item["operation"] == "deleted" else [path]
+    expected = expected_test_paths(item)
     if not isinstance(expected, list) or not expected:
         raise ValueError("deleted test requires explicit replacement test paths")
     expected = {canonical_path(value) for value in expected}
@@ -128,7 +197,9 @@ def verified_reached_cases(root: Path, item: dict, entries: object,
 
 def bind_grounding_execution(root: Path, out: Path, report: dict,
                              bindings: object, head: str, index: dict, *,
-                             authenticated_runner_context: dict | None = None) -> dict:
+                             authenticated_runner_context: dict | None = None,
+                             obligation_bindings: object = None,
+                             write: bool = True) -> dict:
     """Fill only explicitly requested execution facts after source verification.
 
     The optional runner context is supplied by a trusted caller, never by the
@@ -167,6 +238,8 @@ def bind_grounding_execution(root: Path, out: Path, report: dict,
         source_markers += runner_markers
     elif index.get("schema_version") == 2:
         raise ValueError("runner grounding requires externally authenticated collection context")
+    for item in pending:
+        require_pending_manifest_controls(item, bindings[item["path"]], obligation_bindings)
     reached = {item["path"]: verified_reached_cases(
         root, item, bindings[item["path"]], observed, statuses,
         runner_inventory=runner_inventory) for item in pending}
@@ -181,9 +254,10 @@ def bind_grounding_execution(root: Path, out: Path, report: dict,
         if destination.exists() and (not destination.is_file() or destination.read_bytes() != raw):
             raise ValueError("grounding proof destination already contains different evidence")
     # Validate all mappings and destinations before writing any proof or status.
-    for destination in destinations:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(raw)
+    if write:
+        for destination in destinations:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(raw)
     for item in pending:
         item["verification"] = {
             "status": "passed", "command": execution["command"], "exit_code": 0,

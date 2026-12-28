@@ -420,6 +420,20 @@
               }
             }
           },
+          "manifest_test_controls": {
+            "description": "Only added/material package.json decisions: exact reviewed obligation test cases by distinct semantic aspect and control role.",
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": false,
+            "properties": {
+              "toolchain": {
+                "$ref": "#/$defs/manifestControlRoles"
+              },
+              "module-semantics": {
+                "$ref": "#/$defs/manifestControlRoles"
+              }
+            }
+          },
           "replacement_tests": {
             "type": "array",
             "minItems": 1,
@@ -500,6 +514,25 @@
     }
   },
   "$defs": {
+    "manifestControlRoles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["positive", "negative", "regression"],
+      "properties": {
+        "positive": {"$ref": "#/$defs/manifestControlCase"},
+        "negative": {"$ref": "#/$defs/manifestControlCase"},
+        "regression": {"$ref": "#/$defs/manifestControlCase"}
+      }
+    },
+    "manifestControlCase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["case", "test_case_id"],
+      "properties": {
+        "case": {"$ref": "#/$defs/text"},
+        "test_case_id": {"$ref": "#/$defs/text"}
+      }
+    },
     "sha": {
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"

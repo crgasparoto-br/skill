@@ -475,7 +475,8 @@ def produce(root: Path, out: Path, event: Path, base_ref: str, *,
         staged["codebase-grounding.json"] = bind_grounding_execution(
             root, out, staged["codebase-grounding.json"],
             manifest.get("grounding_test_bindings"), head, exact_index,
-            authenticated_runner_context=authenticated_runner_context)
+            authenticated_runner_context=authenticated_runner_context,
+            obligation_bindings=manifest["test_bindings"])
     write_json(audit / "requirement-closure.json", closure)
     for name, report in staged.items():
         write_json(audit / name, report)

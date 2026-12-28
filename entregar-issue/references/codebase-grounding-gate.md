@@ -51,7 +51,7 @@ A auditoria deve autenticar a origem dos logs e refutar a equivalencia;
 registros autoafirmados nao constituem prova semantica, de descoberta dinamica completa ou de autorizacao de exclusao.
 
 Manifestos de runners (`package.json`, `pyproject.toml`) ativam preflight conservador no planner.
-O validador compara as secoes de teste entre base e HEAD: mudancas apenas de versao/metadata nao exigem `test_decisions`.
+O validador compara as secoes de teste entre base e HEAD: mudancas apenas de versao/metadata nao exigem `test_decisions` em manifesto existente. Alteracoes de semantica explicita do modulo em package.json exigem decisao propria.
 Para pytest, conferir `python_files` em `pytest.ini`, `pyproject.toml`, `tox.ini` e `setup.cfg`
 da raiz e dos ancestrais do caminho modificado, em ambos os SHAs.
 Casos correspondentes somente ao padrao configurado exigem GROUND-TEST-001, sem tratar como codigo de producao novo.
@@ -83,6 +83,20 @@ com entradas explicitas `{"case": "tests/test_example.py::test_case",
 "test_case_id": "tests.test_example::test_case"}`. Exclusoes precisam
 atingir cada `replacement_tests`; renomeacoes apontam para o caminho novo.
 Esse mapa e revisado junto ao dossie; nao se deriva cobertura de nomes.
+
+Para package.json novo ou materialmente alterado (operacao added/modified),
+o manifesto nao e um testcase executavel. A decisao inclui
+`manifest_test_controls`, com as chaves `toolchain` e/ou `module-semantics`
+conforme os campos alterados, cada uma com os papeis `positive`, `negative`,
+`regression`, cada papel contendo o par canonico `case`/`test_case_id`.
+As identidades sao distintas, registradas no binding revisado da obrigacao
+exata, e todos os casos constam no grounding_test_bindings do manifesto.
+Um teste de pins, dependencias ou metadados nao prova semantica do modulo.
+O publicador reconstitui o binding pelo dossie do PR exato e fontes
+originais, sem executar codigo candidato. A revisao independente
+avalia o merito dos oraculos. Nao se permite
+usar aliases do manifesto, nem extrapolar esta regra a pyproject.toml ou a
+outros arquivos de teste.
 
 O helper [bind_grounding_execution.py](../scripts/bind_grounding_execution.py)
 confere o HEAD, exit code, hashes do log/JUnit e o resultado `PASSED` do

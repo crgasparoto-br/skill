@@ -123,6 +123,9 @@ def runner_manifest_affects_tests(repo: Path, base: str, head: str, path: str) -
             return {
                 'scripts': {key: value for key, value in scripts.items()
                             if key.lower().startswith(('test', 'spec', 'e2e', 'cypress', 'playwright'))},
+                'module_semantics': {key: data[key] for key in
+                                     ('type', 'main', 'module', 'exports', 'imports', 'browser', 'sideEffects')
+                                     if key in data},
                 'runners': {key: data.get(key) for key in ('jest', 'vitest', 'cypress', 'playwright')
                             if key in data},
                 'dependencies': {
@@ -236,7 +239,18 @@ def check_passed_test_evidence(
         errors.append(f"GROUND-TEST-001: execution not bound to head: {path}")
     command = proof.get("command") or ""
     reached = proof.get("reached_tests") or []
-    expected = (item.get("replacement_tests") or []) if item["operation"] == "deleted" else [path]
+    from bind_grounding_execution import expected_test_paths, manifest_control_entries
+    try:
+        expected = expected_test_paths(item) or []
+        manifest_controls = manifest_control_entries(item)
+        if (Path(path).name == "package.json" and item["operation"] in {"added", "modified"}
+                and manifest_controls is None):
+            raise ValueError("package.json needs explicit reviewed manifest controls")
+        if manifest_controls is not None and set(reached) != set(manifest_controls):
+            raise ValueError("manifest grounding must reach exactly the reviewed cases")
+    except ValueError as exc:
+        errors.append(f"GROUND-TEST-001: {exc}: {path}")
+        return
     for test_path in expected:
         if not any(case == test_path or case.startswith(test_path + "::") for case in reached):
             detail = ("replacement tests not recorded as reached"
@@ -294,6 +308,35 @@ def check_existing_test_decision(
             )
 
 
+def check_manifest_controls(item: dict, repo: Path, base: str, head: str, errors: list[str]) -> None:
+    from bind_grounding_execution import expected_test_paths, manifest_control_entries
+    path = item["path"]
+    try:
+        controls = manifest_control_entries(item)
+        if controls is None:
+            return
+        before = json.loads(read_at(repo, base, path) or "{}")
+        after = json.loads(read_at(repo, head, path) or "null")
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            raise ValueError("manifest controls require valid package.json objects")
+        changed = {key for key in before.keys() | after.keys()
+                   if key not in before or key not in after or before[key] != after[key]}
+        semantics = {"type", "main", "module", "exports", "imports", "browser", "sideEffects"}
+        required = ({"module-semantics"} if changed & semantics else set()) | (
+            {"toolchain"} if changed - semantics else set())
+        if not required or set(item["manifest_test_controls"]) != required:
+            raise ValueError("manifest controls do not distinguish changed module semantics and toolchain metadata")
+        for test_path in expected_test_paths(item):
+            # A genuine case is further verified through original execution sources, not this name check.
+            tree = git(repo, "ls-tree", head, "--", test_path)
+            if tree.returncode or not tree.stdout.startswith(("100644 blob ", "100755 blob ")):
+                raise ValueError("manifest executable source is not a regular tracked blob at material HEAD")
+            if read_at(repo, head, test_path) is None:
+                raise ValueError("manifest executable source absent at material HEAD")
+    except (ValueError, TypeError) as exc:
+        errors.append(f"GROUND-TEST-001: {exc}: {path}")
+
+
 def check_test_decisions(
     report: dict[str, Any], repo: Path, base: str, head: str,
     errors: list[str], unknown: list[str],
@@ -335,6 +378,7 @@ def check_test_decisions(
             check = item["verification"]
             if check["status"] == "passed" and (not check.get("command") or check.get("exit_code") != 0):
                 errors.append(f"GROUND-TEST-001: passed check lacks command/exit_code=0: {path}")
+            check_manifest_controls(item, repo, base, head, errors)
             check_passed_test_evidence(item, repo, head, errors)
             if check["status"] != "passed":
                 if not check.get("reason"):
