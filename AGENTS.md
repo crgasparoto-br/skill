@@ -65,7 +65,7 @@ O extrator lê **todas** as linhas do corpo, inclusive comentários HTML. Uma li
 
 ## Validação local
 
-A sequência abaixo é idêntica à do workflow [.github/workflows/validate.yml](.github/workflows/validate.yml). Executá-la antes de abrir a PR é obrigatório.
+A sequência abaixo é idêntica à do workflow [.github/workflows/validate.yml](.github/workflows/validate.yml). Executá-la integralmente antes de abrir a PR é obrigatório. Se apenas o runtime local for comprovadamente inelegível, aplicar a pré-validação excepcional de SHA exato em branch de trabalho prevista em [github-connector-write-fallback.md](entregar-issue/references/github-connector-write-fallback.md), mediante decisão externa específica. Não dispensar comandos, controles ou provas; não declarar verde local.
 
 ```bash
 python -m pip install --require-hashes -r requirements.lock.txt -r entregar-issue/requirements-dev.lock.txt -r auditar-issue/requirements-dev.lock.txt

@@ -6,6 +6,8 @@ Fechar a entrega depois que `corrigir-ci` devolve CI material terminal, sem rede
 
 ## Entrada obrigatoria
 
+A pré-validação excepcional anterior a freeze/PR não é este fast path: aplicar `references/github-connector-write-fallback.md` e nunca preencher `previous_frozen_sha` fictício. O envelope abaixo continua obrigatório e inalterado para o fluxo pós-freeze.
+
 Consumir um envelope v2 validado contendo `return_control_to=entregar-issue`, `next_phase=finalize-after-ci`, `ci_owner_closed=true`, `ci_state=green`, `previous_frozen_sha`, `material_head_sha`, `recovery_hint.changed_files` e `recovery_hint.resume_from`.
 
 Executar `scripts/finalize_after_ci_checkpoint.py --input <envelope>` antes de qualquer outro trabalho terminal.

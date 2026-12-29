@@ -17,8 +17,8 @@ Propagar por padrao:
 
 ## Orcamento de publicacao
 
-- Manter diagnostico, implementacao, testes focados, remediacao e gate final no ambiente local.
-- Publicar somente depois de o candidato estar localmente verde e congelado.
+- Manter diagnostico, implementacao, testes focados, remediacao e gate final no ambiente local quando elegível; a exceção acima não substitui evidências específicas não cobertas pelo workflow canônico.
+- Publicar material somente depois de verde local e freeze, salvo a pré-validação excepcional por runtime comprovadamente indisponível, em branch de trabalho antes da PR, nos termos da referencia canonica de entregar-issue `references/github-connector-write-fallback.md`: decisão externa específica para o SHA/árvore/base/ref exatos, sem autorização derivada do candidato. Essa escrita única não é a publicação terminal, freeze, CI obrigatória de PR, READY, aceite ou certificação; todos os gates continuam exigíveis. A exceção somente vigora após integração legítima desta norma; seu próprio candidato não a ativa.
 - Permitir nova publicacao apenas quando um finding remoto ou de auditoria exigir mudanca material no codigo, teste ou configuracao da issue.
 - Proibir commit vazio, amend sem mudanca material, push de sincronizacao, troca artificial de SHA e publicacao por subskill.
 - Reconsultar o GitHub quantas vezes forem necessarias nao cria novo run e nao consome publicacao.

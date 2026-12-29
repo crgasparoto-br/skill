@@ -99,7 +99,7 @@ Preservar a PR original sempre que tecnicamente seguro. `replacement_pr_budget=1
 
 ## Barreira terminal de handoff
 
-Depois de existir material head congelado e localmente pronto, nao retornar enquanto a CI material puder continuar sendo acompanhada por `corrigir-ci`. Com a CI terminal verde, todo caminho de sucesso passa pela barreira do `audit_transport`: `certified-handoff` gera certificado/result-only e valida parent/allowlist; `native-github-audit` reconsulta identidade e checks exact-head e nao publica `.audit`. Se a CI ou a barreira selecionada nao puderem ser satisfeitas por impedimento real, o resultado e bloqueio concreto e nao convite para auditoria.
+Depois de existir material head congelado e validado, nao retornar enquanto a CI material puder continuar sendo acompanhada por `corrigir-ci`. Com a CI terminal verde, todo caminho de sucesso passa pela barreira do `audit_transport`: `certified-handoff` gera certificado/result-only e valida parent/allowlist; `native-github-audit` reconsulta identidade e checks exact-head e nao publica `.audit`. Se a CI ou a barreira selecionada nao puderem ser satisfeitas por impedimento real, o resultado e bloqueio concreto e nao convite para auditoria.
 
 ## Baseline reproduzivel
 
