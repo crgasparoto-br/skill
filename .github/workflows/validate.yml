@@ -13,6 +13,57 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # ONE synthetic-only bootstrap branch. No candidate tests are executed.
+      # This branch is not mergeable or self-authorizing: exact entire workflow,
+      # launcher and script must be approved externally before any remote write.
+      - name: Checkout protected base for synthetic-only preflight
+        if: github.event_name == 'push' && github.ref == 'refs/heads/fix/378-synthetic-bootstrap-v3' && github.run_attempt == '1'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 6e356d38516e2c7ef603ad9f657bff9ad68031bf
+          path: trusted-base
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout independently reviewed synthetic bootstrap bytes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/fix/378-synthetic-bootstrap-v3' && github.run_attempt == '1'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: reviewed-bootstrap
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare Python for synthetic-only preflight
+        if: github.event_name == 'push' && github.ref == 'refs/heads/fix/378-synthetic-bootstrap-v3' && github.run_attempt == '1'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+
+      - name: Verify launcher bytes before synthetic supervisor preflight
+        if: github.event_name == 'push' && github.ref == 'refs/heads/fix/378-synthetic-bootstrap-v3' && github.run_attempt == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          redacted_prepare() {
+            printf 'BLOCK {"stage":"prepare","category":"%s","exit_code":2,"stdout":{"bytes":0,"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},"stderr":{"bytes":0,"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},"truncated":false,"cleanup_proven":null}\n' "$1" >&2
+          }
+          launcher="$GITHUB_WORKSPACE/reviewed-bootstrap/.github/bootstrap/skill378-v3/launch-reviewed-preflight.sh"
+          script="$GITHUB_WORKSPACE/reviewed-bootstrap/.github/bootstrap/skill378-v3/trusted_supervisor_preflight.py"
+          printf '%s  %s\n' '1888d4cc66aac20d724e1a38f467250a61fb876cdc5afea3eeebde2357304097' "$launcher" | /usr/bin/sha256sum --status --check - || { echo "BLOCK: reviewed artifact digest mismatch"; redacted_prepare prepare; exit 2; }
+          printf '%s  %s\n' '43b7c30ff7e77f01b941cd625e71a054065b5122c14d31c1909fa9461b20a1c0' "$script" | /usr/bin/sha256sum --status --check - || { echo "BLOCK: reviewed artifact digest mismatch"; redacted_prepare prepare; exit 2; }
+          python="$(command -v python3.12)" || { echo "BLOCK: protected Python unavailable"; redacted_prepare executable; exit 2; }
+          /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=C HOME=/nonexistent /bin/bash --noprofile --norc \
+            "$launcher" "$script" '43b7c30ff7e77f01b941cd625e71a054065b5122c14d31c1909fa9461b20a1c0' "$python" "$GITHUB_WORKSPACE/trusted-base"
+
+      # This bootstrap commit may never execute the normal material sequence,
+      # even on accidental event/ref/attempt drift or if synthetic setup itself fails.
+      - name: BLOCK synthetic-only bootstrap is not integral validation
+        if: always()
+        run: |
+          echo "Synthetic-only observation cannot satisfy Structure and tests."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
