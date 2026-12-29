@@ -10,7 +10,7 @@ description: "Conduzir a entrega ponta a ponta de issues em repositorios de soft
 
 Um candidato mínimo, completo, rastreável e integralmente validado. Controlador possui ciclo/identidade/contrato/plano/implementacao/validacoes/higiene/gates/freeze/remediacao/handoff; nao delegar etapa que recrie estado ou releia problema.
 
-Concluir em **uma única invocação de nível superior**, salvo impedimento real. CI de PR `pending-no-run`, `queued`, `waiting`, `in_progress`: delegar a `corrigir-ci`, aguardar terminal e retomar automaticamente; não devolver controle ao usuário.
+Concluir em **uma única invocação de nível superior**, salvo impedimento real. CI de PR `pending-no-run`, `queued`, `waiting` ou `in_progress` nunca e motivo para devolver o controle ao usuario: transferir ownership da CI a `corrigir-ci`, aguardar terminal e retomar automaticamente.
 
 A verificacao executada no mesmo contexto e interna. Somente `auditar-issue` em contexto realmente separado pode liberar aprovacao operacional.
 
