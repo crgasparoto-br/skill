@@ -1,5 +1,19 @@
 # Implementacao via conector GitHub quando checkout local falhar
 
+## Quando ler este arquivo
+
+Consultar quando checkout/escrita pelo conector ou runtime local inelegível exigir avaliar o fallback. Ler o gatilho e, antes de qualquer pré-publicação excepcional, todas as condições da seção correspondente; não usar o índice como substituto dos gates.
+
+## Índice
+
+- [Gatilho](#gatilho)
+- [Pré-validação excepcional por runtime indisponível](#pré-validação-excepcional-por-runtime-indisponível)
+- [Sequencia obrigatoria](#sequencia-obrigatoria)
+- [Classificacao de impedimento](#classificacao-de-impedimento)
+- [Controle negativo do proprio processo](#controle-negativo-do-proprio-processo)
+- [Relatorio](#relatorio)
+- [Gatilhos e invariantes do control plane](#gatilhos-e-invariantes-do-control-plane)
+
 ## Gatilho
 
 Aplicar quando `git clone/fetch`, DNS, proxy, token de checkout ou indisponibilidade do ambiente local bloquear o acesso ao repositorio, **mas o conector GitHub permitir leitura e escrita no alvo**. Falha do clone, isoladamente, nao e impedimento terminal nem autoriza encerrar a entrega apenas com diagnostico. Nao repetir tentativas de clone sem fato novo.
