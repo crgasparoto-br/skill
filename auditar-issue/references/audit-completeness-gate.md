@@ -1,7 +1,7 @@
 # Portao de completude da auditoria independente
 
 A rota `github-evidence-readonly-v1` admitida no contrato nativo (opt-in na base
-ou transição vigente) usa a prova equivalente de `github-evidence-readonly.md`.
+ou transição vigente, inclusive a norma técnica protegida da própria Skill em main) usa a prova equivalente de `github-evidence-readonly.md`.
 Fora dessas condições, vale integralmente o fluxo com Git e validadores abaixo. A rota remota nao elimina a cobertura exigida.
 
 ## Objetivo

@@ -20,7 +20,7 @@ Aplicar quando `git clone/fetch`, DNS, proxy, token de checkout ou indisponibili
 
 - `checkout-unavailable + connector-write-available` = **fallback executavel**, nao bloqueio terminal.
 - `connector-read-only` = buscar outro canal de escrita autorizado; sem ele, explicar a operacao impedida.
-- `validation-runtime-unavailable` = nao afirmar gate local verde; usar CI exact-SHA quando adequado e preservar checks visuais independentes.
+- `validation-runtime-unavailable` = nao afirmar gate local verde; usar CI exact-SHA no fluxo PR → CI integral quando estabelecido na base confiável, e preservar checks visuais independentes. Sem essa autoridade, não publicar por exceção automática.
 - `head-conflict` = reconciliar antes de nova escrita; nao sobrepor alteracoes concorrentes.
 - `artifact-inaccessible` = evidencias dependentes do artefato permanecem abertas; nao aprovar visual por CI verde.
 

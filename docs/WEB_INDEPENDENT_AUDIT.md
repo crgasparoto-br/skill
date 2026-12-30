@@ -440,7 +440,15 @@ O proprietario aciona o retorno quando a garantia atestada deixar de ser aceita,
 
 Um rollback que mantem PRs bloqueadas por falta de revisor ou evidencia e um retorno seguro ainda pendente de operacao. Nao reduzir reviews, desligar rulesets globais, fabricar sucesso nem autorizar merge para tornar o retorno verde. Para readotar o modo de sessao, repetir M2 sobre o SHA certificado corrente; o recibo de uma instalacao anterior nao basta.
 
-## develop, main e provas reais
+## Fluxo técnico da main
+
+Para novas PRs da própria Skill em `main`, a regra de entrega é a da issue #327: issue, implementação e testes focados, PR, CI integral pelo GitHub Actions, auditoria técnica independente em contexto separado e decisão exclusiva do proprietário. Aplicar o perfil [github-evidence-readonly-v1](../auditar-issue/references/github-evidence-readonly.md) com o contrato nativo da main lido na base confiável.
+
+O auditor verifica todos os critérios, identidade e origem dos checks obrigatórios, cobertura e risco; exige controles positivos, negativos ou de regressão pertinentes, sem tripla contagem nominal indiscriminada. Segurança, autenticação, autorização, credenciais, dados e governança exigem controles adversariais proporcionais, não apenas validação documental. CI verde não substitui parecer. Falhas, controles obrigatórios não executados, adulteração, drift ou prova material insuficiente bloqueiam integração. Aproveitar evidências e findings históricos apenas quando pertinentes e vinculados à identidade; após alteração material, revisão complementar do delta e nova CI aplicável, sem transferir veredito.
+
+A auditoria técnica não requer o certificado por sessão, pacote neutro, prova de transporte legado ou check de sessão adicional quando não exigidos pela regra efetiva ou por contrato vigente específico. Não reclassificar um check obrigatório falho ou skipped como success. A escolha da rota e de sua autoridade parte da base confiável; o candidato não pode se aprovar. Não alterar workflows, rulesets ou pins para aplicar esta regra. A manutenção de consumidores fixados a versões anteriores e do legado de sessão não muda por inferência.
+
+## develop, main e provas reais no modelo histórico de sessão
 
 O modo de sessao exige evidencia tecnica autenticada e testes no HEAD de cada
 PR, sem aceitar outro PR, issue, base ou SHA. Na `develop`, a selecao e o
@@ -470,8 +478,7 @@ A lista fechada de testes isolados em
 cobre o recorte de manutencao do fluxo de auditoria/atestacao e os controles
 de versionamento. Nao e a suite completa. Os jobs existentes `Structure and
 tests` (com a suite completa) e `Offline authorization tests` continuam
-obrigatorios no SHA. Cada requisito ainda precisa de tres controles
-distintos efetivamente aprovados no ZIP isolado. Se um criterio depender
+obrigatorios no SHA no modelo de certificação por sessão. Nesse modelo, cada requisito precisa de tres controles distintos efetivamente aprovados no ZIP isolado. Essa exigência não se transfere ao fluxo técnico simplificado da main acima. Se um criterio depender
 de Docker ou de outra capacidade nao oferecida no isolamento, ele fica
 bloqueado, sem substituir testes por skips ou invocar Docker privilegiado.
 Uma nova lane exige revisao da politica protegida, prova de isolamento e

@@ -17,8 +17,8 @@ Propagar por padrao:
 
 ## Orcamento de publicacao
 
-- Manter diagnostico, implementacao, testes focados, remediacao e gate final no ambiente local.
-- Publicar somente depois de o candidato estar localmente verde e congelado.
+- Manter diagnostico, implementacao, testes focados e remediacao locais quando disponíveis. Se a norma canônica da base confiável adotar PR → CI integral, publicar o candidato material revisado em branch de trabalho; consumir a CI oficial exact-SHA antes do freeze final, da auditoria independente e do merge. Não afirmar verde local nem dispensar controles de risco ou requisitos do consumidor.
+- Nos demais fluxos, preservar o gate local e freeze exigidos pela base; nunca habilitar a própria exceção pelo candidato.
 - Permitir nova publicacao apenas quando um finding remoto ou de auditoria exigir mudanca material no codigo, teste ou configuracao da issue.
 - Proibir commit vazio, amend sem mudanca material, push de sincronizacao, troca artificial de SHA e publicacao por subskill.
 - Reconsultar o GitHub quantas vezes forem necessarias nao cria novo run e nao consome publicacao.
