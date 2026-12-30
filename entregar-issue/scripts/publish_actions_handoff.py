@@ -17,13 +17,14 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 
+from action_handoff_selection import Profile, TrustedSelection
+from bind_grounding_execution import MAX_EXECUTION_BYTES, MAX_EXECUTION_PROOF_BYTES
+
 HEX_SHA = re.compile(r"[0-9a-f]{40}\Z")
 REF = re.compile(r"(?:feat|fix|chore|docs)/[A-Za-z0-9_.-]+\Z")
 PREFIX = ".audit/entregar-issue/"
 CERTIFICATE = PREFIX + "handoff-ready.json"
 SCRIPT_ROOT = Path(__file__).resolve().parent
-MAX_EXECUTION_PROOF_BYTES = 2 * 1024 * 1024
-MAX_EXECUTION_BYTES = 16 * 1024 * 1024
 
 
 def block(message: str) -> None:
@@ -129,7 +130,7 @@ def native_transport_installed(repo: str, base: str, base_ref: str) -> bool:
     return True
 
 
-def allowed_paths(cert: dict) -> list[str]:
+def allowed_paths(cert: dict, *, selection: TrustedSelection | None = None) -> list[str]:
     from handoff_postcondition import require_final_phase
     require_final_phase(cert)
     policy = cert.get("certificate_commit_policy") or {}
@@ -144,7 +145,9 @@ def allowed_paths(cert: dict) -> list[str]:
         if ".." in p.parts or str(p) != item or not re.fullmatch(r"[A-Za-z0-9_./+-]+", item):
             block("certificate contains an unsafe or unrecognized audit path")
         normalized.add(item)
-    if CERTIFICATE not in normalized:
+    if selection is not None:
+        selection.check_inventory(paths)
+    if (selection.certificate_path if selection else CERTIFICATE) not in normalized:
         block("certificate is not included in its own allowlist")
     if not normalized:
         block("empty result-only allowlist")
@@ -183,15 +186,15 @@ def revalidate_native_grounding(source: Path, bundle: Path, head: str, item: dic
     return cache
 
 
-def authorized_grounding_proof(item: dict, authorized: set[str]) -> tuple[dict, str | None]:
-    from bind_grounding_execution import EXECUTION_PREFIX
+def authorized_grounding_proof(item: dict, authorized: set[str], *, selection: TrustedSelection | None = None) -> tuple[dict, str | None]:
+    from bind_grounding_execution import execution_prefix
 
     proof = item.get("verification") or {}
     if not isinstance(proof, dict):
         block("grounding execution proof is malformed")
     relative = proof.get("evidence_path")
-    if not isinstance(relative, str) or not relative.startswith(EXECUTION_PREFIX):
-        if proof.get("status") == "passed" and (requires_native_grounding(item) or "manifest_test_controls" in item):
+    if not isinstance(relative, str) or not relative.startswith(execution_prefix(selection)):
+        if proof.get("status") == "passed" and (selection is not None or requires_native_grounding(item) or "manifest_test_controls" in item):
             block("runner grounding proof must be authorized under the execution prefix")
         return proof, None
     if proof.get("status") != "passed" or relative not in authorized:
@@ -200,26 +203,37 @@ def authorized_grounding_proof(item: dict, authorized: set[str]) -> tuple[dict, 
 
 
 def revalidate_manifest_grounding(source: Path, bundle: Path, cert: dict, head: str,
-                                  report: dict, context: dict | None) -> None:
+                                  report: dict, context: dict | None, *,
+                                  selection: TrustedSelection | None = None) -> None:
     """Delegate the committed manifest reconstruction to the focused validator."""
     from manifest_grounding_publication import revalidate_manifest_grounding as revalidate
 
+    prefix = selection.prefix + "/" if selection else PREFIX
+
+    def resolve_artifact(root: Path, name: str) -> Path:
+        if selection:
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.+-]+", name) or name in {".", ".."}:
+                block("unsafe selected grounding artifact name")
+            selection.path_in(root, prefix + name)
+        return safe_bundle_path(root, prefix + name)
+
     revalidate(source, bundle, cert, head, report, context,
                read_head=lambda root: command("git", "rev-parse", "HEAD", cwd=root),
-               resolve_artifact=lambda root, name: safe_bundle_path(root, PREFIX + name))
+               resolve_artifact=resolve_artifact, selection=selection)
 
 
 def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
                                  grounded: Path, head: str, *,
-                                 authenticated_runner_context: dict | None = None) -> None:
+                                 authenticated_runner_context: dict | None = None,
+                                 selection: TrustedSelection | None = None) -> None:
     """Install only authenticated execution data before the trusted grounding gate."""
     from audit_artifact_io import artifact_metadata, load_json_artifact
     from bind_grounding_execution import execution_path, sha256
     from validate_codebase_grounding import check_passed_test_evidence
 
-    authorized = set(allowed_paths(cert))
+    authorized = set(allowed_paths(cert, selection=selection))
     expected = cert["artifacts"]["codebase_grounding"]
-    if PREFIX + expected["name"] not in authorized or artifact_metadata(grounded)["sha256"] != expected["sha256"]:
+    if (selection.prefix + "/" if selection else PREFIX) + expected["name"] not in authorized or artifact_metadata(grounded)["sha256"] != expected["sha256"]:
         block("grounding report is not an authenticated, allowlisted artifact")
     report = load_json_artifact(grounded, require_object=True)
     if report.get("subject_sha") != head:
@@ -227,18 +241,18 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
     decisions = report.get("test_decisions", [])
     if not isinstance(decisions, list) or any(not isinstance(item, dict) for item in decisions):
         block("grounding test decision inventory is malformed")
-    revalidate_manifest_grounding(source, bundle, cert, head, report, authenticated_runner_context)
+    revalidate_manifest_grounding(source, bundle, cert, head, report, authenticated_runner_context, selection=selection)
     copies = {}
     runner_cache = None
     for item in decisions:
-        proof, relative = authorized_grounding_proof(item, authorized)
+        proof, relative = authorized_grounding_proof(item, authorized, selection=selection)
         if relative is None:
             continue  # Existing non-runner attested evidence stays in the material tree.
-        artifact = execution_path(bundle, relative)
+        artifact = execution_path(bundle, relative, selection=selection)
         if not artifact.is_file() or artifact.stat().st_size > MAX_EXECUTION_PROOF_BYTES:
             block("grounding execution proof is missing or exceeds its size bound")
         errors = []
-        check_passed_test_evidence(item, bundle, head, errors)
+        check_passed_test_evidence(item, bundle, head, errors, selection=selection)
         if errors:
             block("; ".join(errors))
         raw = artifact.read_bytes()
@@ -246,7 +260,7 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
             block("grounding execution proof changed after authentication")
         runner_cache = revalidate_native_grounding(
             source, bundle, head, item, raw, authenticated_runner_context, runner_cache)
-        destination = execution_path(source, relative)
+        destination = execution_path(source, relative, selection=selection)
         if destination.exists() and (not destination.is_file() or destination.read_bytes() != raw):
             block("grounding execution destination contains conflicting material")
         copies[relative] = (destination, raw)
@@ -284,12 +298,21 @@ def verify_published_runner_index(source: Path, bundle: Path, head: str,
 
 def validate_certificate(repo: str, pr: int, head: str, base: str, source: Path,
                          bundle: Path, cert: dict, branch: str, base_ref: str = "develop", *,
-                         authenticated_runner_context: dict | None = None) -> None:
+                         authenticated_runner_context: dict | None = None,
+                         selection: TrustedSelection | None = None) -> None:
     subject = cert.get("subject") or {}
     identity = cert.get("identity") or {}
     issue = subject.get("issue_number")
+    kind, number = ("issue", selection.issue) if selection else ("pr", pr)
+    prefix = selection.prefix + "/" if selection else PREFIX
+    certificate = selection.certificate_path if selection else CERTIFICATE
+    if selection:
+        selection.check_live_target(repo, pr)
+        selection.require_supported_phase(cert)
+        selection.check_issue_subject(subject)
+        selection.check_artifacts(bundle, cert)
     if (subject.get("repository") != repo or subject.get("pull_request_number") != pr
-            or subject.get("work_item_kind") != "pr" or subject.get("work_item_number") != pr
+            or subject.get("work_item_kind") != kind or subject.get("work_item_number") != number
             or subject.get("base_ref") != base_ref or subject.get("head_ref") != branch
             or identity.get("material_head_sha") != head or identity.get("base_sha") != base
             or not isinstance(issue, int) or issue < 1):
@@ -303,10 +326,10 @@ def validate_certificate(repo: str, pr: int, head: str, base: str, source: Path,
     if diff != set(scope.get("issue_changed_paths") or []):
         block("certified material diff differs from the exact Git tree")
     args = [
-        "--certificate", str(bundle / CERTIFICATE), "--artifacts-dir", str(bundle / PREFIX),
+        "--certificate", str(bundle / certificate), "--artifacts-dir", str(bundle / prefix),
         "--head-sha", head, "--base-sha", base, "--repository", repo,
-        "--issue-number", str(issue), "--work-item-kind", "pr",
-        "--work-item-number", str(pr), "--pull-request-number", str(pr),
+        "--issue-number", str(issue), "--work-item-kind", kind,
+        "--work-item-number", str(number), "--pull-request-number", str(pr),
         "--work-item-start-sha", start, "--base-ref", base_ref, "--head-ref", branch,
         "--source-repository-root", str(source),
     ]
@@ -317,9 +340,10 @@ def validate_certificate(repo: str, pr: int, head: str, base: str, source: Path,
     reports = cert.get("artifacts") or {}
     grounding = reports.get("codebase_grounding")
     if isinstance(grounding, dict) and grounding.get("name"):
-        grounded = safe_bundle_path(bundle, PREFIX + grounding["name"])
+        grounded = safe_bundle_path(bundle, prefix + grounding["name"])
         materialize_grounding_proofs(source, bundle, cert, grounded, head,
-                                     authenticated_runner_context=authenticated_runner_context)
+                                      authenticated_runner_context=authenticated_runner_context,
+                                      selection=selection)
         command("python", str(SCRIPT_ROOT / "validate_codebase_grounding.py"),
                 "--repo", str(source), "--report", str(grounded),
                 "--base-sha", start, "--head-sha", head)
@@ -337,19 +361,23 @@ def validate_certificate(repo: str, pr: int, head: str, base: str, source: Path,
 
 def terminal_args(cert: dict, repo: str, pr: int, head: str, base: str, published: str,
                   changed: list[str], audit: Path, branch: str, material_parent: Path,
-                  base_ref: str = "develop") -> list[str]:
+                  base_ref: str = "develop", *, selection: TrustedSelection | None = None,
+                  source: Path | None = None) -> list[str]:
     args = [
         "python", str(SCRIPT_ROOT / "validate_terminal_handoff.py"),
         "--certificate", str(audit / "handoff-ready.json"),
         "--artifacts-dir", str(audit), "--repository", repo,
         "--issue-number", str(cert["subject"]["issue_number"]),
-        "--work-item-kind", "pr", "--work-item-number", str(pr),
+        "--work-item-kind", "issue" if selection else "pr",
+        "--work-item-number", str(selection.issue if selection else pr),
         "--pull-request-number", str(pr), "--base-ref", base_ref, "--head-ref", branch,
         "--material-head-sha", head, "--published-head-sha", published,
         "--published-parent-sha", head, "--current-head-sha", published,
         "--current-parent-sha", head, "--base-sha", base,
-        "--material-parent-repository", str(audit.parents[1]),
+        "--material-parent-repository", str(source if source is not None else audit.parents[1]),
     ]
+    if selection:
+        args.extend(["--certificate-repo-path", selection.certificate_path, "--scoped-issue-delivery"])
     for path in changed:
         args.extend(["--published-changed-path", path, "--current-changed-path", path])
     if cert.get("previous_independent_rejection"):
@@ -372,14 +400,14 @@ def terminal_args(cert: dict, repo: str, pr: int, head: str, base: str, publishe
     return args
 
 
-def material_parent_snapshots(source: Path, temp: Path, head: str) -> Path:
+def material_parent_snapshots(source: Path, temp: Path, head: str, *, prefix: str = PREFIX) -> Path:
     """Capture exact material blobs; absence stays absence until the terminal Git proof."""
     from validate_terminal_handoff import material_parent_blob
 
     folder = temp / "material-parent-snapshots"
     folder.mkdir()
     for name in ("inherited-controls.json", "audit-escape-closure.json"):
-        raw = material_parent_blob(source, head, PREFIX + name)
+        raw = material_parent_blob(source, head, prefix + name)
         if raw is not None:
             (folder / name).write_bytes(raw)
     return folder
@@ -504,14 +532,52 @@ def authenticated_runner_publication_context(source: Path, bundle: Path, *, repo
     return context_from_authenticated_receipt(policy, identity, receipt_bytes)
 
 
+def publication_layout(selection: TrustedSelection | None, repo: str, pr: int) -> tuple[str, str]:
+    if selection is None:
+        return PREFIX, CERTIFICATE
+    if not isinstance(selection, TrustedSelection) or selection.profile is not Profile.ISSUE_DELIVERY:
+        block("publisher requires a trusted issue delivery selection")
+    selection.check_live_target(repo, pr)
+    return selection.prefix + "/", selection.certificate_path
+
+
+def read_publication_certificate(bundle: Path, certificate: str, selection: TrustedSelection | None) -> dict:
+    if selection is None:
+        return json.loads(safe_bundle_path(bundle, certificate).read_text(encoding="utf-8"))
+    cert = selection.load_scoped(bundle, "handoff-ready.json", expected_sha256=selection.certificate_sha256)
+    selection.require_supported_phase(cert)
+    return cert
+
+
+def validate_bundle_paths(bundle: Path, paths: list[str], selection: TrustedSelection | None) -> None:
+    for path in paths:
+        if selection is not None:
+            selection.path_in(bundle, path)
+        safe_bundle_path(bundle, path)
+
+
+def verify_result_blob_bytes(source: Path, bundle: Path, published: str, changed: list[str],
+                             selection: TrustedSelection | None) -> None:
+    if selection is None:
+        return
+    from git_tree_snapshot import material_parent_blob
+
+    for path in changed:
+        expected = safe_bundle_path(bundle, path).read_bytes()
+        if material_parent_blob(source, published, path) != expected:
+            block("result-only Git blob differs from the authenticated bundle bytes")
+
+
 def publish(event_path: Path, *, base_ref: str | None = None,
             producer_path: str = ".github/workflows/handoff-evidence.yml",
             required_checks: set[str] | None = None,
-            skip_native_publication: bool = False) -> str | None:
+            skip_native_publication: bool = False,
+            selection: TrustedSelection | None = None) -> str | None:
     event = json.loads(event_path.read_text(encoding="utf-8"))
     selected_base = trusted_default_base_ref(event, producer_path) if base_ref is None else base_ref
     repo, pr_number, head, base = target_from_event(event, selected_base, producer_path)
     base_ref = selected_base
+    prefix, certificate = publication_layout(selection, repo, pr_number)
     if skip_native_publication and native_transport_installed(repo, base, base_ref):
         # Native GitHub audit consumes the material HEAD directly; result-only
         # publication is forbidden and legacy certificate absence is not a defect.
@@ -529,14 +595,13 @@ def publish(event_path: Path, *, base_ref: str | None = None,
         bundle.mkdir()
         command("gh", "run", "download", str(run_id), "--repo", repo,
                 "--name", name, "--dir", str(bundle))
-        cert = json.loads(safe_bundle_path(bundle, CERTIFICATE).read_text(encoding="utf-8"))
+        cert = read_publication_certificate(bundle, certificate, selection)
         status = json.loads(safe_bundle_path(bundle, "handoff-certification-status.json").read_text(encoding="utf-8"))
         if (status.get("status") != "certificate-generated" or status.get("material_head_sha") != head
                 or status.get("terminal_ready") is not False or status.get("certificate_published") is not False):
             block("untrusted Action artifact is not a valid certificate-generation receipt")
-        paths = allowed_paths(cert)
-        for path in paths:
-            safe_bundle_path(bundle, path)
+        paths = allowed_paths(cert, selection=selection)
+        validate_bundle_paths(bundle, paths, selection)
 
         # The worktree contains PR SOURCE as data. All executed Python comes
         # from the trusted default-branch checkout, never from the PR worktree.
@@ -552,24 +617,24 @@ def publish(event_path: Path, *, base_ref: str | None = None,
             source, bundle, repository=repo, number=pr_number, head=head, base=base,
             event=event, artifact=matching[0], producer_path=producer_path)
         validate_certificate(repo, pr_number, head, base, source, bundle, cert, branch, base_ref,
-                             authenticated_runner_context=runner_context)
+                             authenticated_runner_context=runner_context, selection=selection)
         check_material_ci(repo, head, pr_number, required_checks)
 
         # Exact-SHA session review uses this certified material HEAD directly;
         # publishing a child here would race the neutral packet and revoke it.
         if session_mode_active(repo, base, trusted):
             return None
-        material_parent = material_parent_snapshots(source, temp, head)
+        material_parent = material_parent_snapshots(source, temp, head, prefix=prefix)
         ensure_historical_audit_unchanged(source, base, head, paths)
         for path in paths:
-            dest = source / path
+            dest = selection.path_in(source, path) if selection else source / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(safe_bundle_path(bundle, path).read_bytes())
         # The repository ignores .audit/ by default; stage only certified allowlisted
         # results explicitly, without changing the repository-wide ignore policy.
         command("git", "add", "-f", "--", *paths, cwd=source)
         changed = command("git", "diff", "--cached", "--name-only", cwd=source).splitlines()
-        if not changed or not set(changed).issubset(paths) or CERTIFICATE not in changed:
+        if not changed or not set(changed).issubset(paths) or certificate not in changed:
             block("result-only candidate differs from the certified allowlist")
         command("git", "-c", "user.name=github-actions[bot]",
                 "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
@@ -578,17 +643,20 @@ def publish(event_path: Path, *, base_ref: str | None = None,
         published = command("git", "rev-parse", "HEAD", cwd=source)
         if command("git", "rev-parse", "HEAD^", cwd=source) != head:
             block("the result-only child has an incorrect parent")
+        verify_result_blob_bytes(source, bundle, published, changed, selection)
         # Prepublication: synthetic published/current identity on the exact local
         # commit. A failure MUST NOT publish the commit.
         command(*terminal_args(cert, repo, pr_number, head, base, published,
-                               changed, source / PREFIX, branch, material_parent, base_ref), cwd=trusted)
+                               changed, source / prefix, branch, material_parent, base_ref,
+                               selection=selection, source=source), cwd=trusted)
         fresh = api_get(repo, f"pulls/{pr_number}")
         if fresh.get("state") != "open" or fresh["head"]["sha"] != head or fresh["base"]["sha"] != base:
             block("PR moved before the atomic fast-forward publication")
         command("git", "push", "origin", f"{published}:refs/heads/{branch}", cwd=source)
         confirm_published_result(repo, pr_number, head, base, published, changed)
         command(*terminal_args(cert, repo, pr_number, head, base, published,
-                               changed, source / PREFIX, branch, material_parent, base_ref), cwd=trusted)
+                               changed, source / prefix, branch, material_parent, base_ref,
+                               selection=selection, source=source), cwd=trusted)
         return published
 
 

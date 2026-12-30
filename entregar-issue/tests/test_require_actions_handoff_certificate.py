@@ -1,6 +1,7 @@
 """Separation contract: technical evidence is never a certification receipt."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -254,3 +255,134 @@ def test_trusted_certificate_does_not_accept_forged_original_preview(tmp_path, m
     monkeypatch.setattr(previews, "_read_json", lambda *_: pytest.fail("forged preview must fail before Git lookup"))
     with pytest.raises(ValueError, match="normalized event differs"):
         gate.verify(evidence, event, "develop")
+
+@pytest.fixture()
+def issue_scoped_gate(tmp_path):
+    evidence, event = fixture(tmp_path, state="certificate-generated")
+    preflight = evidence / "handoff-preflight.json"
+    record = json.loads(preflight.read_text())
+    record["identity"]["base_sha"] = "b" * 40
+    put(preflight, record)
+    cert = json.loads((evidence / gate.LEGACY_CERT).read_text())
+    scope = ".audit/entregar-issue/handoffs/issue-112/pr-113/"
+    closure = evidence / (scope + "requirement-closure.json")
+    put(closure, {"obligations": [{"id": "OBL-001", "disposition": "passed"}]})
+    cert["identity"].update({"head_sha": HEAD, "base_sha": "b" * 40})
+    cert["subject"].update({"work_item_kind": "issue", "work_item_number": 112,
+                            "pull_request": 113})
+    snapshot = evidence / (scope + "specification-snapshot.json")
+    put(snapshot, {"repository": "team/repo", "issue": 112})
+    cert.update(phase="final", artifacts={"specification_snapshot": {
+        "name": snapshot.name, "sha256": hashlib.sha256(snapshot.read_bytes()).hexdigest(),
+    }, "requirement_closure": {
+        "name": closure.name, "sha256": hashlib.sha256(closure.read_bytes()).hexdigest(),
+    }})
+    cert["certificate_commit_policy"]["allowed_paths"] = [scope + "handoff-ready.json",
+                                                            scope + "requirement-closure.json",
+                                                            scope + snapshot.name]
+    return evidence, event, cert, evidence / (scope + "handoff-ready.json"), closure
+
+
+def scoped_gate_selection(cert_path):
+    return gate.TrustedSelection("team/repo", 112, 113, gate.Profile.ISSUE_DELIVERY,
+                                 hashlib.sha256(cert_path.read_bytes()).hexdigest())
+
+
+def test_issue_scoped_gate_accepts_only_current_raw_bytes(issue_scoped_gate):
+    evidence, event, cert, path, closure = issue_scoped_gate
+    legacy = evidence / gate.LEGACY_CERT
+    original = legacy.read_bytes()
+    put(path, cert)
+    selection = scoped_gate_selection(path)
+    gate.verify(evidence, event, "develop", selection=selection)
+    assert legacy.read_bytes() == original
+    raw = path.read_bytes()
+    path.write_bytes(raw + b"\n")
+    with pytest.raises(ValueError, match="authenticated original bytes"):
+        gate.verify(evidence, event, "develop", selection=selection)
+    path.write_bytes(raw)
+    closure.write_bytes(closure.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="authenticated original bytes"):
+        gate.verify(evidence, event, "develop", selection=selection)
+    path.unlink()
+    with pytest.raises(ValueError, match="missing or unsafe"):
+        gate.verify(evidence, event, "develop", selection=selection)
+    gate.verify(evidence, event, "develop")
+
+
+@pytest.mark.parametrize(("case", "reason"), [
+    ("foreign", "canonical issue subject"),
+    ("legacy-path", "duplicate or non-current"),
+    ("replay", "without replay"),
+])
+def test_issue_scoped_gate_refuses_authenticated_wrong_semantics(issue_scoped_gate, case, reason):
+    evidence, event, cert, path, _ = issue_scoped_gate
+    if case == "foreign":
+        cert["subject"]["work_item_number"] = 114
+    elif case == "legacy-path":
+        cert["certificate_commit_policy"]["allowed_paths"].append(gate.LEGACY_CERT)
+    else:
+        cert["postcondition_proof"] = {}
+    put(path, cert)
+    with pytest.raises(ValueError, match=reason):
+        gate.verify(evidence, event, "develop", selection=scoped_gate_selection(path))
+
+@pytest.mark.parametrize("mutation", ["absent", "unlisted", "foreign", "traversal", "symlink",
+                                      "part-unlisted", "part-traversal", "part-symlink"])
+def test_scoped_gate_rejects_unsafe_consumed_artifacts(issue_scoped_gate, mutation):
+    from audit_artifact_io import pack_json_artifact
+
+    evidence, event, cert, path, _ = issue_scoped_gate
+    prefix = path.parent.relative_to(evidence).as_posix() + "/"
+    allowed = cert["certificate_commit_policy"]["allowed_paths"]
+    snapshot = path.parent / "specification-snapshot.json"
+    item = cert["artifacts"]["specification_snapshot"]
+    if mutation.startswith("part-"):
+        item.update(pack_json_artifact(snapshot, force=True, shard_bytes=16))
+        manifest = json.loads(snapshot.read_bytes())
+        for part in manifest["parts"]:
+            allowed.append(prefix + part["path"])
+        first = manifest["parts"][0]
+        shard = snapshot.parent / first["path"]
+        if mutation == "part-unlisted":
+            allowed.remove(prefix + first["path"])
+        elif mutation == "part-symlink":
+            old = shard.read_bytes()
+            shard.unlink()
+            foreign = evidence / "other-shard.b64"
+            foreign.write_bytes(old)
+            shard.symlink_to(foreign)
+        else:
+            first["path"] = "../foreign.b64"
+            put(snapshot, manifest)
+            item["sha256"] = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+    elif mutation == "absent":
+        snapshot.unlink()
+    elif mutation == "unlisted":
+        allowed.remove(prefix + snapshot.name)
+    elif mutation == "foreign":
+        item["name"] = ".audit/entregar-issue/specification-snapshot.json"
+    elif mutation == "traversal":
+        item["name"] = "../specification-snapshot.json"
+    else:
+        old = snapshot.read_bytes()
+        snapshot.unlink()
+        foreign = evidence / "foreign-snapshot.json"
+        foreign.write_bytes(old)
+        snapshot.symlink_to(foreign)
+    put(path, cert)
+    with pytest.raises(ValueError, match="selected"):
+        gate.verify(evidence, event, "develop", selection=scoped_gate_selection(path))
+
+
+def test_scoped_gate_accepts_exact_transport_inventory(issue_scoped_gate):
+    from audit_artifact_io import pack_json_artifact
+
+    evidence, event, cert, path, _ = issue_scoped_gate
+    prefix = path.parent.relative_to(evidence).as_posix() + "/"
+    meta = pack_json_artifact(path.parent / "specification-snapshot.json", force=True, shard_bytes=16)
+    cert["artifacts"]["specification_snapshot"] = meta
+    cert["certificate_commit_policy"]["allowed_paths"].extend(
+        prefix + item["path"] for item in meta["artifact_transport"]["parts"])
+    put(path, cert)
+    gate.verify(evidence, event, "develop", selection=scoped_gate_selection(path))

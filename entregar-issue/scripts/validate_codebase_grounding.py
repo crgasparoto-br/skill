@@ -240,7 +240,7 @@ def check_deleted_test_decision(
 
 
 def check_passed_test_evidence(
-    item: dict[str, Any], repo: Path, head: str, errors: list[str],
+    item: dict[str, Any], repo: Path, head: str, errors: list[str], *, selection=None,
 ) -> None:
     """Verify formal execution identity; only independent audit proves runner provenance."""
     proof = item["verification"]
@@ -275,7 +275,15 @@ def check_passed_test_evidence(
     if not proof_path or not proof_sha:
         errors.append(f"GROUND-TEST-001: execution lacks raw hashed evidence: {path}")
         return
-    location = (repo / proof_path).resolve()
+    if selection is not None:
+        from bind_grounding_execution import execution_path
+        try:
+            location = execution_path(repo, proof_path, selection=selection)
+        except ValueError as exc:
+            errors.append(f"GROUND-TEST-001: {exc}: {path}")
+            return
+    else:
+        location = (repo / proof_path).resolve()
     if not location.is_relative_to(repo.resolve()) or not location.is_file():
         errors.append(f"GROUND-TEST-001: execution evidence file unavailable: {path}")
         return
