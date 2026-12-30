@@ -1084,3 +1084,102 @@ def test_present_consumer_policy_controls_certified_publication(
         assert all(proof["material_head_sha"] == harness.head for proof in harness.terminal_proofs)
         assert trace == ["policy", "stage", "terminal-before", "push-simulated",
                          "read-pr", "read-child", "terminal-after"]
+
+def test_issue_scoped_publisher_runs_material_terminal_and_readback(tmp_path, monkeypatch):
+    delivery = importlib.import_module("entregar-issue.tests.test_handoff_certificate_contract")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    run = lambda *command: subprocess.check_output(
+        ["git", "-C", str(repo), *command], text=True).strip()
+    run("init", "-q")
+    run("config", "user.email", "fixture@example.invalid")
+    run("config", "user.name", "fixture")
+    (repo / "README.md").write_text("base\n")
+    run("add", "README.md")
+    run("commit", "-qm", "base")
+    base = run("rev-parse", "HEAD")
+    (repo / "README.md").write_text("proof scope\n")
+    run("add", "README.md")
+    run("commit", "-qm", "material")
+    head = run("rev-parse", "HEAD")
+    bundle = tmp_path / "certified-artifact"
+    prefix = ".audit/entregar-issue/handoffs/issue-42/pr-99/"
+    audit = bundle / prefix
+    audit.mkdir(parents=True)
+    files = delivery.build_valid_delivery(audit)
+    certificate = audit / "handoff-ready.json"
+    result = delivery.run(
+        "build_handoff_certificate.py", "--repository", "owner/repo", "--issue-number", "42",
+        "--work-item-kind", "issue", "--work-item-number", "42", "--pull-request-number", "99",
+        "--base-ref", "develop", "--head-ref", PublicationHarness.branch,
+        "--work-item-start-sha", base, "--head-sha", head, "--base-sha", base,
+        "--evidence-profile", "light", "--specification-snapshot", str(files["snapshot"]),
+        "--requirement-closure", str(files["closure"]), "--source-repository-root", str(repo),
+        "--issue-changed-path", "README.md", "--artifact-repo-dir", prefix.rstrip("/"),
+        "--certificate-repo-path", prefix + "handoff-ready.json", "--out", str(certificate))
+    assert result.returncode == 0, result.stdout
+    (bundle / "handoff-certification-status.json").write_text(json.dumps({
+        "status": "certificate-generated", "material_head_sha": head,
+        "terminal_ready": False, "certificate_published": False}))
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"repository": {"full_name": "owner/repo"}, "workflow_run": {
+        "id": 7, "status": "completed", "conclusion": "success", "event": "pull_request",
+        "path": ".github/workflows/handoff-evidence.yml", "head_sha": head,
+        "pull_requests": [{"number": 99}]}}))
+    harness = PublicationHarness({"repo": repo, "head": head, "base": base}, bundle, event)
+    run("checkout", "--detach", base)
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(publisher, "command", harness.command)
+    monkeypatch.setattr(publisher, "api_get", harness.api_get)
+    selection = publisher.TrustedSelection("owner/repo", 42, 99, publisher.Profile.ISSUE_DELIVERY,
+                                            hashlib.sha256(certificate.read_bytes()).hexdigest())
+    original = certificate.read_bytes()
+    certificate.write_bytes(original + b"\n")
+    with pytest.raises(ValueError, match="authenticated original bytes"):
+        publisher.publish(event, base_ref="develop", selection=selection)
+    assert not harness.staged and harness.pushed is None
+    certificate.write_bytes(original)
+    published = publisher.publish(event, base_ref="develop", selection=selection)
+    assert published == harness.pushed and published != head
+    assert run("rev-parse", published + "^") == head
+    assert subprocess.check_output(["git", "-C", str(repo), "show",
+                                    published + ":" + selection.certificate_path]) == original
+    assert harness.validators == ["validate_handoff_certificate.py", "validate_terminal_handoff.py",
+                                  "validate_terminal_handoff.py"]
+
+def test_scoped_manifest_reconstruction_resolves_only_selected_delivery(tmp_path, monkeypatch):
+    """Composition with the #209 manifest guard must not resolve the inherited singleton."""
+    import manifest_grounding_publication as grounding
+
+    selection = publisher.TrustedSelection("owner/repo", 42, 99, publisher.Profile.ISSUE_DELIVERY,
+                                           "a" * 64)
+    name = "test-claims.json"
+    legacy = tmp_path / (publisher.PREFIX + name)
+    selected = tmp_path / (selection.prefix + "/" + name)
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("historical", encoding="utf-8")
+    selected.parent.mkdir(parents=True)
+    selected.write_text("selected", encoding="utf-8")
+    paths = []
+
+    def reconstruction(source, bundle, cert, head, report, context, *, read_head, resolve_artifact):
+        paths.append(resolve_artifact(bundle, name))
+
+    monkeypatch.setattr(grounding, "revalidate_manifest_grounding", reconstruction)
+    publisher.revalidate_manifest_grounding(tmp_path, tmp_path, {}, "b" * 40, {}, None)
+    publisher.revalidate_manifest_grounding(tmp_path, tmp_path, {}, "b" * 40, {}, None, selection=selection)
+    assert paths == [legacy, selected]
+    assert paths[1].read_text(encoding="utf-8") == "selected"
+    selected.unlink()
+    # The resolver does not fall back to the inherited singleton if missing.
+    with pytest.raises(ValueError, match="missing or unsafe certified artifact"):
+        publisher.revalidate_manifest_grounding(tmp_path, tmp_path, {}, "b" * 40, {}, None, selection=selection)
+    selected.symlink_to(legacy)
+    with pytest.raises(ValueError, match="unsafe selected handoff path"):
+        publisher.revalidate_manifest_grounding(tmp_path, tmp_path, {}, "b" * 40, {}, None, selection=selection)
+    selected.unlink()
+    name = "../../../test-claims.json"
+    with pytest.raises(ValueError, match="unsafe selected grounding artifact name"):
+        publisher.revalidate_manifest_grounding(tmp_path, tmp_path, {}, "b" * 40, {}, None, selection=selection)
+    assert paths == [legacy, selected]
+    assert legacy.read_text(encoding="utf-8") == "historical"

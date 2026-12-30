@@ -147,6 +147,21 @@ O certificado schema v2 pode registrar `artifact_transport.version=1`. Cada entr
 
 O builder de certificados executa o validador sobre os artefatos aplicaveis e exige `--source-repository-root` materializado no SHA exato quando encontrar enderecos. Em checkouts incompletos, acrescentar `--source-checkout-partial`. Caso o contrato exija referencias explicitas, informar `--require-source-locations` (zero referencias bloqueia). O certificado registra `controls.source_locations` com aplicabilidade, resultado, contagem e SHA material; o validador de certificados exige esta declaracao para certificados emitidos pelo builder atualizado e confronta os artefatos certificados. Quando o auditor tiver a arvore exata, `validate_handoff_certificate.py --source-repository-root` reexecuta o gate independentemente. Ausencia de fontes exigidas nunca se converte em aprovacao automatica.
 
+### Layout de entrega por issue e PR
+
+O módulo [action_handoff_selection.py](../scripts/action_handoff_selection.py)
+implementa a seleção explícita por alvo para os consumidores Python do
+publicador e do verificador. Esses consumidores não selecionam um perfil
+pelo conteúdo do candidato, nem recorrem ao certificado compartilhado
+quando o certificado exato está ausente. O chamador confiável fornece o
+repositório, a issue e a PR canônicos e o SHA-256 dos bytes originais
+autenticados fora do candidato. A seleção não autentica esses insumos.
+
+A CLI e os workflows existentes mantêm o layout histórico. O perfil por
+alvo ainda não tem um chamador instalado. Ele admite certificados finais
+e não habilita re-auditoria/replay, bootstrap nem o modo de revisão de sessão.
+A restrição de não publicar filho no modo de revisão de sessão permanece.
+
 ## Procedimento por fase
 
 **Antes do freeze e handoff**

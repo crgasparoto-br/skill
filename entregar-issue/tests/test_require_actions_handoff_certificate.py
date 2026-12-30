@@ -1,6 +1,7 @@
 """Separation contract: technical evidence is never a certification receipt."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -254,3 +255,69 @@ def test_trusted_certificate_does_not_accept_forged_original_preview(tmp_path, m
     monkeypatch.setattr(previews, "_read_json", lambda *_: pytest.fail("forged preview must fail before Git lookup"))
     with pytest.raises(ValueError, match="normalized event differs"):
         gate.verify(evidence, event, "develop")
+
+@pytest.fixture()
+def issue_scoped_gate(tmp_path):
+    evidence, event = fixture(tmp_path, state="certificate-generated")
+    preflight = evidence / "handoff-preflight.json"
+    record = json.loads(preflight.read_text())
+    record["identity"]["base_sha"] = "b" * 40
+    put(preflight, record)
+    cert = json.loads((evidence / gate.LEGACY_CERT).read_text())
+    scope = ".audit/entregar-issue/handoffs/issue-112/pr-113/"
+    closure = evidence / (scope + "requirement-closure.json")
+    put(closure, {"obligations": [{"id": "OBL-001", "disposition": "passed"}]})
+    cert["identity"].update({"head_sha": HEAD, "base_sha": "b" * 40})
+    cert["subject"].update({"work_item_kind": "issue", "work_item_number": 112,
+                            "pull_request": 113})
+    cert.update(phase="final", artifacts={"specification_snapshot": {}, "requirement_closure": {
+        "name": closure.name, "sha256": hashlib.sha256(closure.read_bytes()).hexdigest(),
+    }})
+    cert["certificate_commit_policy"]["allowed_paths"] = [scope + "handoff-ready.json",
+                                                            scope + "requirement-closure.json"]
+    return evidence, event, cert, evidence / (scope + "handoff-ready.json"), closure
+
+
+def scoped_gate_selection(cert_path):
+    return gate.TrustedSelection("team/repo", 112, 113, gate.Profile.ISSUE_DELIVERY,
+                                 hashlib.sha256(cert_path.read_bytes()).hexdigest())
+
+
+def test_issue_scoped_gate_accepts_only_current_raw_bytes(issue_scoped_gate):
+    evidence, event, cert, path, closure = issue_scoped_gate
+    legacy = evidence / gate.LEGACY_CERT
+    original = legacy.read_bytes()
+    put(path, cert)
+    selection = scoped_gate_selection(path)
+    gate.verify(evidence, event, "develop", selection=selection)
+    assert legacy.read_bytes() == original
+    raw = path.read_bytes()
+    path.write_bytes(raw + b"\n")
+    with pytest.raises(ValueError, match="authenticated original bytes"):
+        gate.verify(evidence, event, "develop", selection=selection)
+    path.write_bytes(raw)
+    closure.write_bytes(closure.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="authenticated original bytes"):
+        gate.verify(evidence, event, "develop", selection=selection)
+    path.unlink()
+    with pytest.raises(ValueError, match="missing or unsafe"):
+        gate.verify(evidence, event, "develop", selection=selection)
+    gate.verify(evidence, event, "develop")
+
+
+@pytest.mark.parametrize(("case", "reason"), [
+    ("foreign", "canonical issue subject"),
+    ("legacy-path", "duplicate or non-current"),
+    ("replay", "without replay"),
+])
+def test_issue_scoped_gate_refuses_authenticated_wrong_semantics(issue_scoped_gate, case, reason):
+    evidence, event, cert, path, _ = issue_scoped_gate
+    if case == "foreign":
+        cert["subject"]["work_item_number"] = 114
+    elif case == "legacy-path":
+        cert["certificate_commit_policy"]["allowed_paths"].append(gate.LEGACY_CERT)
+    else:
+        cert["postcondition_proof"] = {}
+    put(path, cert)
+    with pytest.raises(ValueError, match=reason):
+        gate.verify(evidence, event, "develop", selection=scoped_gate_selection(path))

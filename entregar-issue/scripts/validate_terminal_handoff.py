@@ -89,6 +89,7 @@ def main() -> int:
     parser.add_argument("--base-sha", required=True)
     parser.add_argument("--contract-version")
     parser.add_argument("--certificate-repo-path", default=DEFAULT_CERT_REPO_PATH)
+    parser.add_argument("--scoped-issue-delivery", action="store_true")
     parser.add_argument("--previous-inherited-controls")
     parser.add_argument("--previous-audit-escape-closure")
     parser.add_argument("--material-parent-inherited-controls")
@@ -215,12 +216,24 @@ def main() -> int:
     if args.published_parent_sha != args.material_head_sha:
         errors.append("published handoff head is not a direct child of the material head")
     changed = {str(path).replace("\\", "/").strip() for path in args.published_changed_path if str(path).strip()}
+    inherited_repo_path = INHERITED_CONTROLS_REPO_PATH
+    escape_repo_path = AUDIT_ESCAPE_CLOSURE_REPO_PATH
+    if args.scoped_issue_delivery:
+        scoped_path = (f".audit/entregar-issue/handoffs/issue-{expected_issue_number}/"
+                       f"pr-{expected_pull_request}/handoff-ready.json")
+        if (args.certificate_repo_path != scoped_path or args.work_item_kind != "issue"
+                or not expected_issue_number or not expected_pull_request
+                or previous_rejection or "postcondition_proof" in cert or "first_escape_bootstrap" in cert):
+            errors.append("unsupported scoped terminal handoff")
+        scoped_dir = str(Path(scoped_path).parent)
+        inherited_repo_path = scoped_dir + "/inherited-controls.json"
+        escape_repo_path = scoped_dir + "/audit-escape-closure.json"
     if args.certificate_repo_path not in changed:
         errors.append("published handoff commit does not contain handoff-ready.json")
 
     absent = verify_material_parent_snapshots(args.material_parent_repository, args.material_head_sha, changed, {
-        INHERITED_CONTROLS_REPO_PATH: args.material_parent_inherited_controls,
-        AUDIT_ESCAPE_CLOSURE_REPO_PATH: args.material_parent_audit_escape_closure,
+        inherited_repo_path: args.material_parent_inherited_controls,
+        escape_repo_path: args.material_parent_audit_escape_closure,
     }, errors)
 
     bootstrap = cert.get("first_escape_bootstrap")
@@ -267,7 +280,7 @@ def main() -> int:
         item = artifacts.get(key) or {}
         return artifacts_dir / str(item.get("name") or "")
 
-    if args.material_parent_audit_escape_closure or AUDIT_ESCAPE_CLOSURE_REPO_PATH in absent:
+    if args.material_parent_audit_escape_closure or escape_repo_path in absent:
         current_escape = artifact_path("audit_escape_closure")
         if not current_escape.is_file():
             print("BLOCK: result-only child changed audit-escape-closure.json but certificate lacks the published artifact")
@@ -297,7 +310,7 @@ def main() -> int:
             print(proc.stdout.strip() or "BLOCK: result-only child audit escape lineage regressed from material parent")
             return 2
 
-    if args.material_parent_inherited_controls or INHERITED_CONTROLS_REPO_PATH in absent:
+    if args.material_parent_inherited_controls or inherited_repo_path in absent:
         current_inherited = artifact_path("inherited_controls")
         current_attack = artifact_path("requirement_attack_matrix")
         current_closure = artifact_path("requirement_closure")

@@ -14,7 +14,11 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from handoff_merge_preview import require_equivalent_merge_previews, require_event_merge_preview
+from action_handoff_selection import DIGEST, LEGACY_CERT, Profile, TrustedSelection
+from handoff_merge_preview import (
+    require_equivalent_merge_previews,
+    require_event_merge_preview,
+)
 from handoff_postcondition import require_final_phase
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -49,9 +53,11 @@ def verify_open_parent_issue(repository: str, issue: int) -> None:
         raise ValueError("partial handoff parent issue is not verifiably open")
 
 
-def verify_partial_completion(evidence: Path, cert: dict, identity: dict) -> None:
+def verify_partial_completion(evidence: Path, cert: dict, identity: dict, *,
+                              scoped_closure: dict | None = None) -> None:
     """Validate the deferred ledger and current open parent at the trusted gate."""
-    closure = load(evidence, ".audit/entregar-issue/requirement-closure.json")
+    closure = (load(evidence, ".audit/entregar-issue/requirement-closure.json")
+               if scoped_closure is None else scoped_closure)
     deferred = sorted(str(item.get("id")) for item in closure.get("obligations", [])
                       if isinstance(item, dict) and item.get("disposition") == "deferred")
     completion = cert.get("completion")
@@ -68,7 +74,8 @@ def verify_partial_completion(evidence: Path, cert: dict, identity: dict) -> Non
         raise ValueError("certificate claims unsupported partial completion")
 
 
-def verify(evidence: Path, event_path: Path, base_ref: str) -> None:
+def verify(evidence: Path, event_path: Path, base_ref: str, *,
+           selection: TrustedSelection | None = None) -> None:
     runner_receipt = evidence / "runner-execution-receipt.json"
     runner_index = evidence / "test-candidate-index.json"
     if runner_receipt.exists() or runner_receipt.is_symlink() or (
@@ -87,6 +94,12 @@ def verify(evidence: Path, event_path: Path, base_ref: str) -> None:
             or identity.get("pull_request_number") != pr.get("number")
             or identity.get("repository") != event["repository"]["full_name"]):
         raise ValueError("evidence identity is not bound to this PR and SHA")
+    if selection is not None:
+        if not isinstance(selection, TrustedSelection):
+            raise ValueError("handoff selection must be produced by trusted context")
+        selection.check_bound(identity, pr, event["repository"]["full_name"])
+    scoped = selection is not None and selection.profile is Profile.ISSUE_DELIVERY
+    certificate_path = selection.certificate_path if scoped else LEGACY_CERT
     status = load(evidence, "handoff-certification-status.json")
     if status.get("material_head_sha") != head:
         raise ValueError("certificate receipt belongs to a different material SHA")
@@ -94,7 +107,8 @@ def verify(evidence: Path, event_path: Path, base_ref: str) -> None:
         raise ValueError(f"semantic certification BLOCKED: {status.get('reason', 'unverified')}")
     if status.get("terminal_ready") is not False or status.get("certificate_published") is not False:
         raise ValueError("certificate receipt falsely claims final publication")
-    cert = load(evidence, ".audit/entregar-issue/handoff-ready.json")
+    cert = (selection.load_scoped(evidence, "handoff-ready.json", expected_sha256=selection.certificate_sha256)
+            if scoped else load(evidence, certificate_path))
     require_final_phase(cert)
     expected_preview = require_event_merge_preview(
         event_path, identity["repository"], pr["number"], head, pr["base"]["sha"])
@@ -133,18 +147,37 @@ def verify(evidence: Path, event_path: Path, base_ref: str) -> None:
             or subject.get("pull_request_number") != identity["pull_request_number"]
             or subject.get("base_ref") != base_ref):
         raise ValueError("certificate body does not bind the canonical issue and material SHA")
+    if scoped:
+        selection.require_supported_phase(cert)
+        selection.check_issue_subject(subject)
+        base = pr["base"]["sha"]
+        if (cert.get("phase") != "final" or identity.get("base_sha") != base
+                or cert_identity.get("base_sha") != base or cert_identity.get("head_sha") != head):
+            raise ValueError("namespaced certificate must bind exact base/head and final phase")
     if (cert.get("certificate_commit_policy") or {}).get("mode") != "result-only-child":
         raise ValueError("certificate does not require result-only publication")
     if cert.get("phase") == "final":
         artifacts = cert.get("artifacts")
         paths = cert["certificate_commit_policy"].get("allowed_paths")
         if (not isinstance(artifacts, dict) or not {"specification_snapshot", "requirement_closure"} <= set(artifacts)
-                or not isinstance(paths, list) or ".audit/entregar-issue/handoff-ready.json" not in paths):
+                or not isinstance(paths, list) or certificate_path not in paths):
             raise ValueError("final certificate lacks artifacts or publication inventory")
+    if scoped:
+        selection.check_inventory(paths)
     if cert.get("previous_independent_rejection") or "postcondition_proof" in cert:
         from handoff_postcondition import verify_finalization
         verify_finalization(cert, evidence / ".audit/entregar-issue", expected_base=identity.get("base_sha"))
-    verify_partial_completion(evidence, cert, identity)
+    closure = None
+    if scoped:
+        meta = artifacts["requirement_closure"]
+        if (not isinstance(meta, dict) or meta.get("name") != "requirement-closure.json"
+                or not isinstance(meta.get("sha256"), str) or not DIGEST.fullmatch(meta["sha256"])
+                or (meta.get("artifact_transport") or {}).get("format", "plain-json") != "plain-json"):
+            raise ValueError("scoped requirement closure lacks supported authenticated transport")
+        closure = selection.load_scoped(evidence, "requirement-closure.json", expected_sha256=meta["sha256"])
+        if not isinstance(closure.get("obligations"), list) or not closure["obligations"]:
+            raise ValueError("scoped requirement closure lacks its obligation ledger")
+    verify_partial_completion(evidence, cert, identity, scoped_closure=closure)
 
 
 
