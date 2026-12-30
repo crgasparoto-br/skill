@@ -201,47 +201,12 @@ def authorized_grounding_proof(item: dict, authorized: set[str]) -> tuple[dict, 
 
 def revalidate_manifest_grounding(source: Path, bundle: Path, cert: dict, head: str,
                                   report: dict, context: dict | None) -> None:
-    """Rebuild from committed reviewed inputs and exact original execution, without writing."""
-    from bind_grounding_execution import bind_grounding_execution, manifest_control_entries
-    from produce_actions_handoff_evidence import bind_identity, collect_exact_tests, read_json, validate_test_bindings
-    from reviewed_audit_history import committed_report_bytes
-    from reviewed_dossier_path import select_reviewed_dossier_by_identity
+    """Delegate the committed manifest reconstruction to the focused validator."""
+    from manifest_grounding_publication import revalidate_manifest_grounding as revalidate
 
-    for item in report.get("test_decisions", []):
-        if (PurePosixPath(item["path"]).name == "package.json" and item["operation"] in {"added", "modified"}
-                and item.get("verification", {}).get("status") == "passed"
-                and manifest_control_entries(item) is None):
-            block("package.json needs explicit reviewed manifest controls")
-    if not any(manifest_control_entries(item) is not None for item in report.get("test_decisions", [])):
-        return
-    subject = cert["subject"]
-    start = cert["scope"]["work_item_start_sha"]
-    dossier = select_reviewed_dossier_by_identity(
-        source, repository=subject["repository"], issue=subject["issue_number"],
-        pr=subject["pull_request_number"], base_ref=subject["base_ref"], head_ref=subject["head_ref"])
-    manifest = read_json(dossier / "manifest.json")
-    if manifest.get("review_state") not in (None, "approved") or manifest.get("work_item_start_sha") != start:
-        block("manifest grounding dossier review or starting SHA differs")
-    if command("git", "rev-parse", "HEAD", cwd=source) != head:
-        block("manifest grounding source checkout differs from live material SHA")
-    reviewed = bind_identity(json.loads(committed_report_bytes(
-        source, dossier, "codebase-grounding.json", manifest["artifact_sha256"], head)), head, start)
-    for item in reviewed["test_decisions"]:
-        if manifest_control_entries(item) is not None and item["verification"] != {
-                "status": "unknown", "reason": "awaiting-exact-SHA-JUnit"}:
-            block("manifest grounding must be bound from pending committed review")
-    tests, index = collect_exact_tests(bundle, head, root=source, authenticated_runner_context=context)
-    closure_artifact = cert["artifacts"]["requirement_closure"]
-    closure_path = safe_bundle_path(bundle, PREFIX + closure_artifact["name"])
-    from bind_grounding_execution import sha256
-    if sha256(closure_path.read_bytes()) != closure_artifact["sha256"]:
-        block("manifest grounding requirement closure digest differs")
-    validate_test_bindings(manifest.get("test_bindings"), read_json(closure_path), tests)
-    rebound = bind_grounding_execution(
-        source, bundle, reviewed, manifest.get("grounding_test_bindings"), head, index,
-        authenticated_runner_context=context, obligation_bindings=manifest.get("test_bindings"), write=False)
-    if rebound != report:
-        block("manifest grounding differs from exact committed reviewed inputs and original execution")
+    revalidate(source, bundle, cert, head, report, context,
+               read_head=lambda root: command("git", "rev-parse", "HEAD", cwd=root),
+               resolve_artifact=lambda root, name: safe_bundle_path(root, PREFIX + name))
 
 
 def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,

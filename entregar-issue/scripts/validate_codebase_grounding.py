@@ -102,6 +102,37 @@ def requires_search_record(
             and not is_generated_path(path))
 
 
+MODULE_FIELDS = frozenset(('type', 'main', 'module', 'exports', 'imports', 'browser', 'sideEffects'))
+TOOLCHAIN_FIELDS = ('packageManager', 'engines', 'devEngines', 'types', 'typings', 'typesVersions',
+                    'jest', 'vitest', 'cypress', 'playwright')
+RUNNER_DEPENDENCIES = ('pytest', 'jest', 'vitest', 'cypress', 'playwright', 'mocha', 'chai')
+
+
+def package_manifest_aspects(raw: str | None) -> dict | None:
+    """Use one material projection for discovery and the required reviewed roles."""
+    if raw is None:
+        return None
+    data = json.loads(raw)
+    if not isinstance(data, dict) or not isinstance(data.get('scripts', {}), dict):
+        raise ValueError("invalid package.json object or scripts")
+    toolchain = {key: data[key] for key in TOOLCHAIN_FIELDS if key in data}
+    scripts = {key: value for key, value in data.get('scripts', {}).items()
+               if key.lower().startswith(('test', 'spec', 'e2e', 'cypress', 'playwright'))}
+    if scripts:
+        toolchain['scripts'] = scripts
+    for section in ('dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'):
+        deps = data.get(section, {})
+        if not isinstance(deps, dict):
+            raise ValueError("invalid package.json dependency section")
+        relevant = {key: value for key, value in deps.items()
+                    if key.lower() in {'typescript', 'ts-node', 'tsx'}
+                    or any(term in key.lower() for term in RUNNER_DEPENDENCIES)}
+        if relevant:
+            toolchain[section] = relevant
+    return {'module-semantics': {key: data[key] for key in MODULE_FIELDS if key in data},
+            'toolchain': toolchain}
+
+
 def runner_manifest_affects_tests(repo: Path, base: str, head: str, path: str) -> bool:
     """Treat test runner manifest edits as tests only for test-relevant changes.
 
@@ -113,29 +144,10 @@ def runner_manifest_affects_tests(repo: Path, base: str, head: str, path: str) -
 
     def relevant(sha: str) -> Any:
         raw = read_at(repo, sha, path)
+        if name == 'package.json':
+            return package_manifest_aspects(raw)
         if raw is None:
             return None
-        if name == 'package.json':
-            data = json.loads(raw)
-            scripts = data.get('scripts', {})
-            if not isinstance(scripts, dict):
-                return data
-            return {
-                'scripts': {key: value for key, value in scripts.items()
-                            if key.lower().startswith(('test', 'spec', 'e2e', 'cypress', 'playwright'))},
-                'module_semantics': {key: data[key] for key in
-                                     ('type', 'main', 'module', 'exports', 'imports', 'browser', 'sideEffects')
-                                     if key in data},
-                'runners': {key: data.get(key) for key in ('jest', 'vitest', 'cypress', 'playwright')
-                            if key in data},
-                'dependencies': {
-                    section: {key: value for key, value in data.get(section, {}).items()
-                              if any(term in key.lower() for term in
-                                     ('pytest', 'jest', 'vitest', 'cypress', 'playwright', 'mocha', 'chai'))}
-                    for section in ('dependencies', 'devDependencies')
-                    if isinstance(data.get(section), dict)
-                },
-            }
         data = tomllib.loads(raw)
         tool = data.get('tool', {})
         return {
@@ -315,15 +327,14 @@ def check_manifest_controls(item: dict, repo: Path, base: str, head: str, errors
         controls = manifest_control_entries(item)
         if controls is None:
             return
-        before = json.loads(read_at(repo, base, path) or "{}")
-        after = json.loads(read_at(repo, head, path) or "null")
-        if not isinstance(before, dict) or not isinstance(after, dict):
+        before = package_manifest_aspects(read_at(repo, base, path))
+        after = package_manifest_aspects(read_at(repo, head, path))
+        if after is None:
             raise ValueError("manifest controls require valid package.json objects")
-        changed = {key for key in before.keys() | after.keys()
-                   if key not in before or key not in after or before[key] != after[key]}
-        semantics = {"type", "main", "module", "exports", "imports", "browser", "sideEffects"}
-        required = ({"module-semantics"} if changed & semantics else set()) | (
-            {"toolchain"} if changed - semantics else set())
+        required = {aspect for aspect, value in after.items()
+                    if value != (before or {}).get(aspect, {})}
+        if before is None and not required:
+            required = {"toolchain"}  # A new package still needs explicit reviewed setup.
         if not required or set(item["manifest_test_controls"]) != required:
             raise ValueError("manifest controls do not distinguish changed module semantics and toolchain metadata")
         for test_path in expected_test_paths(item):

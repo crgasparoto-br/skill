@@ -51,7 +51,7 @@ A auditoria deve autenticar a origem dos logs e refutar a equivalencia;
 registros autoafirmados nao constituem prova semantica, de descoberta dinamica completa ou de autorizacao de exclusao.
 
 Manifestos de runners (`package.json`, `pyproject.toml`) ativam preflight conservador no planner.
-O validador compara as secoes de teste entre base e HEAD: mudancas apenas de versao/metadata nao exigem `test_decisions` em manifesto existente. Alteracoes de semantica explicita do modulo em package.json exigem decisao propria.
+O validador compara as secoes de teste entre base e HEAD: mudancas apenas de versao/metadata informativa nao exigem `test_decisions` em manifesto existente. Em package.json, alteracoes de packageManager, engines/devEngines, campos de tipos TypeScript, dependencias de TypeScript/runners ou comandos/configuracao de testes sao materiais de toolchain; semantica explicita de modulo exige decisao propria. A mesma projecao material determina os aspectos exigidos, sem transformar versao informativa em controle adicional.
 Para pytest, conferir `python_files` em `pytest.ini`, `pyproject.toml`, `tox.ini` e `setup.cfg`
 da raiz e dos ancestrais do caminho modificado, em ambos os SHAs.
 Casos correspondentes somente ao padrao configurado exigem GROUND-TEST-001, sem tratar como codigo de producao novo.
@@ -93,7 +93,7 @@ As identidades sao distintas, registradas no binding revisado da obrigacao
 exata, e todos os casos constam no grounding_test_bindings do manifesto.
 Um teste de pins, dependencias ou metadados nao prova semantica do modulo.
 O publicador reconstitui o binding pelo dossie do PR exato e fontes
-originais, sem executar codigo candidato. A revisao independente
+originais, pelo helper [manifest_grounding_publication.py](../scripts/manifest_grounding_publication.py), sem executar codigo candidato. A revisao independente
 avalia o merito dos oraculos. Nao se permite
 usar aliases do manifesto, nem extrapolar esta regra a pyproject.toml ou a
 outros arquivos de teste.
