@@ -18,8 +18,6 @@ Observacao remota somente leitura do material SHA: snapshot inicial sob `deliver
 
 ## Snapshot inicial e transferencia de ownership
 
-A pré-validação excepcional de runtime indisponível descrita em `references/github-connector-write-fallback.md` ocorre antes de freeze/PR: o mesmo controlador observa exclusivamente o run de push exato, sem usar o envelope de retorno que exige freeze anterior. Não satisfaz o gate remoto de PR descrito abaixo; não emitir READY nem criar PR enquanto o gate final estiver incompleto.
-
 A coleta de `entregar-issue` e snapshot, nao monitoramento. Para cada SHA candidato, executar no maximo uma coleta inicial depois da publicacao/freeze. Ler jobs, steps, logs e artefatos pertencentes ao run retornado faz parte desse snapshot e nao e polling. Se workflow aplicavel ainda nao possuir run elegivel, registrar `pending-no-run`; se o run existir mas estiver `queued`, `in_progress`, `waiting` ou equivalente, registrar o estado observado.
 
 Nesses casos **nao responder com pendencia remota**. Encerrar a propriedade `delivery-snapshot` e transferir imediatamente para `corrigir-ci` com `ci_mode=ci-remediation-loop` dentro da mesma invocacao de nivel superior. `entregar-issue` nao faz polling, `sleep`, backoff, rerun ou dispatch; `corrigir-ci`, agora owner exclusivo, continua observando com espera moderada ate terminal.
@@ -75,7 +73,7 @@ Para cada workflow de PR:
 
 ## Ordem entre CI e handoff terminal
 
-O pacote de readiness certifica um material head que ja passou por todos os gates finais (locais ou provas remotas exactas admissíveis segundo a exceção estreita de runtime) **e pela CI material terminal verde da PR**. `pending-no-run`, `queued`, `in_progress` e `waiting` nao justificam ausencia permanente de handoff; justificam somente transferir ownership para `corrigir-ci` e continuar a mesma invocacao. Publicar o `result-only-child` terminal apenas depois de CI verde evita certificar um material que ainda pode ser alterado pela propria remediacao de CI.
+O pacote de readiness certifica um material head que ja passou pelos gates locais **e pela CI material terminal verde**. `pending-no-run`, `queued`, `in_progress` e `waiting` nao justificam ausencia permanente de handoff; justificam somente transferir ownership para `corrigir-ci` e continuar a mesma invocacao. Publicar o `result-only-child` terminal apenas depois de CI verde evita certificar um material que ainda pode ser alterado pela propria remediacao de CI.
 
 ## Procedimento por fase
 

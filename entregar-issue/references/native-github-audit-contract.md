@@ -14,6 +14,8 @@ O manifesto segue o mesmo contrato da Skill `auditar-issue`: source canonica has
 
 ## Fechamento native-github-audit
 
+Quando a norma da base confiável escolher PR → CI integral, abrir PR após revisão de escopo/risco e testes focados disponíveis, sem freeze ou dossiê prematuros. A identidade e os controles oficiais da PR são verificados antes da auditoria técnica; a decisão de merge continua separada. Não criar certificado de sessão como pré-requisito adicional se não exigido por contrato vigente ou regra efetiva.
+
 Com CI material terminal verde:
 
 1. congelar `material_head_sha` como o current head real;

@@ -1,8 +1,11 @@
 # Evidência técnica GitHub em leitura, sem execução no auditor
 
-Aplicável somente a `native-github-audit` com opt-in no contrato lido no SHA
-imutável da base, ou à transição estrita e vigente de primeira adoção descrita
-no contrato nativo. Outra sessão de IA, separada da implementação, confirma por
+Aplicável a `native-github-audit` com opt-in no contrato lido no SHA
+imutável da base, à transição estrita vigente descrita no contrato nativo, ou
+ao fluxo técnico da própria Skill em main quando sua norma protegida e
+contrato nativo da main na base confiável já o determinarem. Não exige
+certificação por sessão adicional onde ela não for obrigatória; não altera
+o contrato dos consumidores. Outra sessão de IA, separada da implementação, confirma por
 conta própria a origem. Não precisa de máquina dedicada, ZIP, nova Action,
 dados reais, credenciais do produto nem execução do candidato na sessão.
 
@@ -26,8 +29,7 @@ dados reais, credenciais do produto nem execução do candidato na sessão.
    Se a origem confiável ou a cobertura material não estiverem demonstradas,
    não aceite o check como prova suficiente.
 4. Entregue a mesma identidade, triagem, achados, limitações e matriz de
-   cobertura do parecer: critério da issue → referência no código → teste e
-   caso negativo relevante → resultado oficial no SHA exato. A sessão deve
+   cobertura do parecer: critério da issue → referência no código → prova e controle pertinente ao risco → resultado oficial no SHA exato. Não impor três IDs distintos por obrigação fora do modelo de sessão; riscos críticos requerem controles adversariais materiais. A sessão deve
    tentar refutar a implementação e justificar a suficiência da prova por
    critério. Não declare replay, validação local nem isolamento que não foram
    usados. A estrutura é obrigatória; a revisão em leitura substitui somente

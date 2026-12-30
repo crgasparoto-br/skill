@@ -65,7 +65,9 @@ O extrator lê **todas** as linhas do corpo, inclusive comentários HTML. Uma li
 
 ## Validação local
 
-A sequência abaixo é idêntica à do workflow [.github/workflows/validate.yml](.github/workflows/validate.yml). Executá-la integralmente antes de abrir a PR é obrigatório. Se apenas o runtime local for comprovadamente inelegível, aplicar a pré-validação excepcional de SHA exato em branch de trabalho prevista em [github-connector-write-fallback.md](entregar-issue/references/github-connector-write-fallback.md), mediante decisão externa específica. Não dispensar comandos, controles ou provas; não declarar verde local.
+Na manutenção da própria Skill com PR para `main`, a sequência integral abaixo é o gate oficial do [GitHub Actions](.github/workflows/validate.yml), não pré-requisito de publicação local. Antes da PR, revisar requisitos, diff, riscos e executar testes focados disponíveis e pertinentes; não declarar executado o que não ocorreu. Falha material conhecida deve ser corrigida; indisponibilidade de runtime local não impede publicar uma PR de trabalho. A publicação não autoriza merge.
+
+O fluxo simplificado segue a [auditoria GitHub-native em leitura](auditar-issue/references/github-evidence-readonly.md) e a [governança da main](docs/WEB_INDEPENDENT_AUDIT.md): CI oficial integral, evidências exact-SHA e uma auditoria técnica independente proporcional ao risco, complementada somente no delta pertinente. Preservar as proteções, não publicar em main, não autoaprovar e não dispensar testes ou provas de segurança. A decisão de merge é exclusivamente do proprietário. Aplicar a regra somente quando vigente na base confiável, sem autoautorização pelo candidato.
 
 ```bash
 python -m pip install --require-hashes -r requirements.lock.txt -r entregar-issue/requirements-dev.lock.txt -r auditar-issue/requirements-dev.lock.txt
