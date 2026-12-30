@@ -161,6 +161,10 @@ A CLI e os workflows existentes mantêm o layout histórico. O perfil por
 alvo ainda não tem um chamador instalado. Ele admite certificados finais
 e não habilita re-auditoria/replay, bootstrap nem o modo de revisão de sessão.
 A restrição de não publicar filho no modo de revisão de sessão permanece.
+O perfil exige provas de grounding no subdiretório `execution/` da entrega
+selecionada, reconstruídas a partir dos insumos revisados. Cada artefato
+certificado e parte real de seu transporte deve pertencer ao inventário
+selecionado, com caminho canônico e bytes conferidos antes da leitura lógica.
 
 ## Procedimento por fase
 

@@ -14,6 +14,8 @@ from pathlib import Path, PurePosixPath
 
 PENDING_REASON = "awaiting-exact-SHA-JUnit"
 EXECUTION_PREFIX = ".audit/entregar-issue/execution/"
+MAX_EXECUTION_PROOF_BYTES = 2 * 1024 * 1024
+MAX_EXECUTION_BYTES = 16 * 1024 * 1024
 RESULT_LINE = re.compile(r"^(?P<case>.+\.py::.+) (?P<status>PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)(?:\s+\[\s*\d+%\])?\s*$")
 
 
@@ -31,13 +33,26 @@ def canonical_path(value: object) -> str:
     return value
 
 
-def execution_path(root: Path, relative: str) -> Path:
+def execution_prefix(selection=None) -> str:
+    """Only an externally selected issue delivery may change the legacy namespace."""
+    if selection is None:
+        return EXECUTION_PREFIX
+    from action_handoff_selection import Profile, TrustedSelection
+    if not isinstance(selection, TrustedSelection) or selection.profile is not Profile.ISSUE_DELIVERY:
+        raise ValueError("grounding requires trusted issue delivery selection")
+    return selection.prefix + "/execution/"
+
+
+def execution_path(root: Path, relative: str, *, selection=None) -> Path:
     """Resolve only a canonical result file, without following any symlinks."""
     canonical_path(relative)
-    if not relative.startswith(EXECUTION_PREFIX) or relative == EXECUTION_PREFIX:
+    prefix = execution_prefix(selection)
+    if not relative.startswith(prefix) or relative == prefix:
         raise ValueError("grounding proof must remain under the execution prefix")
     if not re.fullmatch(r"[A-Za-z0-9_./+-]+", relative):
         raise ValueError("grounding proof is not an allowed result path")
+    if selection is not None:
+        return selection.path_in(root, relative)
     current = root
     for part in ("", *PurePosixPath(relative).parts):
         current /= part
@@ -199,13 +214,14 @@ def bind_grounding_execution(root: Path, out: Path, report: dict,
                              bindings: object, head: str, index: dict, *,
                              authenticated_runner_context: dict | None = None,
                              obligation_bindings: object = None,
-                             write: bool = True) -> dict:
+                             write: bool = True, selection=None) -> dict:
     """Fill only explicitly requested execution facts after source verification.
 
     The optional runner context is supplied by a trusted caller, never by the
     reviewed manifest. The receipt and all original reports are revalidated
     against that context before any decision can acquire passing evidence.
     """
+    prefix = execution_prefix(selection)
     bound = copy.deepcopy(report)
     pending = [item for item in bound.get("test_decisions", [])
                if item.get("verification") == {"status": "unknown", "reason": PENDING_REASON}]
@@ -248,8 +264,8 @@ def bind_grounding_execution(root: Path, out: Path, report: dict,
            + "".join(f"REACHED: {case}\nJUNIT: {cases[case]}\nRESULT: PASSED\n"
                      for case in sorted(cases))).encode()
     proof_hash = sha256(raw)
-    relative = f"{EXECUTION_PREFIX}ground-tests-{head[:12]}-{proof_hash[:16]}.log"
-    destinations = {execution_path(root, relative), execution_path(out, relative)}
+    relative = f"{prefix}ground-tests-{head[:12]}-{proof_hash[:16]}.log"
+    destinations = {execution_path(root, relative, selection=selection), execution_path(out, relative, selection=selection)}
     for destination in destinations:
         if destination.exists() and (not destination.is_file() or destination.read_bytes() != raw):
             raise ValueError("grounding proof destination already contains different evidence")
@@ -267,17 +283,21 @@ def bind_grounding_execution(root: Path, out: Path, report: dict,
     return bound
 
 
-def grounding_result_paths(root: Path, out: Path, report: dict) -> list[str]:
+def grounding_result_paths(root: Path, out: Path, report: dict, *, selection=None) -> list[str]:
     """Authorize only already validated execution proofs with identical copies."""
+    prefix = execution_prefix(selection)
     paths = set()
     for item in report.get("test_decisions", []):
         proof = item.get("verification") or {}
         if proof.get("status") != "passed":
             continue
         relative = proof.get("evidence_path")
-        if not isinstance(relative, str) or not relative.startswith(EXECUTION_PREFIX):
+        if not isinstance(relative, str) or not relative.startswith(prefix):
+            if selection is not None:
+                raise ValueError("scoped grounding proof is outside selected execution prefix")
             continue  # Existing attested evidence outside this producer keeps its contract.
-        source, artifact = execution_path(root, relative), execution_path(out, relative)
+        source = execution_path(root, relative, selection=selection)
+        artifact = execution_path(out, relative, selection=selection)
         if not source.is_file() or not artifact.is_file():
             raise ValueError("grounding execution proof is missing from checkout or artifact")
         raw = source.read_bytes()

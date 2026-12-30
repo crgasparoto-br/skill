@@ -18,14 +18,13 @@ from pathlib import Path, PurePosixPath
 from types import ModuleType
 
 from action_handoff_selection import Profile, TrustedSelection
+from bind_grounding_execution import MAX_EXECUTION_BYTES, MAX_EXECUTION_PROOF_BYTES
 
 HEX_SHA = re.compile(r"[0-9a-f]{40}\Z")
 REF = re.compile(r"(?:feat|fix|chore|docs)/[A-Za-z0-9_.-]+\Z")
 PREFIX = ".audit/entregar-issue/"
 CERTIFICATE = PREFIX + "handoff-ready.json"
 SCRIPT_ROOT = Path(__file__).resolve().parent
-MAX_EXECUTION_PROOF_BYTES = 2 * 1024 * 1024
-MAX_EXECUTION_BYTES = 16 * 1024 * 1024
 
 
 def block(message: str) -> None:
@@ -187,15 +186,15 @@ def revalidate_native_grounding(source: Path, bundle: Path, head: str, item: dic
     return cache
 
 
-def authorized_grounding_proof(item: dict, authorized: set[str]) -> tuple[dict, str | None]:
-    from bind_grounding_execution import EXECUTION_PREFIX
+def authorized_grounding_proof(item: dict, authorized: set[str], *, selection: TrustedSelection | None = None) -> tuple[dict, str | None]:
+    from bind_grounding_execution import execution_prefix
 
     proof = item.get("verification") or {}
     if not isinstance(proof, dict):
         block("grounding execution proof is malformed")
     relative = proof.get("evidence_path")
-    if not isinstance(relative, str) or not relative.startswith(EXECUTION_PREFIX):
-        if proof.get("status") == "passed" and (requires_native_grounding(item) or "manifest_test_controls" in item):
+    if not isinstance(relative, str) or not relative.startswith(execution_prefix(selection)):
+        if proof.get("status") == "passed" and (selection is not None or requires_native_grounding(item) or "manifest_test_controls" in item):
             block("runner grounding proof must be authorized under the execution prefix")
         return proof, None
     if proof.get("status") != "passed" or relative not in authorized:
@@ -220,7 +219,7 @@ def revalidate_manifest_grounding(source: Path, bundle: Path, cert: dict, head: 
 
     revalidate(source, bundle, cert, head, report, context,
                read_head=lambda root: command("git", "rev-parse", "HEAD", cwd=root),
-               resolve_artifact=resolve_artifact)
+               resolve_artifact=resolve_artifact, selection=selection)
 
 
 def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
@@ -246,14 +245,14 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
     copies = {}
     runner_cache = None
     for item in decisions:
-        proof, relative = authorized_grounding_proof(item, authorized)
+        proof, relative = authorized_grounding_proof(item, authorized, selection=selection)
         if relative is None:
             continue  # Existing non-runner attested evidence stays in the material tree.
-        artifact = execution_path(bundle, relative)
+        artifact = execution_path(bundle, relative, selection=selection)
         if not artifact.is_file() or artifact.stat().st_size > MAX_EXECUTION_PROOF_BYTES:
             block("grounding execution proof is missing or exceeds its size bound")
         errors = []
-        check_passed_test_evidence(item, bundle, head, errors)
+        check_passed_test_evidence(item, bundle, head, errors, selection=selection)
         if errors:
             block("; ".join(errors))
         raw = artifact.read_bytes()
@@ -261,7 +260,7 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
             block("grounding execution proof changed after authentication")
         runner_cache = revalidate_native_grounding(
             source, bundle, head, item, raw, authenticated_runner_context, runner_cache)
-        destination = execution_path(source, relative)
+        destination = execution_path(source, relative, selection=selection)
         if destination.exists() and (not destination.is_file() or destination.read_bytes() != raw):
             block("grounding execution destination contains conflicting material")
         copies[relative] = (destination, raw)
@@ -311,6 +310,7 @@ def validate_certificate(repo: str, pr: int, head: str, base: str, source: Path,
         selection.check_live_target(repo, pr)
         selection.require_supported_phase(cert)
         selection.check_issue_subject(subject)
+        selection.check_artifacts(bundle, cert)
     if (subject.get("repository") != repo or subject.get("pull_request_number") != pr
             or subject.get("work_item_kind") != kind or subject.get("work_item_number") != number
             or subject.get("base_ref") != base_ref or subject.get("head_ref") != branch

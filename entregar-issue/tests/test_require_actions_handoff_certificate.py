@@ -270,11 +270,16 @@ def issue_scoped_gate(tmp_path):
     cert["identity"].update({"head_sha": HEAD, "base_sha": "b" * 40})
     cert["subject"].update({"work_item_kind": "issue", "work_item_number": 112,
                             "pull_request": 113})
-    cert.update(phase="final", artifacts={"specification_snapshot": {}, "requirement_closure": {
+    snapshot = evidence / (scope + "specification-snapshot.json")
+    put(snapshot, {"repository": "team/repo", "issue": 112})
+    cert.update(phase="final", artifacts={"specification_snapshot": {
+        "name": snapshot.name, "sha256": hashlib.sha256(snapshot.read_bytes()).hexdigest(),
+    }, "requirement_closure": {
         "name": closure.name, "sha256": hashlib.sha256(closure.read_bytes()).hexdigest(),
     }})
     cert["certificate_commit_policy"]["allowed_paths"] = [scope + "handoff-ready.json",
-                                                            scope + "requirement-closure.json"]
+                                                            scope + "requirement-closure.json",
+                                                            scope + snapshot.name]
     return evidence, event, cert, evidence / (scope + "handoff-ready.json"), closure
 
 
@@ -321,3 +326,63 @@ def test_issue_scoped_gate_refuses_authenticated_wrong_semantics(issue_scoped_ga
     put(path, cert)
     with pytest.raises(ValueError, match=reason):
         gate.verify(evidence, event, "develop", selection=scoped_gate_selection(path))
+
+@pytest.mark.parametrize("mutation", ["absent", "unlisted", "foreign", "traversal", "symlink",
+                                      "part-unlisted", "part-traversal", "part-symlink"])
+def test_scoped_gate_rejects_unsafe_consumed_artifacts(issue_scoped_gate, mutation):
+    from audit_artifact_io import pack_json_artifact
+
+    evidence, event, cert, path, _ = issue_scoped_gate
+    prefix = path.parent.relative_to(evidence).as_posix() + "/"
+    allowed = cert["certificate_commit_policy"]["allowed_paths"]
+    snapshot = path.parent / "specification-snapshot.json"
+    item = cert["artifacts"]["specification_snapshot"]
+    if mutation.startswith("part-"):
+        item.update(pack_json_artifact(snapshot, force=True, shard_bytes=16))
+        manifest = json.loads(snapshot.read_bytes())
+        for part in manifest["parts"]:
+            allowed.append(prefix + part["path"])
+        first = manifest["parts"][0]
+        shard = snapshot.parent / first["path"]
+        if mutation == "part-unlisted":
+            allowed.remove(prefix + first["path"])
+        elif mutation == "part-symlink":
+            old = shard.read_bytes()
+            shard.unlink()
+            foreign = evidence / "other-shard.b64"
+            foreign.write_bytes(old)
+            shard.symlink_to(foreign)
+        else:
+            first["path"] = "../foreign.b64"
+            put(snapshot, manifest)
+            item["sha256"] = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+    elif mutation == "absent":
+        snapshot.unlink()
+    elif mutation == "unlisted":
+        allowed.remove(prefix + snapshot.name)
+    elif mutation == "foreign":
+        item["name"] = ".audit/entregar-issue/specification-snapshot.json"
+    elif mutation == "traversal":
+        item["name"] = "../specification-snapshot.json"
+    else:
+        old = snapshot.read_bytes()
+        snapshot.unlink()
+        foreign = evidence / "foreign-snapshot.json"
+        foreign.write_bytes(old)
+        snapshot.symlink_to(foreign)
+    put(path, cert)
+    with pytest.raises(ValueError, match="selected"):
+        gate.verify(evidence, event, "develop", selection=scoped_gate_selection(path))
+
+
+def test_scoped_gate_accepts_exact_transport_inventory(issue_scoped_gate):
+    from audit_artifact_io import pack_json_artifact
+
+    evidence, event, cert, path, _ = issue_scoped_gate
+    prefix = path.parent.relative_to(evidence).as_posix() + "/"
+    meta = pack_json_artifact(path.parent / "specification-snapshot.json", force=True, shard_bytes=16)
+    cert["artifacts"]["specification_snapshot"] = meta
+    cert["certificate_commit_policy"]["allowed_paths"].extend(
+        prefix + item["path"] for item in meta["artifact_transport"]["parts"])
+    put(path, cert)
+    gate.verify(evidence, event, "develop", selection=scoped_gate_selection(path))

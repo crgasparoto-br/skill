@@ -72,23 +72,13 @@ class TrustedSelection:
             raise ValueError("namespaced handoff does not bind canonical issue subject")
 
     def check_inventory(self, paths: list) -> None:
-        if (not isinstance(paths, list) or any(not isinstance(p, str) or not p.startswith(self.prefix + "/")
-                or str(PurePosixPath(p)) != p or ".." in PurePosixPath(p).parts
-                or not re.fullmatch(r"[A-Za-z0-9_./+-]+", p) for p in paths)
-                or len(set(paths)) != len(paths)):
-            raise ValueError("result-only inventory contains duplicate or non-current delivery paths")
-        closure = self.prefix + "/requirement-closure.json"
-        if self.certificate_path not in paths or closure not in paths:
-            raise ValueError("result-only inventory does not include the selected certificate and closure")
+        check_scoped_inventory(self.prefix, paths)
 
     def path_in(self, evidence: Path, relative: str) -> Path:
-        """Reject a symlink at any selected path component, including dangling ones."""
-        root = evidence.resolve()
-        path = root / relative
-        if (not path.is_relative_to(root) or any(part.is_symlink() for part in (path, *path.parents))
-                or path.resolve() != path):
-            raise ValueError("unsafe selected handoff path")
-        return path
+        return scoped_path(evidence, self.prefix, relative)
+
+    def check_artifacts(self, evidence: Path, cert: dict) -> None:
+        check_scoped_artifacts(evidence, self.prefix, cert)
 
     def load_scoped(self, evidence: Path, name: str, *, expected_sha256: str | None = None) -> dict:
         if name not in ("handoff-ready.json", "requirement-closure.json"):
@@ -115,3 +105,107 @@ class TrustedSelection:
         if not isinstance(value, dict):
             raise ValueError("selected certified artifact is not a JSON object")
         return value
+
+
+def check_scoped_inventory(prefix: str, paths: list) -> None:
+    if (not isinstance(paths, list) or any(not isinstance(p, str) or not p.startswith(prefix + "/")
+            or str(PurePosixPath(p)) != p or ".." in PurePosixPath(p).parts
+            or not re.fullmatch(r"[A-Za-z0-9_./+-]+", p) for p in paths)
+            or len(set(paths)) != len(paths)):
+        raise ValueError("result-only inventory contains duplicate or non-current delivery paths")
+    if not {prefix + "/handoff-ready.json", prefix + "/requirement-closure.json"} <= set(paths):
+        raise ValueError("result-only inventory does not include the selected certificate and closure")
+
+
+def scoped_path(evidence: Path, prefix: str, relative: str) -> Path:
+    """Resolve selected canonical paths without following symlinks or aliases."""
+    if (not isinstance(relative, str) or not relative.startswith(prefix + "/")
+            or str(PurePosixPath(relative)) != relative or ".." in PurePosixPath(relative).parts
+            or not re.fullmatch(r"[A-Za-z0-9_./+-]+", relative)):
+        raise ValueError("unsafe selected handoff path")
+    root = evidence.absolute()
+    path = root / relative
+    if (not path.is_relative_to(root) or any(part.is_symlink() for part in (path, *path.parents))
+            or path.resolve() != path):
+        raise ValueError("unsafe selected handoff path")
+    return path
+
+
+def check_scoped_artifacts(evidence: Path, prefix: str, cert: dict) -> None:
+    """Check physical artifact inventory, including real transport parts before decoding."""
+    from audit_artifact_io import artifact_metadata, is_transport_manifest, load_json_artifact
+
+    paths = (cert.get("certificate_commit_policy") or {}).get("allowed_paths")
+    check_scoped_inventory(prefix, paths)
+    allowed = set(paths)
+    artifacts = cert.get("artifacts")
+    if not isinstance(artifacts, dict):
+        raise ValueError("selected certificate has no artifact inventory")
+    names = set()
+    for key, meta in artifacts.items():
+        if not isinstance(meta, dict):
+            raise ValueError("invalid selected artifact metadata")
+        name = meta.get("name")
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.+-]+", name)
+                or name in {".", "..", "handoff-ready.json"} or name in names):
+            raise ValueError("unsafe or duplicate selected artifact name")
+        names.add(name)
+        relative = prefix + "/" + name
+        if relative not in allowed:
+            raise ValueError("selected certified artifact is not in publication inventory")
+        path = scoped_path(evidence, prefix, relative)
+        if not path.is_file():
+            raise ValueError("missing selected certified artifact")
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != meta.get("sha256"):
+            raise ValueError("selected artifact does not match authenticated original bytes")
+        manifest = json.loads(raw)
+        if is_transport_manifest(manifest):
+            check_transport_inventory(evidence, prefix, allowed, manifest)
+        actual = artifact_metadata(path)
+        declared = meta.get("artifact_transport")
+        if declared is not None and declared != actual["artifact_transport"]:
+            raise ValueError("selected artifact transport differs from certificate")
+        if key == "codebase_grounding":
+            report = load_json_artifact(path, require_object=True)
+            check_grounding_inventory(evidence, prefix, allowed, report)
+
+
+def check_transport_inventory(evidence: Path, prefix: str, allowed: set[str], manifest: dict) -> None:
+    parts = manifest.get("parts")
+    if not isinstance(parts, list) or not parts:
+        raise ValueError("invalid selected transport inventory")
+    seen = set()
+    for part in parts:
+        name = part.get("path") if isinstance(part, dict) else None
+        if (not isinstance(name, str) or not name or name.startswith("/")
+                or str(PurePosixPath(name)) != name or name in seen):
+            raise ValueError("unsafe or duplicate selected transport part")
+        seen.add(name)
+        relative = prefix + "/" + name
+        if relative not in allowed:
+            raise ValueError("selected transport part is not in publication inventory")
+        if not scoped_path(evidence, prefix, relative).is_file():
+            raise ValueError("missing selected transport part")
+
+
+def check_grounding_inventory(evidence: Path, prefix: str, allowed: set[str], report: dict) -> None:
+    from bind_grounding_execution import MAX_EXECUTION_BYTES, MAX_EXECUTION_PROOF_BYTES
+
+    sizes = {}
+    for item in report.get("test_decisions", []):
+        proof = item.get("verification") or {}
+        if proof.get("status") != "passed":
+            continue
+        relative = proof.get("evidence_path")
+        if (not isinstance(relative, str) or not relative.startswith(prefix + "/execution/")
+                or relative not in allowed):
+            raise ValueError("scoped grounding proof is not in selected execution inventory")
+        path = scoped_path(evidence, prefix, relative)
+        if not path.is_file() or path.stat().st_size > MAX_EXECUTION_PROOF_BYTES:
+            raise ValueError("missing or oversized selected grounding proof")
+        sizes[relative] = path.stat().st_size
+        if sum(sizes.values()) > MAX_EXECUTION_BYTES:
+            raise ValueError("selected grounding proof inventory exceeds its size bound")
+        if hashlib.sha256(path.read_bytes()).hexdigest() != proof.get("evidence_sha256"):
+            raise ValueError("selected grounding proof differs from authenticated bytes")

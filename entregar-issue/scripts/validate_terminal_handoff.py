@@ -14,6 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from action_handoff_selection import check_scoped_artifacts
+from action_handoff_selection import scoped_path as resolve_scoped_path
 from audit_artifact_io import load_json_artifact
 from git_tree_snapshot import material_parent_blob
 from handoff_postcondition import require_final_phase
@@ -101,7 +103,23 @@ def main() -> int:
     errors: list[str] = []
     cert_path = Path(args.certificate).resolve()
     try:
-        cert = load(cert_path)
+        if args.scoped_issue_delivery:
+            if (args.work_item_kind != "issue" or not (args.issue_number and args.issue_number > 0)
+                    or not (args.pull_request_number and args.pull_request_number > 0)
+                    or not args.material_parent_repository):
+                raise ValueError("scoped terminal handoff requires trusted issue, PR and source root")
+            root = Path(args.material_parent_repository).absolute()
+            prefix = (f".audit/entregar-issue/handoffs/issue-{args.issue_number}/"
+                      f"pr-{args.pull_request_number}")
+            selected = resolve_scoped_path(root, prefix, prefix + "/handoff-ready.json")
+            if (Path(args.certificate).absolute() != selected
+                    or Path(args.artifacts_dir).absolute() != selected.parent):
+                raise ValueError("scoped terminal certificate or artifacts directory differs from selection")
+            cert_path = selected
+            cert = json.loads(cert_path.read_bytes())
+            check_scoped_artifacts(root, prefix, cert)
+        else:
+            cert = load(cert_path)
     except Exception as exc:
         print(f"BLOCK: invalid handoff certificate: {exc}")
         return 2

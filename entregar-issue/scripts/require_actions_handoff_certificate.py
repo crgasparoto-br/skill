@@ -163,7 +163,7 @@ def verify(evidence: Path, event_path: Path, base_ref: str, *,
                 or not isinstance(paths, list) or certificate_path not in paths):
             raise ValueError("final certificate lacks artifacts or publication inventory")
     if scoped:
-        selection.check_inventory(paths)
+        selection.check_artifacts(evidence, cert)
     if cert.get("previous_independent_rejection") or "postcondition_proof" in cert:
         from handoff_postcondition import verify_finalization
         verify_finalization(cert, evidence / ".audit/entregar-issue", expected_base=identity.get("base_sha"))

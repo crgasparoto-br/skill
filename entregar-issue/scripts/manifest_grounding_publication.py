@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 
 def revalidate_manifest_grounding(source: Path, bundle: Path, cert: dict, head: str,
                                   report: dict, context: dict | None, *,
-                                  read_head, resolve_artifact) -> None:
+                                  read_head, resolve_artifact, selection=None) -> None:
     """Rebuild from committed reviewed inputs and exact original execution, without writing."""
     from bind_grounding_execution import bind_grounding_execution, manifest_control_entries, sha256
     from produce_actions_handoff_evidence import bind_identity, collect_exact_tests, read_json, validate_test_bindings
@@ -46,6 +46,6 @@ def revalidate_manifest_grounding(source: Path, bundle: Path, cert: dict, head: 
     validate_test_bindings(manifest.get("test_bindings"), read_json(closure_path), tests)
     rebound = bind_grounding_execution(
         source, bundle, reviewed, manifest.get("grounding_test_bindings"), head, index,
-        authenticated_runner_context=context, obligation_bindings=manifest.get("test_bindings"), write=False)
+        authenticated_runner_context=context, obligation_bindings=manifest.get("test_bindings"), write=False, selection=selection)
     if rebound != report:
         raise ValueError("manifest grounding differs from exact committed reviewed inputs and original execution")

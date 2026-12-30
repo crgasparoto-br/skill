@@ -409,3 +409,49 @@ def test_native_manifest_publisher_rejects_untrusted_or_adulterated_binding(nati
         controls["positive"]["case"] = NODE_TEST_PATH + "::positive"
     with pytest.raises(ValueError):
         revalidate_manifest_grounding(root, out, cert, head, bound, context)
+
+def test_scoped_real_manifest_reconstruction_and_publication(sample):
+    from action_handoff_selection import Profile, TrustedSelection
+    from bind_grounding_execution import grounding_result_paths
+    from publish_actions_handoff import materialize_grounding_proofs
+
+    root, out, _, head, report, bindings, obligations, index, original = sample
+    selection = TrustedSelection("owner/repo", 1, 2, Profile.ISSUE_DELIVERY, "a" * 64)
+    prefix = selection.prefix + "/"
+    closure = out / prefix / "requirement-closure.json"
+    closure.parent.mkdir(parents=True)
+    closure.write_bytes((out / ".audit/entregar-issue/requirement-closure.json").read_bytes())
+    bound = bind_grounding_execution(root, out, report, bindings, head, index,
+                                     obligation_bindings=obligations, selection=selection)
+    proof = bound["test_decisions"][0]["verification"]["evidence_path"]
+    assert proof.startswith(prefix + "execution/")
+    assert grounding_result_paths(root, out, bound, selection=selection) == [proof]
+    grounded = out / prefix / "codebase-grounding.json"
+    write_json(grounded, bound)
+    cert = copy.deepcopy(original)
+    cert["phase"] = "final"
+    cert["artifacts"]["codebase_grounding"] = {"name": grounded.name, "sha256": sha256(grounded.read_bytes())}
+    cert["certificate_commit_policy"] = {
+        "mode": "result-only-child",
+        "allowed_paths": [selection.certificate_path, prefix + closure.name, prefix + grounded.name, proof],
+    }
+    selection.check_artifacts(out, cert)
+    (root / proof).unlink()
+    materialize_grounding_proofs(root, out, cert, grounded, head, selection=selection)
+    assert (root / proof).read_bytes() == (out / proof).read_bytes()
+    errors = []
+    check_passed_test_evidence(bound["test_decisions"][0], root, head, errors, selection=selection)
+    assert not errors
+    foreign = copy.deepcopy(bound)
+    foreign["test_decisions"][0]["verification"]["evidence_path"] = (
+        ".audit/entregar-issue/execution/" + proof.rsplit("/", 1)[-1])
+    errors = []
+    check_passed_test_evidence(foreign["test_decisions"][0], root, head, errors, selection=selection)
+    assert any("execution prefix" in error for error in errors)
+    with pytest.raises(ValueError, match="differs from exact committed"):
+        revalidate_manifest_grounding(root, out, cert, head, foreign, None, selection=selection)
+    with pytest.raises(ValueError, match="outside selected execution prefix"):
+        grounding_result_paths(root, out, foreign, selection=selection)
+    closure.unlink()
+    with pytest.raises(ValueError, match="missing or unsafe"):
+        revalidate_manifest_grounding(root, out, cert, head, bound, None, selection=selection)

@@ -1162,7 +1162,7 @@ def test_scoped_manifest_reconstruction_resolves_only_selected_delivery(tmp_path
     selected.write_text("selected", encoding="utf-8")
     paths = []
 
-    def reconstruction(source, bundle, cert, head, report, context, *, read_head, resolve_artifact):
+    def reconstruction(source, bundle, cert, head, report, context, *, read_head, resolve_artifact, selection=None):
         paths.append(resolve_artifact(bundle, name))
 
     monkeypatch.setattr(grounding, "revalidate_manifest_grounding", reconstruction)
