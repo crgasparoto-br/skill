@@ -51,7 +51,7 @@ A auditoria deve autenticar a origem dos logs e refutar a equivalencia;
 registros autoafirmados nao constituem prova semantica, de descoberta dinamica completa ou de autorizacao de exclusao.
 
 Manifestos de runners (`package.json`, `pyproject.toml`) ativam preflight conservador no planner.
-O validador compara as secoes de teste entre base e HEAD: mudancas apenas de versao/metadata informativa nao exigem `test_decisions` em manifesto existente. Em package.json, alteracoes de packageManager, engines/devEngines, campos de tipos TypeScript, dependencias de TypeScript/runners ou comandos/configuracao de testes sao materiais de toolchain; semantica explicita de modulo exige decisao propria. A mesma projecao material determina os aspectos exigidos, sem transformar versao informativa em controle adicional.
+O validador compara as secoes de teste entre base e HEAD: mudancas apenas de versao/metadata informativa nao exigem `test_decisions` em manifesto existente. Em `package.json`, alteracoes de `packageManager`, `engines`/`devEngines`, campos de tipos TypeScript, dependencias de TypeScript/runners ou comandos/configuracao de testes sao materiais de toolchain; semantica explicita de modulo exige decisao propria. A mesma projecao material determina os aspectos exigidos, sem transformar versao informativa em controle adicional.
 Para pytest, conferir `python_files` em `pytest.ini`, `pyproject.toml`, `tox.ini` e `setup.cfg`
 da raiz e dos ancestrais do caminho modificado, em ambos os SHAs.
 Casos correspondentes somente ao padrao configurado exigem GROUND-TEST-001, sem tratar como codigo de producao novo.
