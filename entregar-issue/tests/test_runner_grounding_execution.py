@@ -408,3 +408,75 @@ def test_producer_and_publisher_use_the_same_authenticated_index(evidence, mutat
             collect_exact_tests(out, head, root=root, authenticated_runner_context=context)
         with pytest.raises(ValueError):
             verify_published_runner_index(root, out, head, context)
+
+
+def test_vitest_manifest_controls_compose_with_publisher_under_external_context_fixture(evidence):
+    """Paired-report integration contract, NOT a real Vitest process or GitHub attestation."""
+    from bind_grounding_execution import sha256
+    from publish_actions_handoff import revalidate_manifest_grounding
+    from validate_codebase_grounding import check_manifest_controls, check_passed_test_evidence
+
+    root, out, receipt, identity, _plan, shard_factory = evidence
+    path = "second.test.ts"
+    roles = ("positive", "negative", "regression")
+    # Reuse the existing original-report fixture; prove composition/identity,
+    # not module semantics (the real Node test exercises that independently).
+    receipt["shards"][1] = shard_factory("two", path, list(roles))
+    (root / path).write_text(
+        "import {test, expect} from 'vitest';\n"
+        "const pin = (value: string) => value === 'pnpm@10.0.0';\n"
+        "test('positive', () => expect(pin('pnpm@10.0.0')).toBe(true));\n"
+        "test('negative', () => expect(pin('pnpm@latest')).toBe(false));\n"
+        "test('regression', () => expect(pin('pnpm@9.0.0')).toBe(false));\n",
+        encoding="utf-8")
+    (root / "package.json").write_text('{"packageManager":"pnpm@9.0.0"}', encoding="utf-8")
+    git(root, "add", ".")
+    git(root, "commit", "-m", "existing manifest and reviewed test")
+    base = git(root, "rev-parse", "HEAD")
+    (root / "package.json").write_text('{"packageManager":"pnpm@10.0.0"}', encoding="utf-8")
+    controls = {role: {"case": path + "::" + canonical_case_id("vitest", path, path, role, 1),
+                       "test_case_id": canonical_case_id("vitest", path, path, role, 1)}
+                for role in roles}
+    report = {"subject_sha": "__MATERIAL_HEAD_SHA__", "base_sha": base, "test_decisions": [
+        {"path": "package.json", "operation": "modified", "decision": "covered-by-existing",
+         "requirement": "OBL-001", "manifest_test_controls": {"toolchain": controls},
+         "verification": {"status": "unknown", "reason": PENDING_REASON}}]}
+    bindings = {"package.json": list(controls.values())}
+    obligations = {"OBL-001": {role: [controls[role]["test_case_id"]] for role in roles}}
+    dossier = root / ".github/handoff-evidence/issue-1/pr-1"
+    dossier.mkdir(parents=True)
+    (dossier / "codebase-grounding.json").write_text(json.dumps(report), encoding="utf-8")
+    subject = {"repository": identity["repository"], "issue_number": 1, "pull_request_number": 1,
+               "base_ref": "develop", "head_ref": "fix/example"}
+    manifest = {"schema_version": 1, **subject, "work_item_start_sha": base, "review_state": "approved",
+                "test_bindings": obligations, "grounding_test_bindings": bindings,
+                "artifact_sha256": {"codebase-grounding.json": sha256((dossier / "codebase-grounding.json").read_bytes())}}
+    (dossier / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    git(root, "add", ".")
+    git(root, "commit", "-m", "modified manifest")
+    identity["subject_sha"] = git(root, "rev-parse", "HEAD")
+    receipt["identity"] = copy.deepcopy(identity)
+    root, out, _, _, head, index, context = binding_fixture(evidence)
+    (out / "test-candidate-index.json").write_text(json.dumps(index), encoding="utf-8")
+    closure = out / ".audit/entregar-issue/requirement-closure.json"
+    closure.parent.mkdir(parents=True)
+    closure.write_text(json.dumps({"obligations": [{"disposition": "covered", "requirement_ids": ["OBL-001"]}]}),
+                       encoding="utf-8")
+    cert = {"subject": subject, "scope": {"work_item_start_sha": base}, "artifacts": {"requirement_closure": {
+        "name": closure.name, "sha256": sha256(closure.read_bytes())}}}
+    report["subject_sha"] = head
+    bound = bind_grounding_execution(root, out, report, bindings, head, index,
+                                     authenticated_runner_context=context, obligation_bindings=obligations)
+    assert set(bound["test_decisions"][0]["verification"]["reached_tests"]) == {
+        entry["case"] for entry in controls.values()}
+    errors = []
+    check_manifest_controls(bound["test_decisions"][0], root, base, head, errors)
+    check_passed_test_evidence(bound["test_decisions"][0], root, head, errors)
+    assert not errors
+    revalidate_manifest_grounding(root, out, cert, head, bound, context)
+    with pytest.raises(ValueError):
+        revalidate_manifest_grounding(root, out, cert, head, bound, None)
+    wrong = copy.deepcopy(bound)
+    wrong["test_decisions"][0]["manifest_test_controls"]["toolchain"]["regression"] = controls["positive"]
+    with pytest.raises(ValueError):
+        revalidate_manifest_grounding(root, out, cert, head, wrong, context)

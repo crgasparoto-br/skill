@@ -51,6 +51,17 @@ def _committed_manifest(root: Path, folder: Path) -> dict:
 def select_reviewed_dossier(root: Path, event: Path, *, repository: str,
                             issue: int, pr: int, base_ref: str) -> Path:
     """Use a scoped dossier, or a legacy dossier bound to this exact PR."""
+    pr_event = json.loads(event.read_text(encoding="utf-8"))["pull_request"]
+    head_ref = (pr_event.get("head") or {}).get("ref")
+    if not isinstance(head_ref, str) or not head_ref or head_ref != head_ref.strip():
+        raise ValueError("missing or invalid pull_request head ref")
+    return select_reviewed_dossier_by_identity(root, repository=repository, issue=issue, pr=pr,
+                                               base_ref=base_ref, head_ref=head_ref)
+
+
+def select_reviewed_dossier_by_identity(root: Path, *, repository: str, issue: int,
+                                        pr: int, base_ref: str, head_ref: str) -> Path:
+    """Shared identity check for collection and publication."""
     if type(issue) is not int or issue <= 0 or type(pr) is not int or pr <= 0:
         raise ValueError("reviewed dossier needs positive integer issue and PR identities")
     root = root.resolve()
@@ -61,10 +72,6 @@ def select_reviewed_dossier(root: Path, event: Path, *, repository: str,
         if not _directory(folder):
             return scoped
 
-    pr_event = json.loads(event.read_text(encoding="utf-8"))["pull_request"]
-    head_ref = (pr_event.get("head") or {}).get("ref")
-    if not isinstance(head_ref, str) or not head_ref or head_ref != head_ref.strip():
-        raise ValueError("missing or invalid pull_request head ref")
     expected = {"repository": repository, "issue_number": issue,
                 "pull_request_number": pr, "base_ref": base_ref,
                 "head_ref": head_ref}

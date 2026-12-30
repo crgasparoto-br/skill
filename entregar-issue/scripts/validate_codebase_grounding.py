@@ -102,6 +102,37 @@ def requires_search_record(
             and not is_generated_path(path))
 
 
+MODULE_FIELDS = frozenset(('type', 'main', 'module', 'exports', 'imports', 'browser', 'sideEffects'))
+TOOLCHAIN_FIELDS = ('packageManager', 'engines', 'devEngines', 'types', 'typings', 'typesVersions',
+                    'jest', 'vitest', 'cypress', 'playwright')
+RUNNER_DEPENDENCIES = ('pytest', 'jest', 'vitest', 'cypress', 'playwright', 'mocha', 'chai')
+
+
+def package_manifest_aspects(raw: str | None) -> dict | None:
+    """Use one material projection for discovery and the required reviewed roles."""
+    if raw is None:
+        return None
+    data = json.loads(raw)
+    if not isinstance(data, dict) or not isinstance(data.get('scripts', {}), dict):
+        raise ValueError("invalid package.json object or scripts")
+    toolchain = {key: data[key] for key in TOOLCHAIN_FIELDS if key in data}
+    scripts = {key: value for key, value in data.get('scripts', {}).items()
+               if key.lower().startswith(('test', 'spec', 'e2e', 'cypress', 'playwright'))}
+    if scripts:
+        toolchain['scripts'] = scripts
+    for section in ('dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'):
+        deps = data.get(section, {})
+        if not isinstance(deps, dict):
+            raise ValueError("invalid package.json dependency section")
+        relevant = {key: value for key, value in deps.items()
+                    if key.lower() in {'typescript', 'ts-node', 'tsx'}
+                    or any(term in key.lower() for term in RUNNER_DEPENDENCIES)}
+        if relevant:
+            toolchain[section] = relevant
+    return {'module-semantics': {key: data[key] for key in MODULE_FIELDS if key in data},
+            'toolchain': toolchain}
+
+
 def runner_manifest_affects_tests(repo: Path, base: str, head: str, path: str) -> bool:
     """Treat test runner manifest edits as tests only for test-relevant changes.
 
@@ -113,26 +144,10 @@ def runner_manifest_affects_tests(repo: Path, base: str, head: str, path: str) -
 
     def relevant(sha: str) -> Any:
         raw = read_at(repo, sha, path)
+        if name == 'package.json':
+            return package_manifest_aspects(raw)
         if raw is None:
             return None
-        if name == 'package.json':
-            data = json.loads(raw)
-            scripts = data.get('scripts', {})
-            if not isinstance(scripts, dict):
-                return data
-            return {
-                'scripts': {key: value for key, value in scripts.items()
-                            if key.lower().startswith(('test', 'spec', 'e2e', 'cypress', 'playwright'))},
-                'runners': {key: data.get(key) for key in ('jest', 'vitest', 'cypress', 'playwright')
-                            if key in data},
-                'dependencies': {
-                    section: {key: value for key, value in data.get(section, {}).items()
-                              if any(term in key.lower() for term in
-                                     ('pytest', 'jest', 'vitest', 'cypress', 'playwright', 'mocha', 'chai'))}
-                    for section in ('dependencies', 'devDependencies')
-                    if isinstance(data.get(section), dict)
-                },
-            }
         data = tomllib.loads(raw)
         tool = data.get('tool', {})
         return {
@@ -236,7 +251,18 @@ def check_passed_test_evidence(
         errors.append(f"GROUND-TEST-001: execution not bound to head: {path}")
     command = proof.get("command") or ""
     reached = proof.get("reached_tests") or []
-    expected = (item.get("replacement_tests") or []) if item["operation"] == "deleted" else [path]
+    from bind_grounding_execution import expected_test_paths, manifest_control_entries
+    try:
+        expected = expected_test_paths(item) or []
+        manifest_controls = manifest_control_entries(item)
+        if (Path(path).name == "package.json" and item["operation"] in {"added", "modified"}
+                and manifest_controls is None):
+            raise ValueError("package.json needs explicit reviewed manifest controls")
+        if manifest_controls is not None and set(reached) != set(manifest_controls):
+            raise ValueError("manifest grounding must reach exactly the reviewed cases")
+    except ValueError as exc:
+        errors.append(f"GROUND-TEST-001: {exc}: {path}")
+        return
     for test_path in expected:
         if not any(case == test_path or case.startswith(test_path + "::") for case in reached):
             detail = ("replacement tests not recorded as reached"
@@ -294,6 +320,34 @@ def check_existing_test_decision(
             )
 
 
+def check_manifest_controls(item: dict, repo: Path, base: str, head: str, errors: list[str]) -> None:
+    from bind_grounding_execution import expected_test_paths, manifest_control_entries
+    path = item["path"]
+    try:
+        controls = manifest_control_entries(item)
+        if controls is None:
+            return
+        before = package_manifest_aspects(read_at(repo, base, path))
+        after = package_manifest_aspects(read_at(repo, head, path))
+        if after is None:
+            raise ValueError("manifest controls require valid package.json objects")
+        required = {aspect for aspect, value in after.items()
+                    if value != (before or {}).get(aspect, {})}
+        if before is None and not required:
+            required = {"toolchain"}  # A new package still needs explicit reviewed setup.
+        if not required or set(item["manifest_test_controls"]) != required:
+            raise ValueError("manifest controls do not distinguish changed module semantics and toolchain metadata")
+        for test_path in expected_test_paths(item):
+            # A genuine case is further verified through original execution sources, not this name check.
+            tree = git(repo, "ls-tree", head, "--", test_path)
+            if tree.returncode or not tree.stdout.startswith(("100644 blob ", "100755 blob ")):
+                raise ValueError("manifest executable source is not a regular tracked blob at material HEAD")
+            if read_at(repo, head, test_path) is None:
+                raise ValueError("manifest executable source absent at material HEAD")
+    except (ValueError, TypeError) as exc:
+        errors.append(f"GROUND-TEST-001: {exc}: {path}")
+
+
 def check_test_decisions(
     report: dict[str, Any], repo: Path, base: str, head: str,
     errors: list[str], unknown: list[str],
@@ -335,6 +389,7 @@ def check_test_decisions(
             check = item["verification"]
             if check["status"] == "passed" and (not check.get("command") or check.get("exit_code") != 0):
                 errors.append(f"GROUND-TEST-001: passed check lacks command/exit_code=0: {path}")
+            check_manifest_controls(item, repo, base, head, errors)
             check_passed_test_evidence(item, repo, head, errors)
             if check["status"] != "passed":
                 if not check.get("reason"):

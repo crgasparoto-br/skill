@@ -159,9 +159,10 @@ def safe_bundle_path(bundle: Path, relative: str) -> Path:
 
 
 def requires_native_grounding(item: dict) -> bool:
+    from bind_grounding_execution import expected_test_paths
     from runner_grounding_execution import is_runner_source
 
-    paths = (item.get("replacement_tests") or []) if item["operation"] == "deleted" else [item["path"]]
+    paths = expected_test_paths(item) or []
     return any(is_runner_source(path) for path in paths)
 
 
@@ -190,12 +191,22 @@ def authorized_grounding_proof(item: dict, authorized: set[str]) -> tuple[dict, 
         block("grounding execution proof is malformed")
     relative = proof.get("evidence_path")
     if not isinstance(relative, str) or not relative.startswith(EXECUTION_PREFIX):
-        if proof.get("status") == "passed" and requires_native_grounding(item):
+        if proof.get("status") == "passed" and (requires_native_grounding(item) or "manifest_test_controls" in item):
             block("runner grounding proof must be authorized under the execution prefix")
         return proof, None
     if proof.get("status") != "passed" or relative not in authorized:
         block("grounding execution proof is not explicitly authorized by the certificate")
     return proof, relative
+
+
+def revalidate_manifest_grounding(source: Path, bundle: Path, cert: dict, head: str,
+                                  report: dict, context: dict | None) -> None:
+    """Delegate the committed manifest reconstruction to the focused validator."""
+    from manifest_grounding_publication import revalidate_manifest_grounding as revalidate
+
+    revalidate(source, bundle, cert, head, report, context,
+               read_head=lambda root: command("git", "rev-parse", "HEAD", cwd=root),
+               resolve_artifact=lambda root, name: safe_bundle_path(root, PREFIX + name))
 
 
 def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
@@ -216,6 +227,7 @@ def materialize_grounding_proofs(source: Path, bundle: Path, cert: dict,
     decisions = report.get("test_decisions", [])
     if not isinstance(decisions, list) or any(not isinstance(item, dict) for item in decisions):
         block("grounding test decision inventory is malformed")
+    revalidate_manifest_grounding(source, bundle, cert, head, report, authenticated_runner_context)
     copies = {}
     runner_cache = None
     for item in decisions:
