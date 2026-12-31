@@ -409,3 +409,44 @@ def test_mixed_gate_keeps_legacy_refusal_without_trusted_checkout(tmp_path):
     put(evidence / "runner-execution-receipt.json", {"untrusted": True})
     with pytest.raises(ValueError, match="authenticated gate integration"):
         gate.verify(evidence, event, "develop")
+
+@pytest.mark.parametrize("origin_parts", [
+    ("http", "api.github.com", "", "", ""),
+    ("https", "example.invalid", "", "", ""),
+    ("https", "api.github.com@example.invalid", "", "", ""),
+    ("https", "api.github.com:443", "", "", ""),
+    ("https", "api.github.com", "/", "", ""),
+    ("https", "api.github.com", "", "x=1", ""),
+    ("https", "api.github.com", "", "", "fragment"),
+])
+def test_trusted_runner_api_refuses_noncanonical_origin_before_read(monkeypatch, origin_parts):
+    from urllib.parse import urlunsplit
+
+    import verify_github_completion
+
+    def unexpected(*args):
+        pytest.fail("a credential must not reach a noncanonical origin")
+
+    monkeypatch.setenv("GITHUB_TOKEN", "synthetic-token")
+    monkeypatch.setenv("GITHUB_API_URL", urlunsplit(origin_parts))
+    monkeypatch.setattr(verify_github_completion, "github", unexpected)
+    with pytest.raises(ValueError, match="trusted GitHub read"):
+        gate.trusted_runner_api("/repos/team/repo/actions/runs/1")
+
+
+def test_trusted_runner_api_uses_exact_public_origin_with_read_only_helper(monkeypatch):
+    from urllib.parse import urlunsplit
+
+    import verify_github_completion
+
+    observed = []
+    monkeypatch.setenv("GITHUB_TOKEN", "synthetic-token")
+    monkeypatch.setenv("GITHUB_API_URL", urlunsplit(("https", "api.github.com", "", "", "")))
+
+    def read(path, token):
+        observed.append((path, token))
+        return {"id": 1}
+
+    monkeypatch.setattr(verify_github_completion, "github", read)
+    assert gate.trusted_runner_api("/repos/team/repo/actions/runs/1") == {"id": 1}
+    assert observed == [("/repos/team/repo/actions/runs/1", "synthetic-token")]

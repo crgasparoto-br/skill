@@ -14,6 +14,7 @@ import subprocess
 import sys
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from action_handoff_selection import DIGEST, LEGACY_CERT, Profile, TrustedSelection
 from handoff_merge_preview import (
@@ -87,7 +88,12 @@ def trusted_runner_api(path: str) -> dict:
     from verify_github_completion import github
 
     token = os.environ.get("GITHUB_TOKEN", "")
-    if not token or os.environ.get("GITHUB_API_URL") != "https://api.github.com":
+    api_url = os.environ.get("GITHUB_API_URL", "")
+    origin = urlsplit(api_url)
+    # Accept only the exact public GitHub HTTPS origin; never forward credentials
+    # to a host, path, port, userinfo or query supplied by the caller.
+    if (not token or origin.scheme != "https" or origin.netloc != "api.github.com"
+            or origin.path or origin.query or origin.fragment or origin.geturl() != api_url):
         raise ValueError("runner certificate gate requires trusted GitHub read credential")
     result = github(path, token)
     if not isinstance(result, dict):
