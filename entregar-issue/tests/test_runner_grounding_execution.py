@@ -608,6 +608,33 @@ def _gate_api_fixture(root, out, identity, policy, base, head):
     return api, download, run, jobs, artifacts, artifact
 
 
+def skip_node_control(evidence, *, passing_sibling):
+    """Mutate both synthetic original reports, preserving exact reporter agreement."""
+    _, out, receipt, _, _, _ = evidence
+    node = receipt["shards"][-1]
+    xml_path, jsonl_path = out / node["junit"]["path"], out / node["companion"]["path"]
+    xml = ET.parse(xml_path)
+    case = next(xml.iter("testcase"))
+    ET.SubElement(case, "skipped")
+    row = json.loads(jsonl_path.read_text())
+    row["status"] = "skipped"
+    rows = [row]
+    if passing_sibling:
+        sibling_name = "passing sibling"
+        ET.SubElement(xml.getroot(), "testcase", {**case.attrib, "name": sibling_name})
+        rows.append({**row, "name": sibling_name, "status": "passed"})
+    xml.write(xml_path, encoding="utf-8")
+    jsonl_path.write_text("".join(json.dumps(item) + "\n" for item in rows))
+    for key, path in (("junit", xml_path), ("companion", jsonl_path)):
+        node[key]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_skipped_only_shard_refused_before_binding(evidence):
+    skip_node_control(evidence, passing_sibling=False)
+    with pytest.raises(ValueError, match="runner shard has no passing original case"):
+        binding_fixture(evidence)
+
+
 @pytest.mark.parametrize("mutation", [
     "none", "wrong-ref", "wrong-job-env", "wrong-attempt", "wrong-base", "missing-upload-id", "wrong-upload-id",
     "wrong-pin", "terminal-run", "upstream-failed", "step-skipped", "job-duplicate",
@@ -665,17 +692,16 @@ def test_current_certificate_mixed_gate_authenticates_full_original_index(eviden
         receipt["identity"]["run_attempt"] = 1
         (out / "runner-execution-receipt.json").write_text(json.dumps(receipt))
     elif mutation == "skipped-control":
-        node = receipt["shards"][-1]
-        xml_path, jsonl_path = out / node["junit"]["path"], out / node["companion"]["path"]
-        xml = ET.parse(xml_path)
-        ET.SubElement(next(xml.iter("testcase")), "skipped")
-        xml.write(xml_path, encoding="utf-8")
-        row = json.loads(jsonl_path.read_text())
-        row["status"] = "skipped"
-        jsonl_path.write_text(json.dumps(row) + "\n")
-        for key, path in (("junit", xml_path), ("companion", jsonl_path)):
-            node[key]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        skip_node_control(evidence, passing_sibling=True)
         _, _, _, _, _, index, _ = binding_fixture(evidence)
+        assert index["counts"]["skipped"] == 1
+        node_cases = {row["id"]: row for row in index["tests"] if row.get("runner") == "node:test"}
+        skipped_id = canonical_case_id("node:test", "third.test.mjs", "nested", "same", 1)
+        sibling_id = canonical_case_id("node:test", "third.test.mjs", "nested", "passing sibling", 1)
+        assert node_cases[skipped_id]["status"] == "skipped"
+        assert node_cases[skipped_id]["binding_eligible"] is False
+        assert node_cases[sibling_id]["status"] == "passed"
+        assert node_cases[sibling_id]["binding_eligible"] is True
         (out / "test-candidate-index.json").write_text(json.dumps(index))
     elif mutation == "downgrade":
         (out / "runner-execution-receipt.json").unlink()
@@ -717,6 +743,9 @@ def test_current_certificate_mixed_gate_authenticates_full_original_index(eviden
     monkeypatch.setattr(gate, "trusted_runner_download", download)
     if mutation == "none":
         gate.verify(out, event_path, "develop", root=root)
+    elif mutation == "skipped-control":
+        with pytest.raises(ValueError, match="mixed runner certificate has failed, errored or skipped original controls"):
+            gate.verify(out, event_path, "develop", root=root)
     else:
         with pytest.raises(ValueError):
             gate.verify(out, event_path, "develop", root=root)
