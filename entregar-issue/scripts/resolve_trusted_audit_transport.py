@@ -24,6 +24,12 @@ EXPECTED_FIELDS = frozenset({
     "legacy_handoff_policy", "github_native_identity", "exact_sha_evidence",
     "independent_review", "remote_ci_evidence",
 })
+# Exactly the opt-in pair already defined by the native audit contract.
+# Never accept arbitrary additional policy keys or infer the profile from mode.
+READONLY_FIELDS = {
+    "trusted_anchor": "pull_request.base.sha",
+    "technical_audit_evidence": "github-evidence-readonly-v1",
+}
 
 
 def git(root: Path, *arguments: str) -> bytes:
@@ -67,8 +73,12 @@ def validate_native_contract_blob(raw: bytes, object_sha: str,
         source = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_json_pairs)
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError("trusted contract JSON is invalid") from exc
-    if not isinstance(source, dict) or set(source) != EXPECTED_FIELDS:
+    if (not isinstance(source, dict)
+            or set(source) not in (EXPECTED_FIELDS, EXPECTED_FIELDS | READONLY_FIELDS.keys())):
         raise ValueError("trusted contract has missing or unexpected fields")
+    if READONLY_FIELDS.keys() <= source.keys() and any(
+            source[key] != value for key, value in READONLY_FIELDS.items()):
+        raise ValueError("trusted contract has invalid read-only evidence opt-in")
     if (type(source["schema_version"]) is not int or source["schema_version"] != 1
             or source["repository"] != repository or source["base_ref"] != base_ref
             or source["canonical"] is not True
@@ -102,12 +112,18 @@ def _contract(root: Path, base_sha: str, repository: str, base_ref: str) -> dict
     object_sha = fields[2].decode("ascii")
     raw = git(root, "cat-file", "blob", object_sha)
     source = validate_native_contract_blob(raw, object_sha, repository, base_ref)
+    # Preserve the exact anchored opt-in in the recorded contract, when
+    # present. This resolver does not receive an authenticated PR number;
+    # the classifier must not emit the read-only profile without that identity.
+    readonly = ({"repository": source["repository"], **{key: source[key] for key in READONLY_FIELDS}}
+                if READONLY_FIELDS.keys() <= source.keys() else {})
     return {
         "path": path,
         "observed_at_sha": base_sha,
         "source_sha256": hashlib.sha256(raw).hexdigest(),
         "source_git_blob_sha": object_sha,
         "canonical": True,
+        **readonly,
         **{key: source[key] for key in (
             "audit_mode", "legacy_handoff_policy", "github_native_identity",
             "exact_sha_evidence", "independent_review", "remote_ci_evidence"
