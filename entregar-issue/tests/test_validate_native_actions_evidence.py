@@ -81,6 +81,56 @@ def test_exact_sha_native_proof_does_not_self_approve(proof):
     assert len(previews) == 1
 
 
+def test_native_gate_reconstructs_exact_readonly_opt_in_from_git(proof, monkeypatch):
+    # Keep the existing synthetic remote identity/evidence fixture. Replace
+    # only the mocked transport with the actual trusted Git resolver.
+    from resolve_trusted_audit_transport import resolve
+    resolver_tests = importlib.import_module("entregar-issue.tests.test_resolve_trusted_audit_transport")
+
+    root, evidence, event, _ = proof
+    repo, base = resolver_tests.repository(root, resolver_tests.policy(
+        trusted_anchor="pull_request.base.sha",
+        technical_audit_evidence="github-evidence-readonly-v1"))
+    head = resolver_tests.commit_file(repo, "feature.txt", "new feature\n")
+
+    def rebind(value):
+        if isinstance(value, dict):
+            return {k: rebind(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [rebind(v) for v in value]
+        return base if value == BASE else head if value == HEAD else value
+
+    for path in (event, evidence / "certification-event.json",
+                 evidence / "handoff-preflight.json", evidence / "test-execution-facts.json"):
+        write(path, rebind(json.loads(path.read_text(encoding="utf-8"))))
+    write(evidence / "test-candidate-index.json",
+          native.collect(evidence / "pytest-exact-head.xml", head))
+    monkeypatch.setattr(native, "read_event",
+                        lambda *_: ("owner/repository", 199, 198, head, base))
+    monkeypatch.setattr(native, "resolve", resolve)
+    transport = resolve(repo, "owner/repository", "develop", base, head)
+    assert transport["contract"]["technical_audit_evidence"] == "github-evidence-readonly-v1"
+    assert "technical_audit_evidence" not in transport
+    write(evidence / "audit-transport.json", transport)
+    receipt = native.verify(repo, evidence, event, "develop")
+    assert receipt["status"] == "verified-technical-evidence"
+    assert receipt["material_head_sha"] == head
+    assert receipt["base_sha"] == base
+    assert receipt["semantic_certification"] == receipt["independent_review"] == "NOT_ASSERTED"
+
+    # Neither an omitted base opt-in nor a self-asserted profile can replace
+    # the exact reconstructed transport record.
+    altered = json.loads(json.dumps(transport))
+    altered["contract"].pop("technical_audit_evidence")
+    write(evidence / "audit-transport.json", altered)
+    with pytest.raises(ValueError, match="differs from authenticated base contract"):
+        native.verify(repo, evidence, event, "develop")
+    altered = {**transport, "technical_audit_evidence": "github-evidence-readonly-v1"}
+    write(evidence / "audit-transport.json", altered)
+    with pytest.raises(ValueError, match="differs from authenticated base contract"):
+        native.verify(repo, evidence, event, "develop")
+
+
 def test_legacy_mode_cannot_claim_native_readiness(proof, monkeypatch):
     root, evidence, event, _ = proof
     monkeypatch.setattr(native, "resolve", lambda *_: {"mode": "certified-handoff"})

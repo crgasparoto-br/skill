@@ -88,6 +88,63 @@ def test_native_contract_from_immutable_trusted_base_passes(tmp_path):
     assert result["contract"]["source_sha256"] == hashlib.sha256(raw).hexdigest()
 
 
+def test_trusted_readonly_opt_in_is_preserved_without_inferred_pr_profile(tmp_path):
+    opt_in = {
+        "trusted_anchor": "pull_request.base.sha",
+        "technical_audit_evidence": "github-evidence-readonly-v1",
+    }
+    root, base = repository(tmp_path, policy(**opt_in))
+    head = commit_file(root, "feature.txt", "new feature\n")
+    outcome = run(root, base, head)
+    assert outcome.returncode == 0, outcome.stderr
+    result = json.loads(outcome.stdout)
+    assert result["mode"] == "native-github-audit"
+    assert result["legacy_handoff_required"] is False
+    assert result["contract"]["repository"] == "owner/repository"
+    assert {k: result["contract"][k] for k in opt_in} == opt_in
+    assert result["contract"]["observed_at_sha"] == base
+    assert result["contract"]["source_git_blob_sha"] == git(root, "rev-parse", f"{base}:{POLICY_PATH}")
+    raw = subprocess.run(["git", "show", f"{base}:{POLICY_PATH}"], cwd=root,
+                         check=True, capture_output=True).stdout
+    assert result["contract"]["source_sha256"] == hashlib.sha256(raw).hexdigest()
+    # This CLI does not authenticate a PR number. Only an independent
+    # reviewer with the real PR identity may establish the read-only profile.
+    assert "technical_audit_evidence" not in result
+
+
+@pytest.mark.parametrize("overrides", [
+    {"trusted_anchor": "pull_request.base.sha"},
+    {"technical_audit_evidence": "github-evidence-readonly-v1"},
+    {"trusted_anchor": "pull_request.head.sha",
+     "technical_audit_evidence": "github-evidence-readonly-v1"},
+    {"trusted_anchor": "pull_request.base.sha", "technical_audit_evidence": "unknown"},
+    {"trusted_anchor": "pull_request.base.sha", "technical_audit_evidence": True},
+    {"trusted_anchor": "pull_request.base.sha",
+     "technical_audit_evidence": "github-evidence-readonly-v1", "candidate_may_override": True},
+])
+def test_invalid_readonly_opt_in_fails_closed(tmp_path, overrides):
+    root, base = repository(tmp_path, policy(**overrides))
+    head = commit_file(root, "feature.txt", "change\n")
+    outcome = run(root, base, head)
+    assert outcome.returncode == 2
+    assert "BLOCK:" in outcome.stderr
+
+
+def test_candidate_readonly_opt_in_cannot_change_trusted_native_contract(tmp_path):
+    root, base = repository(tmp_path, policy())
+    head = commit_file(root, POLICY_PATH, json.dumps(policy(
+        trusted_anchor="pull_request.base.sha",
+        technical_audit_evidence="github-evidence-readonly-v1")) + "\n")
+    outcome = run(root, base, head)
+    assert outcome.returncode == 0, outcome.stderr
+    result = json.loads(outcome.stdout)
+    assert result["mode"] == "native-github-audit"
+    assert "technical_audit_evidence" not in result
+    assert "technical_audit_evidence" not in result["contract"]
+    assert "trusted_anchor" not in result["contract"]
+    assert "repository" not in result["contract"]  # legacy shape unchanged
+
+
 def test_candidate_cannot_install_own_native_exemption(tmp_path):
     root, base = repository(tmp_path)
     head = commit_file(root, POLICY_PATH, json.dumps(policy()) + "\n")
