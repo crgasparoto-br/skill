@@ -93,7 +93,7 @@ def build_root(directory: Path, *, allowance: bool = True) -> Path:
     }
     if allowance:
         config["allowances"]["alpha/SKILL.md"] = {
-            "max_bytes": len(SKILL.encode()), "max_line_chars": 100, "reason": "control plane sintetico maior que o teto",
+            "max_bytes": len(SKILL.encode()), "reason": "control plane sintetico maior que o teto",
         }
     (root / "config" / "context-budget.json").write_text(json.dumps(config), encoding="utf-8")
     return root
@@ -436,6 +436,38 @@ jobs:
         payload = self.report()
         row = next(item for item in payload["context_cost"]["entries"] if item["path"] == "alpha/SKILL.md")
         self.assertTrue(row["allowance_matches"])
+
+    def test_allowance_matches_each_declared_dimension(self):
+        config_path = self.root / "config" / "context-budget.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        cases = (
+            ("line-only", 100, 20, {"max_line_chars": 23}, True),
+            ("line-stale", 100, 20, {"max_line_chars": 24}, False),
+            ("both-exact", 32, 20, {"max_bytes": 37, "max_line_chars": 23}, True),
+            ("both-line-stale", 32, 20, {"max_bytes": 37, "max_line_chars": 24}, False),
+            ("both-bytes-stale", 32, 20, {"max_bytes": 38, "max_line_chars": 23}, False),
+            ("unneeded-line", 32, 80, {"max_bytes": 37, "max_line_chars": 100}, False),
+            ("no-allowance", 100, 80, {}, None),
+        )
+        for label, byte_limit, line_limit, declared, expected in cases:
+            with self.subTest(label=label):
+                config["defaults"]["control_plane"] = {"max_bytes": byte_limit, "max_line_chars": line_limit}
+                config["allowances"] = (
+                    {"alpha/SKILL.md": {**declared, "reason": "fixture de orçamento"}} if declared else {}
+                )
+                config_path.write_text(json.dumps(config), encoding="utf-8")
+                context = self.report()["context_cost"]
+                row = next(item for item in context["entries"] if item["path"] == "alpha/SKILL.md")
+                self.assertEqual((row["bytes"], row["max_line_chars"]), (37, 23))
+                self.assertIs(row["allowance_matches"], expected)
+                self.assertEqual(row["exception"], bool(declared))
+                self.assertEqual(row["limit"], {
+                    "max_bytes": declared.get("max_bytes", byte_limit),
+                    "max_line_chars": declared.get("max_line_chars", line_limit),
+                })
+                self.assertFalse(row["exceeds_bytes"])
+                self.assertFalse(row["exceeds_line_chars"])
+                self.assertEqual(context["initial_load_bytes"], 37)
 
 
 class FlowScenarioTest(unittest.TestCase):
