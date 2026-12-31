@@ -10,6 +10,7 @@ import hashlib
 import io
 import re
 import stat
+from datetime import datetime
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 from zipfile import ZipFile
@@ -168,14 +169,13 @@ def protected_runner_policy(root: Path, base: str, head: str, *, read_blob=None)
     return policy
 
 
-def validate_run_identity(run: dict, *, repository: str, number: int, head: str,
+def _validate_run_binding(run: dict, *, repository: str, number: int, head: str,
                           base: str, run_id: int, attempt: int, policy: dict) -> dict:
     """Require authenticated Actions metadata, never identity copied from receipt."""
     if not positive(run_id) or not positive(attempt) or not positive(number):
         raise ValueError("invalid authenticated Actions identity")
     if (run.get("id") != run_id or run.get("run_attempt") != attempt
             or run.get("head_sha") != head or run.get("event") != "pull_request"
-            or run.get("status") != "completed" or run.get("conclusion") != "success"
             or run.get("path") != policy["caller_path"]
             or (run.get("repository") or {}).get("full_name") != repository):
         raise ValueError("runner collection does not match authenticated Actions run")
@@ -194,6 +194,107 @@ def validate_run_identity(run: dict, *, repository: str, number: int, head: str,
         raise ValueError("runner collection lacks authenticated immutable reusable workflow pin")
     return {"repository": repository, "pull_request_number": number, "subject_sha": head,
             "run_id": run_id, "run_attempt": attempt, "tooling_sha": pinned}
+
+
+def validate_run_identity(run: dict, *, repository: str, number: int, head: str,
+                          base: str, run_id: int, attempt: int, policy: dict) -> dict:
+    """The publisher and independent audit require a terminal successful run."""
+    if run.get("status") != "completed" or run.get("conclusion") != "success":
+        raise ValueError("runner collection is not a successful terminal Actions run")
+    return _validate_run_binding(run, repository=repository, number=number, head=head,
+                                 base=base, run_id=run_id, attempt=attempt, policy=policy)
+
+
+def validate_preterminal_run_identity(run: dict, *, repository: str, number: int, head: str,
+                                     base: str, run_id: int, attempt: int, policy: dict) -> dict:
+    """The required gate is part of this run; its own conclusion cannot exist yet."""
+    if run.get("status") != "in_progress" or run.get("conclusion") is not None:
+        raise ValueError("runner certificate gate is not in its current preterminal Actions run")
+    return _validate_run_binding(run, repository=repository, number=number, head=head,
+                                 base=base, run_id=run_id, attempt=attempt, policy=policy)
+
+
+def protected_gate_job_names(caller: bytes, policy: dict) -> tuple[str, str]:
+    import yaml
+
+    require_collector_caller(caller, policy)
+    jobs = yaml.safe_load(caller)["jobs"]
+    key, job = next(iter(jobs.items()))
+    name = job.get("name", key)
+    if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9 _./()-]+", name)
+            or name != name.strip() or not name or "strategy" in job):
+        raise ValueError("runner certificate gate requires one literal protected caller job name")
+    return (name + " / Collect exact-SHA technical evidence",
+            name + " / Require certified semantic handoff (exact SHA)")
+
+
+CERTIFICATION_PREDECESSOR_STEPS = {
+    "Resolve audit transport from authenticated GitHub PR base",
+    "Run consumer tests against material SHA",
+    "Record exact SHA test results and test-case index",
+    "Produce project-specific semantic evidence (when configured)",
+    "Validate evidence and build handoff certificate, fail closed",
+    "Upload evidence and blocking diagnostics",
+}
+
+
+def _exact_attempt_job(rows: list, name: str, identity: dict) -> dict:
+    matched = [row for row in rows if isinstance(row, dict) and row.get("name") == name]
+    if len(matched) != 1:
+        raise ValueError("runner certificate gate requires unique exact predecessor and gate jobs")
+    row = matched[0]
+    if (not positive(row.get("id")) or row.get("run_id") != identity["run_id"]
+            or row.get("run_attempt") != identity["run_attempt"]
+            or row.get("head_sha") != identity["subject_sha"]):
+        raise ValueError("runner certificate gate job differs from authenticated current attempt")
+    return row
+
+
+def validate_preterminal_jobs(inventory: dict, names: tuple[str, str], identity: dict) -> None:
+    rows = inventory.get("jobs")
+    if (not isinstance(rows, list) or type(inventory.get("total_count")) is not int
+            or inventory["total_count"] != len(rows)
+            or any(not isinstance(row, dict) or not positive(row.get("id")) for row in rows)
+            or len({row["id"] for row in rows}) != len(rows)):
+        raise ValueError("runner certificate gate exact attempt job inventory is incomplete")
+    upstream, gate = (_exact_attempt_job(rows, name, identity) for name in names)
+    if (upstream["id"] == gate["id"] or upstream.get("status") != "completed"
+            or upstream.get("conclusion") != "success" or gate.get("status") != "in_progress"
+            or gate.get("conclusion") is not None):
+        raise ValueError("runner certificate gate requires successful completed predecessor and live gate")
+    validate_gate_job_order(upstream, gate)
+    steps = upstream.get("steps")
+    if not isinstance(steps, list):
+        raise ValueError("runner certificate predecessor step inventory is absent")
+    for name in CERTIFICATION_PREDECESSOR_STEPS:
+        matched = [step for step in steps if isinstance(step, dict) and step.get("name") == name]
+        if (len(matched) != 1 or matched[0].get("status") != "completed"
+                or matched[0].get("conclusion") != "success"):
+            raise ValueError("runner certificate predecessor lacks a successful required step")
+
+
+def validate_gate_job_order(upstream: dict, gate: dict) -> None:
+    try:
+        ended = datetime.fromisoformat(upstream["completed_at"])
+        started = datetime.fromisoformat(gate["started_at"])
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ValueError("runner certificate gate requires authenticated job chronology") from exc
+    if ended.tzinfo is None or started.tzinfo is None or ended > started:
+        raise ValueError("runner certificate gate predecessor did not complete before gate start")
+
+
+def preterminal_gate_environment(env: dict, repository: str, number: int, policy: dict) -> tuple[int, int, int]:
+    run = env.get("GITHUB_RUN_ID", "")
+    attempt = env.get("GITHUB_RUN_ATTEMPT", "")
+    artifact = env.get("PREDECESSOR_ARTIFACT_ID", "")
+    expected_ref = f"{repository}/{policy['caller_path']}@refs/pull/{number}/merge"
+    if (env.get("GITHUB_ACTIONS") != "true" or env.get("GITHUB_REPOSITORY") != repository
+            or env.get("GITHUB_EVENT_NAME") != "pull_request"
+            or env.get("GITHUB_JOB") != "certification" or env.get("GITHUB_WORKFLOW_REF") != expected_ref
+            or not re.fullmatch(r"[1-9][0-9]*", run) or not re.fullmatch(r"[1-9][0-9]*", attempt)
+            or not re.fullmatch(r"[1-9][0-9]*", artifact)):
+        raise ValueError("runner certificate gate lacks protected current Actions caller identity")
+    return int(run), int(attempt), int(artifact)
 
 
 def context_from_authenticated_receipt(policy: dict, identity: dict,
@@ -259,6 +360,57 @@ def compare_archive_to_bundle(raw: bytes, bundle: Path) -> bytes:
     if observed != files:
         raise ValueError("runner artifact extraction has unexpected members")
     return (bundle / RECEIPT).read_bytes()
+
+
+def current_gate_artifact(api, download, endpoint: str, run: dict, identity: dict, name: str,
+                          predecessor_artifact_id: int, bundle: Path) -> bytes:
+    inventory = api(f"{endpoint}/actions/runs/{identity['run_id']}/artifacts?name={name}&per_page=100")
+    artifacts = inventory.get("artifacts")
+    if (not isinstance(artifacts, list) or type(inventory.get("total_count")) is not int
+            or inventory["total_count"] != 1 or len(artifacts) != 1
+            or not isinstance(artifacts[0], dict) or artifacts[0].get("name") != name):
+        raise ValueError("runner certificate gate requires one authenticated current evidence artifact")
+    artifact = artifacts[0]
+    identifier, size = artifact.get("id"), artifact.get("size_in_bytes")
+    origin = artifact.get("workflow_run") or {}
+    repo_id = (run.get("repository") or {}).get("id")
+    if not positive(identifier) or not positive(predecessor_artifact_id) or identifier != predecessor_artifact_id:
+        raise ValueError("runner certificate gate artifact differs from trusted predecessor upload ID")
+    if (not positive(size) or size > MAX_ARCHIVE_BYTES
+            or artifact.get("expired") is not False or origin.get("id") != identity["run_id"]
+            or origin.get("head_sha") != identity["subject_sha"]
+            or not positive(repo_id) or origin.get("repository_id") != repo_id
+            or origin.get("head_repository_id") != repo_id):
+        raise ValueError("runner certificate gate artifact repository or size is invalid")
+    raw = download(f"{endpoint}/actions/artifacts/{identifier}/zip", MAX_ARCHIVE_BYTES)
+    verify_artifact_metadata(artifact, run_id=identity["run_id"], head=identity["subject_sha"], raw=raw)
+    return compare_archive_to_bundle(raw, bundle)
+
+
+def authenticate_current_certificate_gate(root: Path, bundle: Path, *, repository: str, number: int,
+                                          head: str, base: str, policy: dict, env: dict,
+                                          api, download):
+    """Authenticate downloaded same-attempt evidence; do not infer run success from this job."""
+    run_id, attempt, predecessor_artifact_id = preterminal_gate_environment(env, repository, number, policy)
+    snapshot = AuthenticatedRunnerGitSnapshot(api, repository, base, head)
+    verified = protected_runner_policy(root, base, head, read_blob=snapshot.read_regular)
+    if verified != policy:
+        raise ValueError("runner certificate gate policy differs from authenticated Git")
+    for path in (POLICY_PATH, policy["caller_path"]):
+        for sha in (base, head):
+            if snapshot.read_regular(sha, path) != material_parent_blob(root, sha, path):
+                raise ValueError("runner certificate gate source differs from authenticated Git")
+    caller = snapshot.read_regular(base, policy["caller_path"])
+    names = protected_gate_job_names(caller, policy)
+    endpoint = f"/repos/{repository}"
+    run = api(f"{endpoint}/actions/runs/{run_id}")
+    identity = validate_preterminal_run_identity(run, repository=repository, number=number, head=head,
+                                                 base=base, run_id=run_id, attempt=attempt, policy=policy)
+    validate_preterminal_jobs(api(f"{endpoint}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"),
+                              names, identity)
+    name = f"handoff-evidence-{number}-{head}"
+    receipt = current_gate_artifact(api, download, endpoint, run, identity, name, predecessor_artifact_id, bundle)
+    return context_from_authenticated_receipt(policy, identity, receipt), snapshot
 
 
 def _current_session_evidence_job(api, repo, run_id, attempt, job_id, name, head):

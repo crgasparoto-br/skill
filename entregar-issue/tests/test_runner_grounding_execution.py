@@ -1,11 +1,14 @@
 """Adversarial controls for the runner receipt reconciliation boundary."""
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
+import io
 import json
 import subprocess
 from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 import pytest
 from bind_grounding_execution import PENDING_REASON, bind_grounding_execution
@@ -480,3 +483,271 @@ def test_vitest_manifest_controls_compose_with_publisher_under_external_context_
     wrong["test_decisions"][0]["manifest_test_controls"]["toolchain"]["regression"] = controls["positive"]
     with pytest.raises(ValueError):
         revalidate_manifest_grounding(root, out, cert, head, wrong, context)
+
+def _fixture_git_api(root, path):
+    """Mock transport over real temporary Git objects, never mock blob verification."""
+    prefix = "/repos/example/consumer/git/"
+    if not path.startswith(prefix):
+        raise AssertionError(path)
+    relative = path[len(prefix):]
+    if relative.startswith("commits/"):
+        sha = relative.split("/")[-1]
+        return {"sha": sha, "tree": {"sha": git(root, "rev-parse", sha + "^{tree}")}}
+    if relative.startswith("trees/"):
+        sha = relative.split("/")[-1].split("?")[0]
+        raw = subprocess.check_output(["git", "ls-tree", "-r", "-t", "-l", "-z", sha], cwd=root)
+        rows = []
+        for item in raw.rstrip(b"\0").split(b"\0"):
+            metadata, name = item.split(b"\t", 1)
+            mode, kind, oid, size = metadata.decode().split()
+            row = {"path": name.decode(), "mode": mode, "type": kind, "sha": oid}
+            if kind == "blob":
+                row["size"] = int(size)
+            rows.append(row)
+        return {"sha": sha, "truncated": False, "tree": rows}
+    if relative.startswith("blobs/"):
+        sha = relative.split("/")[-1]
+        raw = subprocess.check_output(["git", "cat-file", "blob", sha], cwd=root)
+        return {"sha": sha, "size": len(raw), "encoding": "base64",
+                "content": base64.b64encode(raw).decode()}
+    raise AssertionError(path)
+
+
+def _zip_fixture(directory):
+    result = io.BytesIO()
+    with ZipFile(result, "w") as archive:
+        for file in sorted(directory.rglob("*")):
+            if file.is_file():
+                archive.writestr(file.relative_to(directory).as_posix(), file.read_bytes())
+    return result.getvalue()
+
+
+def _protected_gate_fixture(evidence):
+    from runner_grounding_provenance import COLLECTOR_COMMAND, PRODUCER_COMMAND
+
+    root, out, receipt, identity, plan, _ = evidence
+    for shard in receipt["shards"]:
+        shard["workspace"] = "/work/repo"
+        plan[shard["shard"]]["workspace"] = "/work/repo"
+        for key in ("junit", "companion", "log"):
+            path = out / shard[key]["path"]
+            raw = path.read_bytes().replace(b"/workspace/", b"/work/repo/")
+            path.write_bytes(raw)
+            shard[key]["sha256"] = hashlib.sha256(raw).hexdigest()
+    tooling = "example/tooling"
+    pin = identity["tooling_sha"]
+    caller_path = ".github/workflows/handoff.yml"
+    caller = json.dumps({"jobs": {"collect": {
+        "uses": f"{tooling}/.github/workflows/reusable-handoff.yml@{pin}",
+        "with": {"tooling-repository": tooling, "test-command": COLLECTOR_COMMAND,
+                 "evidence-command": PRODUCER_COMMAND, "install-command": ""},
+    }}}).encode()
+    policy = {"schema_version": 1, "tooling_repository": tooling, "tooling_sha": pin,
+              "caller_path": caller_path, "caller_sha256": hashlib.sha256(caller).hexdigest(),
+              "collector_contract": "isolated-native-runner-v1", "shards": plan,
+              "runtime": {"node_image": "example/node@sha256:" + "c" * 64,
+                          "package_manager": "none", "package_manager_version": "",
+                          "environment": {}, "pytest_selectors": ["tests"],
+                          "invocations": {key: {"selectors": ["tests"], "partition": None}
+                                          for key in plan}}}
+    (root / ".github/workflows").mkdir(parents=True)
+    (root / caller_path).write_bytes(caller)
+    (root / ".github/runner-grounding-policy.json").write_text(json.dumps(policy), encoding="utf-8")
+    git(root, "add", ".")
+    git(root, "commit", "-m", "protected base policy and reusable caller")
+    base = git(root, "rev-parse", "HEAD")
+    (root / "third.test.mjs").write_text("// new material fixture\n", encoding="utf-8")
+    git(root, "add", ".")
+    git(root, "commit", "-m", "material candidate")
+    head = git(root, "rev-parse", "HEAD")
+    identity["subject_sha"] = head
+    receipt["identity"] = copy.deepcopy(identity)
+    _, _, _, _, _, index, _ = binding_fixture(evidence)
+    (out / "test-candidate-index.json").write_text(json.dumps(index), encoding="utf-8")
+    return root, out, receipt, identity, policy, caller_path, base, head
+
+
+def _gate_api_fixture(root, out, identity, policy, base, head):
+    from runner_grounding_provenance import CERTIFICATION_PREDECESSOR_STEPS
+    repo, run_id, attempt = identity["repository"], identity["run_id"], identity["run_attempt"]
+    run = {"id": run_id, "run_attempt": attempt, "head_sha": head, "event": "pull_request",
+           "status": "in_progress", "conclusion": None, "path": policy["caller_path"],
+           "repository": {"full_name": repo, "id": 29},
+           "pull_requests": [{"number": 1, "base": {"sha": base}, "head": {"sha": head}}],
+           "referenced_workflows": [{"path": policy["tooling_repository"] +
+                                     "/.github/workflows/reusable-handoff.yml@" + policy["tooling_sha"],
+                                     "sha": policy["tooling_sha"]}]}
+    common = {"run_id": run_id, "run_attempt": attempt, "head_sha": head}
+    upstream = {**common, "id": 31, "name": "collect / Collect exact-SHA technical evidence",
+                "status": "completed", "conclusion": "success", "completed_at": "2026-01-01T00:00:01Z",
+                "steps": [{"name": name, "status": "completed", "conclusion": "success"}
+                          for name in sorted(CERTIFICATION_PREDECESSOR_STEPS)]}
+    gate = {**common, "id": 32, "name": "collect / Require certified semantic handoff (exact SHA)",
+            "status": "in_progress", "conclusion": None, "started_at": "2026-01-01T00:00:02Z"}
+    jobs = {"jobs": [upstream, gate], "total_count": 2}
+    raw = _zip_fixture(out)
+    name = f"handoff-evidence-1-{head}"
+    artifact = {"id": 35, "name": name, "expired": False,
+                "workflow_run": {"id": run_id, "head_sha": head, "repository_id": 29,
+                                 "head_repository_id": 29},
+                "size_in_bytes": len(raw), "digest": "sha256:" + hashlib.sha256(raw).hexdigest()}
+    artifacts = {"total_count": 1, "artifacts": [artifact]}
+    endpoint = f"/repos/{repo}"
+    def api(path):
+        if path == f"{endpoint}/actions/runs/{run_id}":
+            return run
+        if path == f"{endpoint}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100":
+            return jobs
+        if path == f"{endpoint}/actions/runs/{run_id}/artifacts?name={name}&per_page=100":
+            return artifacts
+        return _fixture_git_api(root, path)
+    def download(path, limit):
+        assert path == f"{endpoint}/actions/artifacts/35/zip"
+        assert 0 < len(raw) <= limit
+        return raw
+    return api, download, run, jobs, artifacts, artifact
+
+
+def skip_node_control(evidence, *, passing_sibling):
+    """Mutate both synthetic original reports, preserving exact reporter agreement."""
+    _, out, receipt, _, _, _ = evidence
+    node = receipt["shards"][-1]
+    xml_path, jsonl_path = out / node["junit"]["path"], out / node["companion"]["path"]
+    xml = ET.parse(xml_path)
+    case = next(xml.iter("testcase"))
+    ET.SubElement(case, "skipped")
+    row = json.loads(jsonl_path.read_text())
+    row["status"] = "skipped"
+    rows = [row]
+    if passing_sibling:
+        sibling_name = "passing sibling"
+        ET.SubElement(xml.getroot(), "testcase", {**case.attrib, "name": sibling_name})
+        rows.append({**row, "name": sibling_name, "status": "passed"})
+    xml.write(xml_path, encoding="utf-8")
+    jsonl_path.write_text("".join(json.dumps(item) + "\n" for item in rows))
+    for key, path in (("junit", xml_path), ("companion", jsonl_path)):
+        node[key]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_skipped_only_shard_refused_before_binding(evidence):
+    skip_node_control(evidence, passing_sibling=False)
+    with pytest.raises(ValueError, match="runner shard has no passing original case"):
+        binding_fixture(evidence)
+
+
+@pytest.mark.parametrize("mutation", [
+    "none", "wrong-ref", "wrong-job-env", "wrong-attempt", "wrong-base", "missing-upload-id", "wrong-upload-id",
+    "wrong-pin", "terminal-run", "upstream-failed", "step-skipped", "job-duplicate",
+    "gate-not-live", "chronology", "artifact-foreign", "artifact-digest", "artifact-duplicate", "artifact-id-drift",
+    "unbundled-change", "index-tamper", "stale-receipt", "downgrade", "skipped-control", "semantic-blocked",
+])
+def test_current_certificate_mixed_gate_authenticates_full_original_index(evidence, monkeypatch, mutation):
+    import require_actions_handoff_certificate as gate
+
+    root, out, receipt, identity, policy, caller_path, base, head = _protected_gate_fixture(evidence)
+    preview = "c" * 40
+    event = {"repository": {"full_name": identity["repository"]}, "pull_request": {
+        "number": 1, "merge_commit_sha": preview,
+        "head": {"sha": head, "repo": {"full_name": identity["repository"]}},
+        "base": {"sha": base, "ref": "develop"}}}
+    event_path = root.parent / "protected-gate-event.json"
+    event_path.write_text(json.dumps(event))
+    (out / "handoff-preflight.json").write_text(json.dumps({"identity": {
+        "repository": identity["repository"], "pull_request_number": 1, "issue_number": 6,
+        "material_head_sha": head, "merge_preview_sha": preview}}))
+    (out / "handoff-certification-status.json").write_text(json.dumps({
+        "status": "blocked" if mutation == "semantic-blocked" else "certificate-generated",
+        "material_head_sha": head, "terminal_ready": False, "certificate_published": False}))
+    audit = out / ".audit/entregar-issue"
+    audit.mkdir(parents=True)
+    (audit / "handoff-ready.json").write_text(json.dumps({
+        "schema_version": 2, "status": "ready",
+        "identity": {"material_head_sha": head, "merge_preview_sha": preview,
+                     "material_merge_preview_sha": preview},
+        "subject": {"repository": identity["repository"], "issue_number": 6,
+                    "pull_request_number": 1, "base_ref": "develop"},
+        "certificate_commit_policy": {"mode": "result-only-child"}}))
+    (audit / "requirement-closure.json").write_text(json.dumps({"obligations": []}))
+    monkeypatch.delenv("SOLVERIT_REQUIRE_LIVE_MERGE_PREVIEW", raising=False)
+    env = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": identity["repository"],
+           "GITHUB_EVENT_NAME": "pull_request", "GITHUB_JOB": "certification",
+           "GITHUB_RUN_ID": str(identity["run_id"]), "GITHUB_RUN_ATTEMPT": str(identity["run_attempt"]),
+           "PREDECESSOR_ARTIFACT_ID": "35",
+           "GITHUB_WORKFLOW_REF": f"{identity['repository']}/{caller_path}@refs/pull/1/merge"}
+    if mutation == "wrong-ref":
+        env["GITHUB_WORKFLOW_REF"] = policy["tooling_repository"] + "/.github/workflows/reusable-handoff.yml@refs/heads/main"
+    elif mutation == "wrong-job-env":
+        env["GITHUB_JOB"] = "evidence"
+    elif mutation == "missing-upload-id":
+        env.pop("PREDECESSOR_ARTIFACT_ID")
+        monkeypatch.delenv("PREDECESSOR_ARTIFACT_ID", raising=False)
+    elif mutation == "wrong-upload-id":
+        env["PREDECESSOR_ARTIFACT_ID"] = "36"
+    elif mutation == "index-tamper":
+        path = out / "test-candidate-index.json"
+        value = json.loads(path.read_text())
+        value["tests"][0]["binding_eligible"] = not value["tests"][0]["binding_eligible"]
+        path.write_text(json.dumps(value))
+    elif mutation == "stale-receipt":
+        receipt["identity"]["run_attempt"] = 1
+        (out / "runner-execution-receipt.json").write_text(json.dumps(receipt))
+    elif mutation == "skipped-control":
+        skip_node_control(evidence, passing_sibling=True)
+        _, _, _, _, _, index, _ = binding_fixture(evidence)
+        assert index["counts"]["skipped"] == 1
+        node_cases = {row["id"]: row for row in index["tests"] if row.get("runner") == "node:test"}
+        skipped_id = canonical_case_id("node:test", "third.test.mjs", "nested", "same", 1)
+        sibling_id = canonical_case_id("node:test", "third.test.mjs", "nested", "passing sibling", 1)
+        assert node_cases[skipped_id]["status"] == "skipped"
+        assert node_cases[skipped_id]["binding_eligible"] is False
+        assert node_cases[sibling_id]["status"] == "passed"
+        assert node_cases[sibling_id]["binding_eligible"] is True
+        (out / "test-candidate-index.json").write_text(json.dumps(index))
+    elif mutation == "downgrade":
+        (out / "runner-execution-receipt.json").unlink()
+        (out / "test-candidate-index.json").write_text(json.dumps(collect(out / "pytest-exact-head.xml", head)))
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    api, download, run, jobs, artifacts, artifact = _gate_api_fixture(root, out, identity, policy, base, head)
+    if mutation == "wrong-attempt":
+        run["run_attempt"] = 1
+    elif mutation == "wrong-base":
+        run["pull_requests"][0]["base"]["sha"] = "a" * 40
+    elif mutation == "wrong-pin":
+        run["referenced_workflows"][0]["sha"] = "a" * 40
+    elif mutation == "terminal-run":
+        run.update(status="completed", conclusion="success")
+    elif mutation == "upstream-failed":
+        jobs["jobs"][0]["conclusion"] = "failure"
+    elif mutation == "step-skipped":
+        jobs["jobs"][0]["steps"][0]["conclusion"] = "skipped"
+    elif mutation == "job-duplicate":
+        jobs["jobs"].append(copy.deepcopy(jobs["jobs"][0]))
+        jobs["total_count"] = 3
+    elif mutation == "gate-not-live":
+        jobs["jobs"][1].update(status="completed", conclusion="success")
+    elif mutation == "chronology":
+        jobs["jobs"][0]["completed_at"] = "2026-01-01T00:00:03Z"
+    elif mutation == "artifact-foreign":
+        artifact["workflow_run"]["head_repository_id"] = 999
+    elif mutation == "artifact-digest":
+        artifact["digest"] = "sha256:" + "a" * 64
+    elif mutation == "artifact-id-drift":
+        artifact["id"] = 36
+    elif mutation == "artifact-duplicate":
+        artifacts["artifacts"].append(copy.deepcopy(artifact))
+        artifacts["total_count"] = 2
+    elif mutation == "unbundled-change":
+        (out / "pytest-exact-head.log").write_bytes(b"foreign bytes")
+    monkeypatch.setattr(gate, "trusted_runner_api", api)
+    monkeypatch.setattr(gate, "trusted_runner_download", download)
+    if mutation == "none":
+        gate.verify(out, event_path, "develop", root=root)
+    elif mutation == "skipped-control":
+        with pytest.raises(ValueError, match="mixed runner certificate has failed, errored or skipped original controls"):
+            gate.verify(out, event_path, "develop", root=root)
+    else:
+        with pytest.raises(ValueError):
+            gate.verify(out, event_path, "develop", root=root)
+    # Test only trust and index binding; no actual API/run, certificate or write.
+    assert not (root / ".audit").exists()

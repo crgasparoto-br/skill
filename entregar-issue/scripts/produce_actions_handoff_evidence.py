@@ -211,7 +211,8 @@ def stage_draft_code_growth(root: Path, out: Path, source: Path, head: str,
 
 
 def collect_exact_tests(out: Path, head: str, *, root: Path | None = None,
-                        authenticated_runner_context: dict | None = None) -> tuple[dict, dict]:
+                        authenticated_runner_context: dict | None = None,
+                        verify_source=None) -> tuple[dict, dict]:
     facts = read_json(out / "test-execution-facts.json")
     index = read_json(out / "test-candidate-index.json")
     log = out / "pytest-exact-head.log"
@@ -236,7 +237,8 @@ def collect_exact_tests(out: Path, head: str, *, root: Path | None = None,
         if root is None or log.is_symlink() or junit.is_symlink():
             raise ValueError("mixed runner index requires safe sources and material Git checkout")
         fresh = collect_with_runner_execution(junit, head, root=root,
-                                               authenticated_runner_context=authenticated_runner_context)
+                                               authenticated_runner_context=authenticated_runner_context,
+                                               verify_source=verify_source)
     if fresh != index:
         raise ValueError("test candidate index differs from exact-head JUnit")
     eligible = passed_case_ids(fresh)

@@ -10,6 +10,7 @@ import pytest
 from runner_grounding_provenance import (
     compare_archive_to_bundle,
     parse_policy,
+    validate_preterminal_run_identity,
     validate_run_identity,
     verify_artifact_metadata,
 )
@@ -96,3 +97,14 @@ def test_authenticated_archive_requires_exact_extracted_bytes(tmp_path):
         compare_archive_to_bundle(raw, tmp_path)
     with pytest.raises(ValueError, match="digest mismatch"):
         verify_artifact_metadata(artifact, run_id=17, head="d" * 40, raw=raw + b"x")
+
+def test_preterminal_gate_does_not_weaken_terminal_publisher(run, policy):
+    args = {"repository": "example/consumer", "number": 1, "head": "d" * 40,
+            "base": "e" * 40, "run_id": 17, "attempt": 2, "policy": policy}
+    original = validate_run_identity(run, **args)
+    with pytest.raises(ValueError, match="preterminal"):
+        validate_preterminal_run_identity(run, **args)
+    run.update(status="in_progress", conclusion=None)
+    assert validate_preterminal_run_identity(run, **args) == original
+    with pytest.raises(ValueError, match="terminal"):
+        validate_run_identity(run, **args)
