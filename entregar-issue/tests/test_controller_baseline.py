@@ -487,6 +487,31 @@ class FlowScenarioTest(unittest.TestCase):
         self.assertEqual(rows["limit"]["counts"]["resume-without-checkpoint"], 1)
         self.assertEqual(rows["limit"]["counts"]["unknown-event"], 1)
 
+    def test_retry_compares_latest_admitted_input_in_chronological_order(self):
+        flows = self.scenarios()
+        flows["scenarios"] = [{"id": "chronology", "events": [
+            {"kind": "check", "fingerprint": "a"},
+            {"kind": "retry", "fingerprint": "b", "attempt": 1},
+            {"kind": "retry", "fingerprint": "b", "attempt": 2},
+            {"kind": "retry", "fingerprint": "c", "attempt": 4},
+            {"kind": "retry", "fingerprint": "b", "attempt": 3},
+            {"kind": "check", "fingerprint": "d"},
+            {"kind": "plan", "fingerprint": "e"},
+            {"kind": "retry", "fingerprint": "e", "attempt": 1},
+            {"kind": "retry", "fingerprint": "e", "attempt": 2, "new_input": True},
+            {"kind": "check", "fingerprint": "f"},
+            {"kind": "retry", "fingerprint": "f", "attempt": 1},
+        ]}]
+        row = baseline.flow_baseline(flows, identity())["scenarios"][0]
+        self.assertEqual(row["counts"], {
+            "check": 3, "plan": 1, "limit-reached": 1,
+            "retry-with-new-input": 2, "retry-without-new-hypothesis": 4,
+        })
+        self.assertEqual(row["material_steps"], 4)
+        self.assertEqual(row["avoidable_repetition"], 4)
+        self.assertEqual(row["limit_reached"], 1)
+        self.assertEqual(row["unknown_events"], [])
+
     def test_scenarios_from_another_material_are_rejected(self):
         flows = self.scenarios()
         flows["subject_sha"] = "d" * 40
@@ -1015,6 +1040,37 @@ class Round5FailClosedTest(unittest.TestCase):
         scenario = payload["flows"]["scenarios"][0]
         self.assertEqual(scenario["unknown_events"], [2])
         self.assertIn("flow-unknown-event:limit:1", payload["unknowns"])
+        self.assertIn("Eventos desconhecidos", baseline.markdown(payload))
+
+    def test_retry_missing_comparable_input_is_unknown_in_report(self):
+        flows = {"schema_version": 1, "scenarios": [
+            {"id": "missing-retry-input", "events": [
+                {"kind": "check", "fingerprint": "a"},
+                {"kind": "retry"},
+                {"kind": "retry", "fingerprint": "a"},
+                {"kind": "retry", "fingerprint": "a"},
+            ]},
+            {"id": "missing-anchor", "events": [
+                {"kind": "plan", "fingerprint": "a"},
+                {"kind": "check", "fingerprint": ""},
+                {"kind": "retry", "fingerprint": "a"},
+                {"kind": "retry", "new_input": True},
+                {"kind": "retry", "fingerprint": "a"},
+            ]},
+        ]}
+        payload = self.report(flows=flows)
+        rows = {row["id"]: row for row in payload["flows"]["scenarios"]}
+        self.assertEqual(rows["missing-retry-input"]["unknown_events"], [2, 3])
+        self.assertEqual(rows["missing-retry-input"]["counts"], {
+            "check": 1, "unknown-event": 2, "retry-without-new-hypothesis": 1,
+        })
+        self.assertEqual(rows["missing-anchor"]["unknown_events"], [3, 5])
+        self.assertEqual(rows["missing-anchor"]["counts"], {
+            "plan": 1, "check": 1, "unknown-event": 2, "retry-with-new-input": 1,
+        })
+        self.assertIn("flow-unknown-event:missing-retry-input:2", payload["unknowns"])
+        self.assertIn("flow-unknown-event:missing-anchor:2", payload["unknowns"])
+        self.assertEqual(payload["flows"]["provenance"], "fixture")
         self.assertIn("Eventos desconhecidos", baseline.markdown(payload))
 
     def test_trace_events_require_phase_cause_anchor_and_effect(self):

@@ -657,7 +657,7 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
     if not positive_int(limit):
         raise ValueError("flows: retry_limit deve ser inteiro positivo")
     counts: dict[str, int] = {}
-    last: dict[str, str | None] = {}
+    latest_input_fingerprint: str | None = None
     seen: dict[str, int] = {}
     unknown_events: list[int] = []
 
@@ -683,10 +683,20 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError("flows: attempt deve ser inteiro positivo")
             if attempt is not None and attempt > limit:
                 bump("limit-reached")
-            elif event.get("new_input") is True or fingerprint != last.get("check", last.get("plan")):
-                bump("retry-with-new-input")
             else:
-                bump("retry-without-new-hypothesis")
+                if event.get("new_input") is True:
+                    bump("retry-with-new-input")
+                elif not non_empty(fingerprint) or latest_input_fingerprint is None:
+                    # Sem as duas identidades, não inferir hipótese nova nem repetição.
+                    bump("unknown-event")
+                    unknown_events.append(index)
+                elif fingerprint != latest_input_fingerprint:
+                    bump("retry-with-new-input")
+                else:
+                    bump("retry-without-new-hypothesis")
+                # A próxima tentativa compara com a entrada efetivamente tentada,
+                # nunca com um check antigo nem com uma tentativa recusada pelo limite.
+                latest_input_fingerprint = fingerprint if non_empty(fingerprint) else None
         elif kind == "resume":
             bump("recovery-resume" if non_empty(event.get("checkpoint")) else "resume-without-checkpoint")
         elif kind == "reuse":
@@ -697,9 +707,12 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
             bump("limit-reached")
         else:
             bump(kind)
-        if fingerprint is not None:
+        if kind in {"plan", "check"}:
+            # A ordem cronológica prevalece; uma entrada sem identidade invalida
+            # a comparação com identidades mais antigas.
+            latest_input_fingerprint = fingerprint if non_empty(fingerprint) else None
+        if non_empty(fingerprint):
             seen[fingerprint] = seen.get(fingerprint, 0) + 1
-        last[kind] = fingerprint
     repeated = sorted(key for key, count in seen.items() if count > 1)
     return {
         "id": scenario["id"],
