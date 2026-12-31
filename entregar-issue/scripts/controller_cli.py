@@ -212,23 +212,6 @@ def refresh_context(args: argparse.Namespace) -> int:
     if args.pull_request is not None:
         payload["pull_request"] = args.pull_request
 
-    previous_binding = payload.get("artifact_reuse") if isinstance(payload.get("artifact_reuse"), dict) else {}
-    previous_subject = previous_binding.get("expected_subject") if isinstance(previous_binding, dict) else {}
-    if not isinstance(previous_subject, dict):
-        previous_subject = {}
-    payload["artifact_reuse"] = classify_delivery_target(
-        audit_dir=Path(payload["repository_path"]).resolve() / ".audit" / "entregar-issue",
-        repository=payload["repository"],
-        issue_number=int(payload["issue"]),
-        work_item_kind=str(previous_subject.get("work_item_kind") or "issue"),
-        work_item_number=int(previous_subject.get("work_item_number") or payload["issue"]),
-        pull_request=payload.get("pull_request"),
-        base_ref=payload.get("base_ref"),
-        head_ref=payload.get("branch"),
-        repository_path=Path(payload["repository_path"]).resolve(),
-        base_sha=payload.get("identity", {}).get("base_sha"),
-    )
-
     if args.identity_file:
         identity_patch = load(Path(args.identity_file).resolve())
         unknown = set(identity_patch) - IDENTITY_PATCH_FIELDS
@@ -246,6 +229,26 @@ def refresh_context(args: argparse.Namespace) -> int:
         payload["identity"]["observed_at"] = observed_at
         if material_changed:
             payload["identity"]["captured_at"] = identity_patch.get("captured_at") or observed_at
+
+        # Validate the patched identity before using its base to classify evidence.
+        validate_context(payload)
+
+    previous_binding = payload.get("artifact_reuse") if isinstance(payload.get("artifact_reuse"), dict) else {}
+    previous_subject = previous_binding.get("expected_subject") if isinstance(previous_binding, dict) else {}
+    if not isinstance(previous_subject, dict):
+        previous_subject = {}
+    payload["artifact_reuse"] = classify_delivery_target(
+        audit_dir=Path(payload["repository_path"]).resolve() / ".audit" / "entregar-issue",
+        repository=payload["repository"],
+        issue_number=int(payload["issue"]),
+        work_item_kind=str(previous_subject.get("work_item_kind") or "issue"),
+        work_item_number=int(previous_subject.get("work_item_number") or payload["issue"]),
+        pull_request=payload.get("pull_request"),
+        base_ref=payload.get("base_ref"),
+        head_ref=payload.get("branch"),
+        repository_path=Path(payload["repository_path"]).resolve(),
+        base_sha=payload.get("identity", {}).get("base_sha"),
+    )
 
     if args.workflow_inventory_file:
         payload["workflow_inventory"] = load_array_or_key(
