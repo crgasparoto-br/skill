@@ -188,7 +188,7 @@ class MatrixCLI(unittest.TestCase):
                 left.write_text(json.dumps(packet), encoding="utf-8")
                 right.write_text(json.dumps(matrix), encoding="utf-8")
 
-                def recover(repo, pr, issue):
+                def recover(repo, pr, issue, *, official=official):
                     self.assertEqual((repo, pr, issue), (REPOSITORY, 2, 1))
                     return official
 
