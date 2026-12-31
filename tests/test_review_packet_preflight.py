@@ -120,6 +120,98 @@ class MatrixCLI(unittest.TestCase):
                 else:
                     self.assertEqual(report["state"], "ready-for-independent-review")
 
+    def test_technical_origin_binding_at_entry_point(self):
+        origin = {
+            "run_id": 101, "run_attempt": 1, "producer_attempt": 1,
+            "producer_job_id": 102, "verifier_job_id": 103,
+            "artifact_id": PACKET["artifact_id"], "artifact_digest": TECHNICAL_DIGEST,
+        }
+        for case, wanted in (
+            ("legacy-both-absent", None), ("exact-origin", None),
+            ("packet-missing", "technical-evidence-origin-mismatch"),
+            ("packet-only", "technical-evidence-origin-mismatch"),
+            ("packet-null", "technical-evidence-origin-mismatch"),
+            ("different-producer-job", "technical-evidence-origin-mismatch"),
+            ("different-producer-attempt", "technical-evidence-origin-mismatch"),
+            ("different-run", "technical-evidence-origin-mismatch"),
+            ("different-verifier", "technical-evidence-origin-mismatch"),
+            ("different-artifact", "technical-evidence-origin-mismatch"),
+            ("different-digest", "technical-evidence-origin-mismatch"),
+            ("bool-id", "technical-evidence-origin-mismatch"),
+            ("nonpositive-id", "technical-evidence-origin-mismatch"),
+            ("impossible-attempt", "technical-evidence-origin-mismatch"),
+            ("same-job", "technical-evidence-origin-mismatch"),
+            ("extra-field", "technical-evidence-origin-mismatch"),
+            ("both-malformed", "invalid-official-technical-origin"),
+            ("official-malformed", "invalid-official-technical-origin"),
+        ):
+            with self.subTest(case=case), TemporaryDirectory() as directory:
+                packet, matrix, official = deepcopy(PACKET), deepcopy(MATRIX), deepcopy(PACKET)
+                if case != "legacy-both-absent":
+                    packet["technical_evidence_origin"] = deepcopy(origin)
+                    official["technical_evidence_origin"] = deepcopy(origin)
+                if case == "packet-missing":
+                    del packet["technical_evidence_origin"]
+                elif case == "packet-only":
+                    del official["technical_evidence_origin"]
+                elif case == "packet-null":
+                    packet["technical_evidence_origin"] = None
+                elif case == "different-producer-job":
+                    packet["technical_evidence_origin"]["producer_job_id"] = 104
+                elif case == "different-producer-attempt":
+                    packet["technical_evidence_origin"].update(producer_attempt=2, run_attempt=2)
+                elif case == "different-run":
+                    packet["technical_evidence_origin"]["run_id"] = 104
+                elif case == "different-verifier":
+                    packet["technical_evidence_origin"]["verifier_job_id"] = 104
+                elif case == "different-artifact":
+                    packet["technical_evidence_origin"]["artifact_id"] = 6
+                elif case == "different-digest":
+                    packet["technical_evidence_origin"]["artifact_digest"] = NEUTRAL_DIGEST
+                elif case == "bool-id":
+                    packet["technical_evidence_origin"]["run_id"] = True
+                elif case == "nonpositive-id":
+                    packet["technical_evidence_origin"]["producer_job_id"] = 0
+                elif case == "impossible-attempt":
+                    packet["technical_evidence_origin"]["producer_attempt"] = 2
+                elif case == "same-job":
+                    packet["technical_evidence_origin"]["verifier_job_id"] = 102
+                elif case == "extra-field":
+                    packet["technical_evidence_origin"]["extra"] = "arbitrary-locator-detail"
+                elif case == "both-malformed":
+                    packet["technical_evidence_origin"]["artifact_digest"] = "not-a-digest"
+                    official["technical_evidence_origin"]["artifact_digest"] = "not-a-digest"
+                elif case == "official-malformed":
+                    official["technical_evidence_origin"] = None
+
+                left, right = Path(directory) / "packet.json", Path(directory) / "matrix.json"
+                left.write_text(json.dumps(packet), encoding="utf-8")
+                right.write_text(json.dumps(matrix), encoding="utf-8")
+
+                def recover(repo, pr, issue, *, official=official):
+                    self.assertEqual((repo, pr, issue), (REPOSITORY, 2, 1))
+                    return official
+
+                stdout = StringIO()
+                with redirect_stdout(stdout):
+                    status = preflight.main(
+                        ["--repository", REPOSITORY, "--pr", "2", "--issue", "1",
+                         "--packet", str(left), "--matrix", str(right)], recover=recover)
+                report = json.loads(stdout.getvalue())
+                self.assertEqual(report["approval"], "not-issued")
+                self.assertEqual(report["semantic_relevance"], "not-assessed")
+                self.assertEqual(report["context_separation"]["state"], "not-automatically-proven")
+                self.assertNotIn("arbitrary-locator-detail", stdout.getvalue())
+                self.assertNotIn("not-a-digest", stdout.getvalue())
+                self.assertEqual(status, 2 if wanted else 0)
+                if wanted:
+                    self.assertEqual(report["state"], "blocked")
+                    self.assertEqual(report["issues"][0]["code"], wanted)
+                    self.assertEqual(report["issues"][0]["artifact_id"], PACKET["artifact_id"])
+                else:
+                    self.assertEqual(report["state"], "ready-for-independent-review")
+
+
     def test_collection_failure_does_not_echo_arbitrary_error(self):
         report = preflight.collection_failure(RuntimeError("detail not safe to publish"))
         self.assertNotIn("detail not safe to publish", str(report))
