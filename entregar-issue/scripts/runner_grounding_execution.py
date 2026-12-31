@@ -150,20 +150,29 @@ def read_shard(directory: Path, shard: dict, expected_shards: dict,
 
 
 def reconcile_runner_shards(root: Path, directory: Path, receipt: dict, *,
-                            expected_identity: dict, expected_shards: dict, verify_source=None) -> dict[str, dict]:
+                            expected_identity: dict, expected_shards: dict, verify_source=None,
+                            expected_pytest_context=None) -> dict[str, dict]:
     """Reconcile every authorized shard; return unique original case identities.
 
     expected_shards is the trusted execution plan (shard -> runner/version/workspace).
     This function neither establishes provenance of that plan nor changes a
     reviewed decision, a certificate, or a semantic role.
     """
-    if not isinstance(receipt, dict) or set(receipt) != {"schema_version", "identity", "shards"}:
+    keys = {"schema_version", "identity", "shards"}
+    if expected_pytest_context is not None:
+        keys.add("pytest_context")
+    if not isinstance(receipt, dict) or set(receipt) != keys:
         raise ValueError("invalid runner receipt")
     head = verify_identity(receipt, expected_identity)
+    context_sources = set()
+    if expected_pytest_context is not None:
+        from runner_pytest_context import validate_context_manifest
+
+        context_sources = validate_context_manifest(directory, receipt, expected_identity, expected_pytest_context)
     shards = receipt["shards"]
     if not isinstance(shards, list) or not 0 < len(shards) <= 256:
         raise ValueError("missing or oversized shard inventory")
-    seen_shards, seen_sources, observed, checked_files = set(), {"runner-execution-receipt.json"}, {}, set()
+    seen_shards, seen_sources, observed, checked_files = set(), {"runner-execution-receipt.json", *context_sources}, {}, set()
     logical_shards = {}
     total_bytes = 0
     for shard in shards:
@@ -247,9 +256,12 @@ def load_runner_execution(root: Path, directory: Path, head: str,
     """
     required = {"identity", "shards", "receipt_sha256"}
     if (not isinstance(authenticated_context, dict)
-            or set(authenticated_context) not in (required, required | {"pytest_lane"})
+            or set(authenticated_context) not in (required, required | {"pytest_lane"},
+                                                   required | {"pytest_lane", "pytest_context"})
             or authenticated_context.get("pytest_lane", "required") not in {"required", "none"}):
         raise ValueError("runner execution requires an authenticated context")
+    if "pytest_context" in authenticated_context and authenticated_context["pytest_lane"] != "required":
+        raise ValueError("full Pytest context cannot disable the original Pytest lane")
     identity = authenticated_context["identity"]
     plan = authenticated_context["shards"]
     digest = authenticated_context["receipt_sha256"]
@@ -261,7 +273,8 @@ def load_runner_execution(root: Path, directory: Path, head: str,
     raw = read_source(directory, {"path": filename, "sha256": digest}, set())
     receipt = json.loads(raw.decode("utf-8"), object_pairs_hook=_strict_receipt_object)
     inventory = reconcile_runner_shards(root, directory, receipt,
-                                        expected_identity=identity, expected_shards=plan, verify_source=verify_source)
+                                        expected_identity=identity, expected_shards=plan, verify_source=verify_source,
+                                        expected_pytest_context=authenticated_context.get("pytest_context"))
     markers = f"RUNNER_EXECUTION: {identity['run_id']}:{identity['run_attempt']}:{identity['tooling_sha']}\n"
     markers += f"SOURCE_SHA256: {filename} {digest}\n"
     sources = {shard[field]["path"]: shard[field]["sha256"]
