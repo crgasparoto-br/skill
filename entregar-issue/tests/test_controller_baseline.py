@@ -11,6 +11,7 @@ import json
 import subprocess
 import sys
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -743,6 +744,48 @@ class Round4BindingTest(unittest.TestCase):
         (self.root / "junit.xml").write_text(embedded, encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "junit-subject-mismatch"):
             self.report()
+
+    def write_junit_identity_pair(self, key=None, first=None, second=None):
+        document = ET.Element("testsuites")
+        for index, (seconds, override) in enumerate(((0.75, first), (1.25, second)), 1):
+            suite = ET.SubElement(document, "testsuite", {
+                "name": f"suite-{index}", "tests": "1", "failures": "0",
+                "errors": "0", "skipped": "0", "time": str(seconds),
+            })
+            properties = ET.SubElement(suite, "properties")
+            declared = {"skill.subject_sha": SUBJECT, "skill.tree_sha": TREE}
+            if key is not None:
+                declared[key] = override
+            for name, value in declared.items():
+                attributes = {"name": name}
+                if value is not None:
+                    attributes["value"] = value
+                ET.SubElement(properties, "property", attributes)
+            ET.SubElement(properties, "property", {"name": "example.label", "value": str(index)})
+            ET.SubElement(suite, "testcase", {
+                "classname": "tests.test_alpha", "name": f"test_pair_{index}", "time": str(seconds),
+            })
+        ET.ElementTree(document).write(self.root / "junit.xml", encoding="utf-8", xml_declaration=True)
+        return document
+
+    def test_repeated_identical_junit_identity_preserves_two_suite_denominator(self):
+        document = self.write_junit_identity_pair()
+        report = self.report()
+        self.assertEqual(report["identity"]["provenance"], "fixture")
+        self.assertEqual(report["suite"]["cases"], 2)
+        self.assertEqual(report["suite"]["sum_case_seconds"], 2.0)
+        self.assertEqual(report["suite"]["junit_subject_sha"], SUBJECT)
+        self.assertEqual(report["suite"]["junit_tree_sha"], TREE)
+        self.assertEqual(baseline.junit_properties(document)["example.label"], "2")
+
+    def test_conflicting_or_malformed_junit_identity_never_shadows_a_suite(self):
+        for key, expected in (("skill.subject_sha", SUBJECT), ("skill.tree_sha", TREE)):
+            for label, other in (("foreign", "d" * 40), ("malformed", "invalid"), ("missing-value", None)):
+                for order, pair in (("first", (other, expected)), ("last", (expected, other))):
+                    with self.subTest(key=key, label=label, order=order):
+                        self.write_junit_identity_pair(key, *pair)
+                        with self.assertRaisesRegex(ValueError, "junit-subject-mismatch"):
+                            self.report()
 
     def test_github_hosted_requires_subject_inside_junit(self):
         import hashlib
