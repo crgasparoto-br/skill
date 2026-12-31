@@ -85,13 +85,13 @@ def test_native_gate_reconstructs_exact_readonly_opt_in_from_git(proof, monkeypa
     # Keep the existing synthetic remote identity/evidence fixture. Replace
     # only the mocked transport with the actual trusted Git resolver.
     from resolve_trusted_audit_transport import resolve
-    from test_resolve_trusted_audit_transport import commit_file, policy, repository
+    resolver_tests = importlib.import_module("entregar-issue.tests.test_resolve_trusted_audit_transport")
 
     root, evidence, event, _ = proof
-    repo, base = repository(root, policy(
+    repo, base = resolver_tests.repository(root, resolver_tests.policy(
         trusted_anchor="pull_request.base.sha",
         technical_audit_evidence="github-evidence-readonly-v1"))
-    head = commit_file(repo, "feature.txt", "new feature\n")
+    head = resolver_tests.commit_file(repo, "feature.txt", "new feature\n")
 
     def rebind(value):
         if isinstance(value, dict):
