@@ -18,6 +18,7 @@ from action_handoff_selection import check_scoped_artifacts
 from action_handoff_selection import scoped_path as resolve_scoped_path
 from audit_artifact_io import load_json_artifact
 from git_tree_snapshot import material_parent_blob
+from verify_first_audit_escape import verified_git_ledger
 from handoff_postcondition import require_final_phase
 from handoff_rejection_inputs import rejection_cli_args
 
@@ -60,6 +61,31 @@ def verify_material_parent_snapshots(repository: str | None, material: str, chan
         except (OSError, ValueError, subprocess.CalledProcessError) as exc:
             errors.append(f"cannot verify material-parent {relative}: {exc}")
     return absent
+
+
+
+def verified_foreign_global_escape(repository: str | None, material: str, relative: str,
+                                   snapshot: str | None, target_repository: str,
+                                   issue_number: int | None, pull_request_number: int | None) -> bool:
+    """Only an authenticated, fully identified other issue/PR is historical here."""
+    if (not repository or not snapshot or relative != AUDIT_ESCAPE_CLOSURE_REPO_PATH
+            or type(issue_number) is not int or issue_number <= 0
+            or type(pull_request_number) is not int or pull_request_number <= 0):
+        return False
+    try:
+        repo = Path(repository)
+        raw = material_parent_blob(repo, material, relative)
+        if raw is None or raw != Path(snapshot).read_bytes():
+            return False
+        _, ledger = verified_git_ledger(repo, material, raw, relative)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return False
+    subject = ledger["subject"]
+    return (isinstance(ledger.get("escapes"), list)
+            and subject["repository"] == target_repository
+            and subject["issue_number"] != issue_number
+            and type(subject["pull_request_number"]) is int
+            and subject["pull_request_number"] != pull_request_number)
 
 
 def main() -> int:
@@ -298,7 +324,19 @@ def main() -> int:
         item = artifacts.get(key) or {}
         return artifacts_dir / str(item.get("name") or "")
 
-    if args.material_parent_audit_escape_closure or escape_repo_path in absent:
+    # Keep authenticating every supplied parent snapshot. Only a positively
+    # identified foreign global ledger, unchanged and undeclared by this
+    # non-rejection certificate, is outside its current lineage.
+    foreign_escape = (
+        escape_repo_path not in changed and "audit_escape_closure" not in artifacts
+        and not previous_rejection
+        and verified_foreign_global_escape(
+            args.material_parent_repository, args.material_head_sha, escape_repo_path,
+            args.material_parent_audit_escape_closure, args.repository,
+            expected_issue_number, expected_pull_request,
+        )
+    )
+    if not foreign_escape and (args.material_parent_audit_escape_closure or escape_repo_path in absent):
         current_escape = artifact_path("audit_escape_closure")
         if not current_escape.is_file():
             print("BLOCK: result-only child changed audit-escape-closure.json but certificate lacks the published artifact")

@@ -617,3 +617,78 @@ def test_terminal_parent_git_proof_accepts_exact_snapshot(tmp_path):
                   [".audit/entregar-issue/handoff-ready.json", relative],
                   material_parent_inherited=snapshot, material_parent_repository=repo)
     assert result.returncode == 0, result.stdout
+
+@pytest.mark.parametrize("case,expected", [
+    ("unchanged-foreign", ""),
+    ("same-target", "certificate lacks the published artifact"),
+    ("same-issue-other-pr", "certificate lacks the published artifact"),
+    ("other-issue-same-pr", "certificate lacks the published artifact"),
+    ("other-repository", "certificate lacks the published artifact"),
+    ("missing-subject", "certificate lacks the published artifact"),
+    ("malformed-subject", "certificate lacks the published artifact"),
+    ("unknown-pr", "certificate lacks the published artifact"),
+    ("malformed-ledger", "certificate lacks the published artifact"),
+    ("without-repository-proof", "certificate lacks the published artifact"),
+    ("tampered-snapshot", "snapshot bytes differ"),
+    ("changed-without-snapshot", "without material-parent snapshot"),
+    ("changed-without-artifact", "certificate lacks the published artifact"),
+    ("declared-without-artifact", "certificate lacks the published artifact"),
+])
+def test_terminal_guard_distinguishes_unchanged_historical_escape(tmp_path, case, expected):
+    repo = tmp_path / "repo"
+    relative = ".audit/entregar-issue/audit-escape-closure.json"
+    parent = repo / relative
+    parent.parent.mkdir(parents=True)
+    ledger = {"schema_version": 1, "escapes": [_escape("HISTORICAL")],
+              "subject": {"repository": "owner/repo", "issue_number": 5,
+                          "pull_request_number": 21, "material_head_sha": "c" * 40}}
+    if case == "same-target":
+        ledger["subject"].update(issue_number=42, pull_request_number=99)
+    if case == "same-issue-other-pr":
+        ledger["subject"]["issue_number"] = 42
+    if case == "other-issue-same-pr":
+        ledger["subject"]["pull_request_number"] = 99
+    if case == "other-repository":
+        ledger["subject"]["repository"] = "other/repo"
+    if case == "missing-subject":
+        del ledger["subject"]
+    if case == "malformed-subject":
+        ledger["subject"]["material_head_sha"] = "invalid"
+    if case == "unknown-pr":
+        ledger["subject"]["pull_request_number"] = None
+    if case == "malformed-ledger":
+        ledger["escapes"] = {}
+    _write_json(parent, ledger)
+    git = importlib.import_module("entregar-issue.tests.test_codebase_grounding").git
+    git(repo, "init", "-q")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "historical audit")
+    material = git(repo, "rev-parse", "HEAD")
+    snapshot = tmp_path / "material-parent-escape.json"
+    snapshot.write_bytes(parent.read_bytes())
+    cert, artifacts, _ = _fixture(tmp_path, material)
+    payload = json.loads(cert.read_text(encoding="utf-8"))
+    paths = [".audit/entregar-issue/handoff-ready.json"]
+    if case == "tampered-snapshot":
+        snapshot.write_text('{"escapes":[]}', encoding="utf-8")
+    if case.startswith("changed-"):
+        paths.append(relative)
+        payload["certificate_commit_policy"]["allowed_paths"].append(relative)
+    if case == "changed-without-snapshot":
+        snapshot = None
+    if case == "declared-without-artifact":
+        payload["artifacts"]["audit_escape_closure"] = {
+            "name": "audit-escape-closure.json", "sha256": EVIDENCE_SHA,
+        }
+        payload["certificate_commit_policy"]["allowed_paths"].append(relative)
+    _write_json(cert, payload)
+    result = _run(cert, artifacts, material, "d" * 40, material, paths,
+                  material_parent_escape=snapshot,
+                  material_parent_repository=None if case == "without-repository-proof" else repo)
+    if expected:
+        assert result.returncode == 2, result.stdout
+        assert expected in result.stdout, result.stdout
+    else:
+        assert result.returncode == 0, result.stdout
+        assert "READY: terminal handoff published" in result.stdout
+    assert json.loads(parent.read_text(encoding="utf-8")) == ledger
