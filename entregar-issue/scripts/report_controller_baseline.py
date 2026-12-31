@@ -648,6 +648,29 @@ def pytest_invocations(run: str) -> tuple[str, str] | None:
     return None
 
 
+def classify_retry_event(
+    event: dict[str, Any], latest_input_fingerprint: str | None, limit: int,
+) -> tuple[str, str | None]:
+    """Classifica uma tentativa e devolve a entrada admitida para a próxima."""
+    attempt = event.get("attempt")
+    if attempt is not None and (not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1):
+        raise ValueError("flows: attempt deve ser inteiro positivo")
+    if attempt is not None and attempt > limit:
+        # A tentativa recusada pelo orçamento não altera a identidade anterior.
+        return "limit-reached", latest_input_fingerprint
+    fingerprint = event.get("fingerprint")
+    next_fingerprint = fingerprint if non_empty(fingerprint) else None
+    if event.get("new_input") is True:
+        classification = "retry-with-new-input"
+    elif next_fingerprint is None or latest_input_fingerprint is None:
+        classification = "unknown-event"
+    elif next_fingerprint != latest_input_fingerprint:
+        classification = "retry-with-new-input"
+    else:
+        classification = "retry-without-new-hypothesis"
+    return classification, next_fingerprint
+
+
 def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
     """Classifica eventos declarados sem transformar fixture em observação real."""
     events = scenario.get("events")
@@ -657,7 +680,7 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
     if not positive_int(limit):
         raise ValueError("flows: retry_limit deve ser inteiro positivo")
     counts: dict[str, int] = {}
-    last: dict[str, str | None] = {}
+    latest_input_fingerprint: str | None = None
     seen: dict[str, int] = {}
     unknown_events: list[int] = []
 
@@ -678,15 +701,12 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
             if missing:
                 raise ValueError(f"flows: {kind} exige {', '.join(missing)}")
         if kind == "retry":
-            attempt = event.get("attempt")
-            if attempt is not None and (not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1):
-                raise ValueError("flows: attempt deve ser inteiro positivo")
-            if attempt is not None and attempt > limit:
-                bump("limit-reached")
-            elif event.get("new_input") is True or fingerprint != last.get("check", last.get("plan")):
-                bump("retry-with-new-input")
-            else:
-                bump("retry-without-new-hypothesis")
+            classification, latest_input_fingerprint = classify_retry_event(
+                event, latest_input_fingerprint, limit,
+            )
+            bump(classification)
+            if classification == "unknown-event":
+                unknown_events.append(index)
         elif kind == "resume":
             bump("recovery-resume" if non_empty(event.get("checkpoint")) else "resume-without-checkpoint")
         elif kind == "reuse":
@@ -697,9 +717,12 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
             bump("limit-reached")
         else:
             bump(kind)
-        if fingerprint is not None:
+        if kind in {"plan", "check"}:
+            # A ordem cronológica prevalece; uma entrada sem identidade invalida
+            # a comparação com identidades mais antigas.
+            latest_input_fingerprint = fingerprint if non_empty(fingerprint) else None
+        if non_empty(fingerprint):
             seen[fingerprint] = seen.get(fingerprint, 0) + 1
-        last[kind] = fingerprint
     repeated = sorted(key for key, count in seen.items() if count > 1)
     return {
         "id": scenario["id"],
