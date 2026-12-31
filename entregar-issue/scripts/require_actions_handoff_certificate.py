@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.request
 from pathlib import Path
@@ -74,14 +75,73 @@ def verify_partial_completion(evidence: Path, cert: dict, identity: dict, *,
         raise ValueError("certificate claims unsupported partial completion")
 
 
+def mixed_runner_marker(evidence: Path) -> bool:
+    receipt = evidence / "runner-execution-receipt.json"
+    index = evidence / "test-candidate-index.json"
+    return (receipt.exists() or receipt.is_symlink() or
+            ((index.exists() or index.is_symlink()) and
+             load(evidence, index.name).get("schema_version") == 2))
+
+
+def trusted_runner_api(path: str) -> dict:
+    from verify_github_completion import github
+
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if not token or os.environ.get("GITHUB_API_URL") != "https://api.github.com":
+        raise ValueError("runner certificate gate requires trusted GitHub read credential")
+    result = github(path, token)
+    if not isinstance(result, dict):
+        raise ValueError("runner certificate gate received invalid GitHub response")
+    return result
+
+
+def trusted_runner_download(path: str, limit: int) -> bytes:
+    if not os.environ.get("GITHUB_TOKEN") or not path.startswith("/repos/"):
+        raise ValueError("runner certificate gate requires trusted artifact read")
+    # Same read-only GitHub CLI transport as the terminal publisher.
+    result = subprocess.run(["gh", "api", "--hostname", "github.com", "--method", "GET", path],
+                            capture_output=True, check=True, timeout=90,
+                            env={**os.environ, "GH_TOKEN": os.environ["GITHUB_TOKEN"]})
+    if not 0 < len(result.stdout) <= limit:
+        raise ValueError("runner certificate gate artifact exceeds authenticated size bound")
+    return result.stdout
+
+
+def verify_runner_inputs(evidence: Path, event: dict, root: Path | None, base_ref: str) -> None:
+    mixed = mixed_runner_marker(evidence)
+    if root is None:
+        if mixed:
+            raise ValueError("mixed runner certification requires authenticated gate integration")
+        return
+    from prepare_actions_handoff import check_checkout
+    from runner_grounding_provenance import authenticate_current_certificate_gate, protected_runner_policy
+
+    pr = event["pull_request"]
+    repository, number = event["repository"]["full_name"], pr["number"]
+    head, base = pr["head"]["sha"], pr["base"]["sha"]
+    if not SHA.fullmatch(str(base)) or type(number) is not int or number <= 0:
+        raise ValueError("runner certificate gate requires exact PR base identity")
+    check_checkout(root, head)
+    policy = protected_runner_policy(root, base, head)
+    if policy is None:
+        if mixed:
+            raise ValueError("mixed runner certification requires an installed protected runner plan")
+        return
+    if not mixed or base_ref != "develop":
+        raise ValueError("installed runner collection cannot downgrade to a legacy certificate")
+    context, snapshot = authenticate_current_certificate_gate(
+        root, evidence, repository=repository, number=number, head=head, base=base,
+        policy=policy, env=os.environ, api=trusted_runner_api, download=trusted_runner_download)
+    from produce_actions_handoff_evidence import collect_exact_tests
+
+    _, index = collect_exact_tests(evidence, head, root=root,
+                                  authenticated_runner_context=context, verify_source=snapshot.require_regular)
+    if index.get("schema_version") != 2 or any(index["counts"][key] for key in ("failure", "error", "skipped")):
+        raise ValueError("mixed runner certificate has failed, errored or skipped original controls")
+
+
 def verify(evidence: Path, event_path: Path, base_ref: str, *,
-           selection: TrustedSelection | None = None) -> None:
-    runner_receipt = evidence / "runner-execution-receipt.json"
-    runner_index = evidence / "test-candidate-index.json"
-    if runner_receipt.exists() or runner_receipt.is_symlink() or (
-            (runner_index.exists() or runner_index.is_symlink())
-            and load(evidence, runner_index.name).get("schema_version") == 2):
-        raise ValueError("mixed runner certification requires authenticated gate integration")
+           selection: TrustedSelection | None = None, root: Path | None = None) -> None:
     event = json.loads(event_path.read_text(encoding="utf-8"))
     pr = event.get("pull_request") or {}
     head = (pr.get("head") or {}).get("sha")
@@ -89,6 +149,7 @@ def verify(evidence: Path, event_path: Path, base_ref: str, *,
             or (pr.get("head") or {}).get("repo", {}).get("full_name")
             != (event.get("repository") or {}).get("full_name")):
         raise ValueError("event does not identify a same-repository exact-SHA PR")
+    verify_runner_inputs(evidence, event, root, base_ref)
     identity = load(evidence, "handoff-preflight.json").get("identity") or {}
     if (identity.get("material_head_sha") != head
             or identity.get("pull_request_number") != pr.get("number")
@@ -186,10 +247,12 @@ def main() -> int:
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--event", type=Path, required=True)
     parser.add_argument("--base-ref", default="develop")
+    parser.add_argument("--root", type=Path, help="Exact material checkout; trusted reusable gate only")
     args = parser.parse_args()
     try:
-        verify(args.evidence_dir.resolve(), args.event, args.base_ref)
-    except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError) as exc:
+        verify(args.evidence_dir.resolve(), args.event, args.base_ref,
+               root=args.root.resolve() if args.root is not None else None)
+    except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
         print(f"BLOCK: {exc}", file=sys.stderr)
         return 2
     print("CERTIFICATE VERIFIED: candidate prepared; trusted publication and independent audit still required")

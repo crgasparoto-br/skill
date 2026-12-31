@@ -131,10 +131,27 @@ def test_workflow_separates_collecting_and_certifying_without_publish_bypass():
     collecting = jobs["evidence"]
     certifying = jobs["certification"]
     assert certifying["needs"] == "evidence"
+    assert certifying["permissions"] == {"contents": "read", "issues": "read",
+                                         "pull-requests": "read", "actions": "read"}
+    assert "actions" not in collecting.get("permissions", workflow["permissions"])
+    material = next(step for step in certifying["steps"] if step.get("with", {}).get("path") == ".trusted-material")
+    assert material["with"]["persist-credentials"] is False
+    assert material["with"]["fetch-depth"] == 0
+    assert all(".trusted-material" not in step.get("run", "") or
+               "--root .trusted-material" in step["run"] for step in certifying["steps"])
     assert "technical evidence" in collecting["name"].lower()
     assert "certified semantic" in certifying["name"].lower()
-    assert any("upload-artifact@" in step.get("uses", "") for step in collecting["steps"])
-    assert any("download-artifact@" in step.get("uses", "") for step in certifying["steps"])
+    upload = next(step for step in collecting["steps"] if "upload-artifact@" in step.get("uses", ""))
+    assert upload["id"] == "evidence_artifact"
+    assert collecting["outputs"]["artifact_id"] == "${{ steps.evidence_artifact.outputs.artifact-id }}"
+    download = next(step for step in certifying["steps"] if "download-artifact@" in step.get("uses", ""))
+    assert download["with"]["artifact-ids"] == "${{ needs.evidence.outputs.artifact_id }}"
+    assert "name" not in download["with"]
+    preceding = certifying["steps"][certifying["steps"].index(download) - 1]
+    assert preceding["env"]["PREDECESSOR_ARTIFACT_ID"] == "${{ needs.evidence.outputs.artifact_id }}"
+    assert "^[1-9][0-9]*$" in preceding["run"]
+    require = next(step for step in certifying["steps"] if "require_actions_handoff_certificate.py" in step.get("run", ""))
+    assert require["env"]["PREDECESSOR_ARTIFACT_ID"] == "${{ needs.evidence.outputs.artifact_id }}"
     assert any("require_actions_handoff_certificate.py" in step.get("run", "")
                for step in certifying["steps"])
     assert not any("Require full certification" in step.get("name", "")
@@ -386,3 +403,9 @@ def test_scoped_gate_accepts_exact_transport_inventory(issue_scoped_gate):
         prefix + item["path"] for item in meta["artifact_transport"]["parts"])
     put(path, cert)
     gate.verify(evidence, event, "develop", selection=scoped_gate_selection(path))
+
+def test_mixed_gate_keeps_legacy_refusal_without_trusted_checkout(tmp_path):
+    evidence, event = fixture(tmp_path, state="certificate-generated")
+    put(evidence / "runner-execution-receipt.json", {"untrusted": True})
+    with pytest.raises(ValueError, match="authenticated gate integration"):
+        gate.verify(evidence, event, "develop")
