@@ -3,9 +3,8 @@ import hashlib
 import json
 from types import SimpleNamespace
 
-import pytest
-
 import collect_runner_grounding_execution as collector
+import pytest
 import runner_pytest_context as context
 from runner_grounding_execution import reconcile_runner_shards
 from runner_grounding_provenance import context_from_authenticated_receipt, validate_runtime_plan

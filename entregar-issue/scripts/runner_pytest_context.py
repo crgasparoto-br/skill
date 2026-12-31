@@ -140,9 +140,8 @@ class Projection:
         return framed
 
     def omit(self, oid: str, kind: str) -> None:
-        if oid not in self.objects:
-            if self.missing.setdefault(oid, kind) != kind or len(self.missing) > MAX_OBJECTS:
-                raise ValueError("invalid or oversized planned historical omission")
+        if oid not in self.objects and (self.missing.setdefault(oid, kind) != kind or len(self.missing) > MAX_OBJECTS):
+            raise ValueError("invalid or oversized planned historical omission")
 
     def walk_tree(self, oid: str, *, blobs: bool) -> None:
         pending = [oid]
@@ -531,7 +530,7 @@ def verify_tree_projection(value: dict, commit_map: dict, head: str, roots: list
     tree_map = value["tree_edges"]
     if not isinstance(tree_map, dict) or len(tree_map) > MAX_OBJECTS:
         raise ValueError("protected Git projection tree edges are incomplete")
-    included = {oid: "commit" for oid in commit_map}
+    included = dict.fromkeys(commit_map, "commit")
     omitted = {edge["tree"]: "tree" for edge in commit_map.values()}
     pending = [(commit_map[oid]["tree"], oid == head) for oid in dict.fromkeys([head, *roots])]
     visited = set()
@@ -587,8 +586,8 @@ def validate_normalized_event(event_raw: bytes, identity: dict, expected: dict) 
 
 def validate_context_manifest(directory: Path, receipt: dict, identity: dict, expected: dict) -> set[str]:
     """Recheck the same-run, host-exported context; it grants no new case identity."""
-    from runner_grounding_execution import read_source
     from acceptance_publication_provenance import strict_json
+    from runner_grounding_execution import read_source
 
     seen = set()
     descriptor = receipt.get("pytest_context")
