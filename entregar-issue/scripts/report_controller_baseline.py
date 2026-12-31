@@ -477,9 +477,12 @@ def declared_totals(suites: list[ET.Element]) -> tuple[dict[str, int], set[str]]
             if key not in declared:
                 continue
             try:
-                declared[key] += int(value)
+                count = int(value)
             except ValueError as exc:
                 raise ValueError(f"junit: atributo {key} inválido") from exc
+            if count < 0:
+                raise ValueError(f"junit: atributo {key} negativo")
+            declared[key] += count
             present.add(key)
     return declared, present
 

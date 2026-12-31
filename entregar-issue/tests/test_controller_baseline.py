@@ -778,6 +778,32 @@ class Round4BindingTest(unittest.TestCase):
         self.assertEqual(report["suite"]["junit_tree_sha"], TREE)
         self.assertEqual(baseline.junit_properties(document)["example.label"], "2")
 
+    def test_negative_suite_counters_cannot_cancel_other_suites(self):
+        for key, aggregate in (("tests", 2), ("failures", 0), ("errors", 0), ("skipped", 0)):
+            for negative_index in (0, 1):
+                with self.subTest(key=key, negative_index=negative_index):
+                    document = self.write_junit_identity_pair()
+                    suites = document.findall("testsuite")
+                    suites[negative_index].set(key, "-1")
+                    suites[1 - negative_index].set(key, str(aggregate + 1))
+                    ET.ElementTree(document).write(
+                        self.root / "junit.xml", encoding="utf-8", xml_declaration=True,
+                    )
+                    with self.assertRaisesRegex(ValueError, f"junit: atributo {key} negativo"):
+                        self.report()
+
+    def test_nonnegative_suite_counters_preserve_observed_and_declared_counts(self):
+        document = self.write_junit_identity_pair()
+        suites = document.findall("testsuite")
+        suites[0].set("tests", "2")
+        suites[1].set("tests", "2")
+        ET.ElementTree(document).write(self.root / "junit.xml", encoding="utf-8", xml_declaration=True)
+        suite = self.report()["suite"]
+        self.assertEqual(suite["counts"], {"tests": 2, "passed": 2, "failures": 0, "errors": 0, "skipped": 0})
+        self.assertEqual(suite["declared_tests"], 4)
+        self.assertIsNone(suite["subtests_declared"])
+        self.assertEqual(suite["sum_case_seconds"], 2.0)
+
     def test_conflicting_or_malformed_junit_identity_never_shadows_a_suite(self):
         for key, expected in (("skill.subject_sha", SUBJECT), ("skill.tree_sha", TREE)):
             for label, other in (("foreign", "d" * 40), ("malformed", "invalid"), ("missing-value", None)):
