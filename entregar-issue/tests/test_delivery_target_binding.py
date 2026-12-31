@@ -426,3 +426,124 @@ def test_controller_init_context_propagates_exact_base_origin_classification() -
         assert payload['artifact_reuse']['reuse_allowed'] is False
         assert payload['artifact_reuse']['inherited_from_base'] is True
         assert 'artifact-reuse=inherited-base-artifact' in proc.stdout
+
+
+def test_controller_refresh_rebinds_artifact_origin_to_new_base_immediately() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        repo = Path(td)
+        audit, base_sha = _init_repo_with_foreign_audit_on_base(repo)
+        head_sha = _git(repo, 'rev-parse', 'HEAD')
+        _git(repo, 'checkout', '-b', 'base-advanced', base_sha)
+        certificate = json.loads((audit / 'handoff-ready.json').read_text(encoding='utf-8'))
+        certificate['producer_note'] = 'different historical bytes on new base'
+        _write(audit / 'handoff-ready.json', certificate)
+        _git(repo, 'add', '.audit/entregar-issue/handoff-ready.json')
+        _git(repo, 'commit', '-m', 'new base with different historical certificate')
+        advanced_base = _git(repo, 'rev-parse', 'HEAD')
+        _git(repo, 'checkout', 'feature/current-delivery')
+        assert _git(repo, 'rev-parse', 'HEAD') == head_sha
+
+        context = audit / 'controller-context-current.json'
+        identity_file = repo / 'identity-refresh.json'
+        init = subprocess.run([
+            sys.executable, str(CONTROLLER), 'init-context',
+            '--repository', 'owner/repo', '--repository-path', str(repo),
+            '--issue', '201', '--work-item-kind', 'issue', '--work-item-number', '201',
+            '--base-ref', 'develop', '--branch', 'feature/current-delivery',
+            '--pull-request', '202', '--head-sha', head_sha, '--base-sha', base_sha,
+            '--out', str(context),
+        ], check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        assert init.returncode == 0, init.stdout
+        initial = json.loads(context.read_text(encoding='utf-8'))
+        assert initial['artifact_reuse']['status'] == 'inherited-base-artifact'
+        assert initial['artifact_reuse']['base_origin']['base_sha'] == base_sha
+
+        refresh_args = [
+            sys.executable, str(CONTROLLER), 'refresh-context',
+            '--context', str(context), '--identity-file', str(identity_file),
+        ]
+        for revision, target, expected, paths in (
+            (2, advanced_base, 'foreign-target', ['specification-snapshot.json']),
+            (3, base_sha, 'inherited-base-artifact', ['handoff-ready.json', 'specification-snapshot.json']),
+        ):
+            _write(identity_file, {
+                'head_sha': head_sha, 'base_sha': target,
+                'observed_at': f'2026-08-05T12:00:0{revision}Z',
+            })
+            result = subprocess.run(
+                refresh_args, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            assert result.returncode == 0, result.stdout
+            assert f'artifact-reuse={expected}' in result.stdout
+            current = json.loads(context.read_text(encoding='utf-8'))
+            binding = current['artifact_reuse']
+            assert current['identity']['head_sha'] == head_sha
+            assert current['identity']['base_sha'] == target
+            assert current['controller_revision'] == revision
+            assert binding['status'] == expected
+            assert binding['base_origin']['base_sha'] == target
+            assert binding['base_origin']['checked'] is True
+            assert binding['base_origin']['comparison_mode'] == 'git-exact-base-sha'
+            assert sorted(binding['base_origin']['inherited_paths']) == paths
+            assert binding['inherited_from_base'] is (expected == 'inherited-base-artifact')
+            assert binding['reuse_allowed'] is False
+            assert binding['requires_fresh_handoff'] is True
+            assert binding['foreign_target_detected'] is True
+            assert binding['expected_subject'] == initial['artifact_reuse']['expected_subject']
+            assert current['permissions'] == initial['permissions']
+            assert current['workflow_policy'] == initial['workflow_policy']
+            exact = context.read_bytes()
+            repeated = subprocess.run(
+                refresh_args, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            assert repeated.returncode == 0, repeated.stdout
+            assert 'context-unchanged' in repeated.stdout
+            assert context.read_bytes() == exact
+
+        _write(identity_file, {'base_sha': ['not-an-identity']})
+        invalid = subprocess.run(
+            refresh_args, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        assert invalid.returncode == 2, invalid.stdout
+        assert 'identity.base_sha must be a string or null' in invalid.stdout
+        assert context.read_bytes() == exact
+        assert _git(repo, 'rev-parse', 'HEAD') == head_sha
+
+
+def test_controller_refresh_updates_fresh_artifact_origin_without_extra_revision() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        repo = Path(td)
+        context = repo / 'controller-context.json'
+        identity_file = repo / 'identity-refresh.json'
+        init = subprocess.run([
+            sys.executable, str(CONTROLLER), 'init-context',
+            '--repository', 'owner/repo', '--repository-path', str(repo),
+            '--issue', '201', '--base-ref', 'develop', '--branch', 'feature/current-delivery',
+            '--base-sha', 'a' * 40, '--out', str(context),
+        ], check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        assert init.returncode == 0, init.stdout
+        _write(identity_file, {'base_sha': 'b' * 40, 'observed_at': '2026-08-05T12:00:00Z'})
+        refresh_args = [
+            sys.executable, str(CONTROLLER), 'refresh-context',
+            '--context', str(context), '--identity-file', str(identity_file),
+        ]
+        result = subprocess.run(
+            refresh_args, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        assert result.returncode == 0, result.stdout
+        payload = json.loads(context.read_text(encoding='utf-8'))
+        binding = payload['artifact_reuse']
+        assert payload['identity']['base_sha'] == 'b' * 40
+        assert binding['base_origin']['base_sha'] == 'b' * 40
+        assert binding['base_origin']['checked'] is False
+        assert binding['status'] == 'fresh'
+        assert binding['reuse_allowed'] is False
+        assert binding['requires_fresh_handoff'] is True
+        assert payload['controller_revision'] == 2
+        exact = context.read_bytes()
+        repeated = subprocess.run(
+            refresh_args, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        assert repeated.returncode == 0, repeated.stdout
+        assert 'context-unchanged' in repeated.stdout
+        assert context.read_bytes() == exact
