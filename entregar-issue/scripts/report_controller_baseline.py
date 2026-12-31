@@ -456,6 +456,14 @@ def junit_properties(root: ET.Element) -> dict[str, str]:
     for element in root.iter("property"):
         name = element.get("name")
         value = element.get("value")
+        if name in {"skill.subject_sha", "skill.tree_sha"}:
+            # O produtor grava a mesma identidade em cada suíte. Repetições
+            # idênticas são válidas, mas uma propriedade posterior não pode
+            # ocultar uma declaração de outro material ou malformada.
+            if value is None or SHA.fullmatch(value) is None:
+                raise ValueError("junit-subject-mismatch: declaração de identidade inválida no JUnit")
+            if name in values and values[name] != value:
+                raise ValueError("junit-subject-mismatch: declarações de identidade divergentes no JUnit")
         if name and value is not None:
             values[name] = value
     return values
