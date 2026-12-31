@@ -9,7 +9,6 @@ import runner_pytest_context as context
 from runner_grounding_execution import reconcile_runner_shards
 from runner_grounding_provenance import context_from_authenticated_receipt, validate_runtime_plan
 
-
 HEAD = "a" * 40
 BASE = "b" * 40
 PIN = "c" * 40
