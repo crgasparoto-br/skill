@@ -318,6 +318,16 @@ def measure_file(path: Path) -> dict[str, int]:
     return {"bytes": len(raw), "max_line_chars": max((len(line) for line in text.splitlines()), default=0)}
 
 
+def matches_declared_allowance(measured: dict[str, int], allowance: dict[str, Any]) -> bool:
+    # Compare only the declared dimensions, never an unrelated default limit.
+    comparisons = [
+        measured[measurement] == allowance[limit]
+        for limit, measurement in (("max_bytes", "bytes"), ("max_line_chars", "max_line_chars"))
+        if limit in allowance
+    ]
+    return bool(comparisons) and all(comparisons)
+
+
 def context_cost(root: Path, config_path: Path) -> dict[str, Any]:
     config = strict_object(read_bounded(config_path), config_path.as_posix())
     discovery = config.get("discovery")
@@ -339,7 +349,9 @@ def context_cost(root: Path, config_path: Path) -> dict[str, Any]:
                 entries.append({
                     "path": relative, "kind": kind, **measured, "limit": limits,
                     "exception": exception,
-                    "allowance_matches": None if not exception else measured["bytes"] == limits["max_bytes"],
+                    "allowance_matches": (
+                        matches_declared_allowance(measured, config["allowances"][relative]) if exception else None
+                    ),
                     "exceeds_bytes": measured["bytes"] > limits["max_bytes"],
                     "exceeds_line_chars": measured["max_line_chars"] > limits["max_line_chars"],
                     "byte_utilization": round(measured["bytes"] / limits["max_bytes"], 4),
