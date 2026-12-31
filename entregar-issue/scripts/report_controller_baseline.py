@@ -648,6 +648,29 @@ def pytest_invocations(run: str) -> tuple[str, str] | None:
     return None
 
 
+def classify_retry_event(
+    event: dict[str, Any], latest_input_fingerprint: str | None, limit: int,
+) -> tuple[str, str | None]:
+    """Classifica uma tentativa e devolve a entrada admitida para a próxima."""
+    attempt = event.get("attempt")
+    if attempt is not None and (not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1):
+        raise ValueError("flows: attempt deve ser inteiro positivo")
+    if attempt is not None and attempt > limit:
+        # A tentativa recusada pelo orçamento não altera a identidade anterior.
+        return "limit-reached", latest_input_fingerprint
+    fingerprint = event.get("fingerprint")
+    next_fingerprint = fingerprint if non_empty(fingerprint) else None
+    if event.get("new_input") is True:
+        classification = "retry-with-new-input"
+    elif next_fingerprint is None or latest_input_fingerprint is None:
+        classification = "unknown-event"
+    elif next_fingerprint != latest_input_fingerprint:
+        classification = "retry-with-new-input"
+    else:
+        classification = "retry-without-new-hypothesis"
+    return classification, next_fingerprint
+
+
 def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
     """Classifica eventos declarados sem transformar fixture em observação real."""
     events = scenario.get("events")
@@ -678,25 +701,12 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
             if missing:
                 raise ValueError(f"flows: {kind} exige {', '.join(missing)}")
         if kind == "retry":
-            attempt = event.get("attempt")
-            if attempt is not None and (not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1):
-                raise ValueError("flows: attempt deve ser inteiro positivo")
-            if attempt is not None and attempt > limit:
-                bump("limit-reached")
-            else:
-                if event.get("new_input") is True:
-                    bump("retry-with-new-input")
-                elif not non_empty(fingerprint) or latest_input_fingerprint is None:
-                    # Sem as duas identidades, não inferir hipótese nova nem repetição.
-                    bump("unknown-event")
-                    unknown_events.append(index)
-                elif fingerprint != latest_input_fingerprint:
-                    bump("retry-with-new-input")
-                else:
-                    bump("retry-without-new-hypothesis")
-                # A próxima tentativa compara com a entrada efetivamente tentada,
-                # nunca com um check antigo nem com uma tentativa recusada pelo limite.
-                latest_input_fingerprint = fingerprint if non_empty(fingerprint) else None
+            classification, latest_input_fingerprint = classify_retry_event(
+                event, latest_input_fingerprint, limit,
+            )
+            bump(classification)
+            if classification == "unknown-event":
+                unknown_events.append(index)
         elif kind == "resume":
             bump("recovery-resume" if non_empty(event.get("checkpoint")) else "resume-without-checkpoint")
         elif kind == "reuse":
