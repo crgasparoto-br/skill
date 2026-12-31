@@ -18,9 +18,9 @@ from action_handoff_selection import check_scoped_artifacts
 from action_handoff_selection import scoped_path as resolve_scoped_path
 from audit_artifact_io import load_json_artifact
 from git_tree_snapshot import material_parent_blob
-from verify_first_audit_escape import verified_git_ledger
 from handoff_postcondition import require_final_phase
 from handoff_rejection_inputs import rejection_cli_args
+from verify_first_audit_escape import verified_git_ledger
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CERT_REPO_PATH = ".audit/entregar-issue/handoff-ready.json"
