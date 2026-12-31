@@ -16,6 +16,9 @@ MAX_INPUT = 32 * 1024 * 1024
 ARTIFACT_DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 IDENTITY_KEYS = ("identity", "artifact_id", "artifact_digest")
 EVIDENCE_KEYS = ("passed_tests", "sources", "requirements")
+TECHNICAL_ORIGIN = "technical_evidence_origin"
+TECHNICAL_ORIGIN_ID_FIELDS = ("run_id", "run_attempt", "producer_attempt", "producer_job_id",
+                              "verifier_job_id", "artifact_id")
 
 
 def read_object(path: Path) -> dict:
@@ -39,6 +42,45 @@ def outcome(state: str, issues=(), *, audit_notes=()) -> dict:
     }
 
 
+def valid_technical_origin(packet: dict) -> bool:
+    locator = packet.get(TECHNICAL_ORIGIN)
+    if (not isinstance(locator, dict)
+            or set(locator) != {*TECHNICAL_ORIGIN_ID_FIELDS, "artifact_digest"}
+            or not all(type(locator[key]) is int and locator[key] > 0
+                       for key in TECHNICAL_ORIGIN_ID_FIELDS)):
+        return False
+    return (locator["producer_attempt"] <= locator["run_attempt"]
+            and locator["producer_job_id"] != locator["verifier_job_id"]
+            and type(packet.get("artifact_id")) is int
+            and locator["artifact_id"] == packet["artifact_id"]
+            and isinstance(locator["artifact_digest"], str)
+            and ARTIFACT_DIGEST.fullmatch(locator["artifact_digest"]) is not None
+            and locator["artifact_digest"] == packet.get("artifact_digest"))
+
+
+def technical_origin_blocker(packet: dict, official: dict) -> dict | None:
+    # The protected reader binds the seven-field locator. Historical packets
+    # without it remain usable only when the official inventory also lacks it.
+    if TECHNICAL_ORIGIN not in packet and TECHNICAL_ORIGIN not in official:
+        return None
+    artifact = official["artifact_id"]
+    if TECHNICAL_ORIGIN in official and not valid_technical_origin(official):
+        return outcome("blocked", [info(
+            "invalid-official-technical-origin",
+            "Recheck the authenticated technical producer and verifier.",
+            artifact_id=artifact)])
+    # Current collection authenticates an exact run and verifier, and rejects
+    # legacy retries without a protected producer-attempt receipt. Do not grant
+    # authority to a different verifier locator supplied by the packet.
+    if (not valid_technical_origin(packet) or TECHNICAL_ORIGIN not in official
+            or packet[TECHNICAL_ORIGIN] != official[TECHNICAL_ORIGIN]):
+        return outcome("blocked", [info(
+            "technical-evidence-origin-mismatch",
+            "Recover the neutral packet bound to the authenticated technical producer and verifier.",
+            artifact_id=artifact)])
+    return None
+
+
 def inventory_blocker(packet: dict, official: dict) -> dict | None:
     """Compare inventories before considering any evidence matrix."""
     if any(row.get("disposition") != "RAW_INPUT_ONLY_NOT_REVIEW_APPROVAL" for row in (packet, official)):
@@ -58,6 +100,9 @@ def inventory_blocker(packet: dict, official: dict) -> dict | None:
                 identity["issue_sha256"] else "identity-mismatch")
         return outcome("blocked", [info(code, "Refresh the packet for this exact PR and issue.",
                                        fields=differences, artifact_id=artifact)])
+    origin_blocker = technical_origin_blocker(packet, official)
+    if origin_blocker is not None:
+        return origin_blocker
     tests = official.get("passed_tests")
     if not isinstance(tests, list) or not tests or not all(isinstance(x, str) and x for x in tests):
         return outcome("blocked", [info("official-junit-unavailable", "Recover the certified JUnit.",
