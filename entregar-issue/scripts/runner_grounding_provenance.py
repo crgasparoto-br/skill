@@ -49,13 +49,20 @@ def valid_selector(value: object) -> bool:
 def validate_runtime_plan(runtime: object, shards: dict) -> None:
     keys = {"node_image", "package_manager", "package_manager_version",
             "environment", "pytest_selectors", "invocations"}
-    if not isinstance(runtime, dict) or set(runtime) != keys:
+    if not isinstance(runtime, dict) or set(runtime) not in (keys, keys | {"pytest_context"}):
         raise ValueError("invalid protected runner runtime plan")
     validate_runtime_installation(runtime)
     validate_runtime_environment(runtime["environment"])
     selectors = runtime["pytest_selectors"]
     if not isinstance(selectors, list) or any(not valid_selector(value) for value in selectors):
         raise ValueError("invalid protected pytest selectors")
+    if "pytest_context" in runtime:
+        from runner_pytest_context import NODE_VERSION, reserve_environment, validate_plan
+
+        validate_plan(runtime)
+        reserve_environment(runtime["environment"])
+        if any(item["runner"] == "node:test" and item["version"] != NODE_VERSION for item in shards.values()):
+            raise ValueError("native Node shard differs from protected full Pytest runtime version")
     invocations = runtime["invocations"]
     if not isinstance(invocations, dict) or set(invocations) != set(shards):
         raise ValueError("runner invocations must match the exact protected shard inventory")
@@ -298,7 +305,8 @@ def preterminal_gate_environment(env: dict, repository: str, number: int, policy
 
 
 def context_from_authenticated_receipt(policy: dict, identity: dict,
-                                       receipt_bytes: bytes) -> dict:
+                                       receipt_bytes: bytes, *, base: str | None = None,
+                                       issue: int | None = None, base_ref: str | None = None) -> dict:
     """The bytes must be exported by the trusted collector or verified artifact.
 
     This helper is not an authentication transport; a caller that reads
@@ -306,9 +314,15 @@ def context_from_authenticated_receipt(policy: dict, identity: dict,
     """
     if not isinstance(receipt_bytes, bytes) or not 0 < len(receipt_bytes) <= 16 * 1024 * 1024:
         raise ValueError("invalid authenticated runner receipt size")
-    return {"identity": identity, "shards": policy["shards"],
-            "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest(),
-            "pytest_lane": "required" if policy["runtime"]["pytest_selectors"] else "none"}
+    full = "pytest_context" in policy["runtime"]
+    result = {"identity": identity, "shards": policy["shards"],
+              "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest(),
+              "pytest_lane": "required" if full or policy["runtime"]["pytest_selectors"] else "none"}
+    if full:
+        from runner_pytest_context import expected_pytest_context
+
+        result["pytest_context"] = expected_pytest_context(policy, base, issue, base_ref)
+    return result
 
 
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
@@ -389,7 +403,7 @@ def current_gate_artifact(api, download, endpoint: str, run: dict, identity: dic
 
 def authenticate_current_certificate_gate(root: Path, bundle: Path, *, repository: str, number: int,
                                           head: str, base: str, policy: dict, env: dict,
-                                          api, download):
+                                          api, download, issue: int | None = None, base_ref: str | None = None):
     """Authenticate downloaded same-attempt evidence; do not infer run success from this job."""
     run_id, attempt, predecessor_artifact_id = preterminal_gate_environment(env, repository, number, policy)
     snapshot = AuthenticatedRunnerGitSnapshot(api, repository, base, head)
@@ -410,7 +424,8 @@ def authenticate_current_certificate_gate(root: Path, bundle: Path, *, repositor
                               names, identity)
     name = f"handoff-evidence-{number}-{head}"
     receipt = current_gate_artifact(api, download, endpoint, run, identity, name, predecessor_artifact_id, bundle)
-    return context_from_authenticated_receipt(policy, identity, receipt), snapshot
+    return context_from_authenticated_receipt(policy, identity, receipt, base=base,
+                                               issue=issue, base_ref=base_ref), snapshot
 
 
 def _current_session_evidence_job(api, repo, run_id, attempt, job_id, name, head):
@@ -455,4 +470,5 @@ def authenticate_mixed_session_evidence(identity: dict, chosen: dict, artifact: 
     _current_session_evidence_job(api, repo, run_id, attempt, job_id, chosen.get("name"), head)
     verify_artifact_metadata(artifact, run_id=run_id, head=head, raw=raw)
     receipt = compare_archive_to_bundle(raw, directory)
-    return context_from_authenticated_receipt(policy, origin, receipt), snapshot
+    return context_from_authenticated_receipt(policy, origin, receipt, base=base,
+                                               issue=identity.get("issue"), base_ref=identity["base_ref"]), snapshot

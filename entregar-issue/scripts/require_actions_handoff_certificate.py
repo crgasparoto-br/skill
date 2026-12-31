@@ -135,9 +135,16 @@ def verify_runner_inputs(evidence: Path, event: dict, root: Path | None, base_re
         return
     if not mixed or base_ref != "develop":
         raise ValueError("installed runner collection cannot downgrade to a legacy certificate")
+    issue = None
+    if "pytest_context" in policy["runtime"]:
+        from runner_pytest_context import canonical_event_subject
+
+        issue = canonical_event_subject(event, repository=repository, number=number, head=head,
+                                        base=base, base_ref=base_ref)
     context, snapshot = authenticate_current_certificate_gate(
         root, evidence, repository=repository, number=number, head=head, base=base,
-        policy=policy, env=os.environ, api=trusted_runner_api, download=trusted_runner_download)
+        policy=policy, env=os.environ, api=trusted_runner_api, download=trusted_runner_download,
+        issue=issue, base_ref=base_ref)
     from produce_actions_handoff_evidence import collect_exact_tests
 
     _, index = collect_exact_tests(evidence, head, root=root,

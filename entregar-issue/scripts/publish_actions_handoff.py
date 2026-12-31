@@ -484,7 +484,8 @@ def confirm_published_result(repo: str, number: int, head: str, base: str,
 
 def authenticated_runner_publication_context(source: Path, bundle: Path, *, repository: str,
                                              number: int, head: str, base: str, event: dict,
-                                             artifact: dict, producer_path: str) -> dict | None:
+                                             artifact: dict, producer_path: str, live_pr: dict | None = None,
+                                             base_ref: str | None = None) -> dict | None:
     from acceptance_publication_provenance import github_blob
     from git_tree_snapshot import material_parent_blob
     from runner_grounding_provenance import (
@@ -529,7 +530,18 @@ def authenticated_runner_publication_context(source: Path, bundle: Path, *, repo
                          capture_output=True, check=True, timeout=90).stdout
     verify_artifact_metadata(artifact, run_id=run_id, head=head, raw=raw)
     receipt_bytes = compare_archive_to_bundle(raw, bundle)
-    return context_from_authenticated_receipt(policy, identity, receipt_bytes)
+    issue = None
+    if "pytest_context" in policy["runtime"]:
+        from runner_pytest_context import canonical_event_subject
+
+        if not isinstance(live_pr, dict) or live_pr.get("state") != "open":
+            block("protected full Pytest context requires the live authenticated PR")
+        live_event = {"repository": {"full_name": repository}, "number": live_pr.get("number"),
+                      "pull_request": live_pr}
+        issue = canonical_event_subject(live_event, repository=repository, number=number,
+                                        head=head, base=base, base_ref=base_ref)
+    return context_from_authenticated_receipt(policy, identity, receipt_bytes, base=base,
+                                               issue=issue, base_ref=base_ref)
 
 
 def publication_layout(selection: TrustedSelection | None, repo: str, pr: int) -> tuple[str, str]:
@@ -615,7 +627,7 @@ def publish(event_path: Path, *, base_ref: str | None = None,
         branch = pr["head"]["ref"]
         runner_context = authenticated_runner_publication_context(
             source, bundle, repository=repo, number=pr_number, head=head, base=base,
-            event=event, artifact=matching[0], producer_path=producer_path)
+            event=event, artifact=matching[0], producer_path=producer_path, live_pr=pr, base_ref=base_ref)
         validate_certificate(repo, pr_number, head, base, source, bundle, cert, branch, base_ref,
                              authenticated_runner_context=runner_context, selection=selection)
         check_material_ci(repo, head, pr_number, required_checks)
