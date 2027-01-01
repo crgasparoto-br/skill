@@ -79,6 +79,22 @@ O caso declara uma decisão esperada: `PASS`, `BLOCK`, `UNKNOWN` ou `NOT_APPLICA
 
 O resultado também deve coincidir exatamente com `case_id` e `adapter`, respeitar `response_minimum`, declarar `runtime.trust` e não possuir arquivos extras no diretório de replay. O comando `--verify-report` recalcula `content_sha256`, `run_id` e o resumo; exige vínculo interno 1:1 dos registros com inputs de caso e, quando aplicável, resultado, digest presente para PASS/FAIL, outcome observado associado a digest, outcome obrigatório para PASS/FAIL e idêntico ao esperado em PASS, ao menos uma razão por registro e status compatível com o modo. FAIL pode ocorrer com outcome igual ao esperado quando outro controle falha. A consistência declarada não autentica execução, não confronta a árvore atual nem prova completude externa de um relatório inteiramente refeito.
 
+Para verificar a equivalência de um relatório ao **replay canônico integral** da
+raiz fornecida (já verificada e fixada independentemente pelo chamador):
+
+```bash
+python evals/run_evals.py --root . --verify-canonical-fixture-report /tmp/eval-report.json
+```
+
+Esse modo exclusivo valida a consistência interna e reexecuta uma vez os
+fixtures canônicos, com seus pins, sem provider nem escrita. Compara todos os
+casos, inputs, digests, oráculos, resultados e metadados lógicos, ignorando apenas
+`generated_at`. Divergência do relatório, fixture ausente ou pin incorreto retorna `REPORT_INVALID`.
+Equivalência não significa qualidade PASS (um replay canônico pode falhar), nem
+autentica a raiz, execução externa, custódia independente ou comportamento real
+de IA. Para relatórios históricos de outra raiz, `--verify-report` continua
+verificando somente consistência interna; não atribui evidência ao SHA corrente.
+
 ## Relatórios
 
 Cada relatório contém:

@@ -1408,3 +1408,171 @@ def test_malformed_provider_outcome_does_not_abort_other_cases(monkeypatch: pyte
             assert any("response_text" in reason for reason in row["reasons"])
         else:
             assert row["status"] == "NOT_RUN" and row["observed_outcome"] == result["outcome"]
+
+
+def _canonical_report_cli(root: Path, path: Path) -> int:
+    return eval_harness.main(["--root", str(root), "--verify-canonical-fixture-report", str(path)])
+
+
+def test_canonical_fixture_report_replays_once_and_ignores_only_timestamp(
+    tmp_path: Path, capsys: pytest.CaptureFixture, verification_reports: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    report = copy.deepcopy(verification_reports["replay"])
+    report["generated_at"] = "2001-01-01T00:00:00Z"
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    original = path.read_bytes()
+    calls = []
+
+    def record_replay(root, **kwargs):
+        calls.append((root, kwargs))
+        return run_evaluations(root, **kwargs)
+
+    monkeypatch.setattr(eval_harness, "run_evaluations", record_replay)
+    assert _canonical_report_cli(ROOT, path) == 0
+    assert "equivalence verified (not behavioral approval)" in capsys.readouterr().out
+    assert calls == [(ROOT, {"results_dir": ROOT / "evals" / "fixtures" / "results"})]
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("mutation", [
+    "omit_complete_case", "stale_case", "stale_result", "oracle_and_outcome",
+    "reasons", "case_order", "input_order", "release", "json_number",
+    "validate_only", "provider",
+])
+def test_canonical_fixture_report_rejects_rehashed_noncanonical_reports(
+    tmp_path: Path, capsys: pytest.CaptureFixture, verification_reports: dict, mutation: str,
+) -> None:
+    mode = {"validate_only": "validate-only", "provider": "provider"}.get(mutation, "replay")
+    report = copy.deepcopy(verification_reports[mode])
+    first = report["cases"][0]
+    if mutation == "omit_complete_case":
+        omitted = report["cases"].pop(0)["case_id"]
+        report["inputs"] = [entry for entry in report["inputs"] if entry["case_id"] != omitted]
+    elif mutation == "stale_case":
+        report["inputs"][0]["case_sha256"] = "a" * 64
+    elif mutation == "stale_result":
+        report["inputs"][1]["result_sha256"] = "a" * 64
+    elif mutation == "oracle_and_outcome":
+        alternative = "BLOCK" if first["expected_outcome"] != "BLOCK" else "PASS"
+        first.update(expected_outcome=alternative, observed_outcome=alternative)
+    elif mutation == "reasons":
+        first["reasons"] = ["replacement reason"]
+    elif mutation == "case_order":
+        report["cases"].reverse()
+    elif mutation == "input_order":
+        report["inputs"].reverse()
+    elif mutation == "release":
+        report["release_versions"] = ["unrelated-version"]
+    elif mutation == "json_number":
+        report["schema_version"] = 1.0
+    _verify_rehashed_report(tmp_path, capsys, report, None)
+    path = tmp_path / "report.json"
+    assert _canonical_report_cli(ROOT, path) == 1
+    assert "relatório diverge do replay integral dos fixtures canônicos" in capsys.readouterr().err
+
+
+def test_canonical_fixture_report_checks_internal_consistency_before_replay(
+    tmp_path: Path, capsys: pytest.CaptureFixture, verification_reports: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    report = copy.deepcopy(verification_reports["replay"])
+    report["content_sha256"] = "a" * 64
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("internally invalid report must not run a replay")
+
+    monkeypatch.setattr(eval_harness, "run_evaluations", unexpected)
+    assert _canonical_report_cli(ROOT, path) == 1
+    assert "content_sha256 diverge" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("mutation", ["changed", "missing", "directory"])
+def test_canonical_fixture_report_refuses_fixture_drift_or_unavailability(
+    tmp_path: Path, capsys: pytest.CaptureFixture, verification_reports: dict, mutation: str,
+) -> None:
+    root = tmp_path / "root"
+    shutil.copytree(ROOT / "evals", root / "evals")
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(verification_reports["replay"]), encoding="utf-8")
+    target = root / "evals" / "fixtures" / "results" / f"{CASE_ID}.json"
+    if mutation == "changed":
+        target.write_bytes(target.read_bytes() + b" ")
+    else:
+        target.unlink()
+        if mutation == "directory":
+            target.mkdir()
+    assert eval_harness.main(["--root", str(root), "--verify-report", str(path)]) == 0
+    capsys.readouterr()
+    assert _canonical_report_cli(root, path) == 1
+    err = capsys.readouterr().err
+    assert "REPORT_INVALID:" in err
+    assert "fixture" in err or "arquivos regulares" in err
+
+
+def test_matching_canonical_failure_is_equivalence_not_quality_approval(
+    tmp_path: Path, capsys: pytest.CaptureFixture,
+) -> None:
+    root = tmp_path / "root"
+    shutil.copytree(ROOT / "evals", root / "evals")
+    results = root / "evals" / "fixtures" / "results"
+    target = results / f"{CASE_ID}.json"
+    result = fixture_result()
+    result["evidence"] = []
+    raw = json.dumps(result).encode("utf-8")
+    target.write_bytes(raw)
+    manifest_path = results.parent / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["results"][target.name] = eval_harness.sha256_bytes(raw)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    report = run_evaluations(root, results_dir=results)
+    assert report["summary"]["failed"] == 1
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    assert _canonical_report_cli(root, path) == 0
+    assert "equivalence verified (not behavioral approval)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("option", [
+    "--verify-report", "--results-dir", "--provider-command",
+    "--provider-id", "--validate-only", "--report",
+])
+def test_canonical_fixture_verification_rejects_execution_options_before_replay(
+    tmp_path: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch, option: str,
+) -> None:
+    path = tmp_path / "not-read.json"
+    output = tmp_path / "not-written.json"
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("conflicting mode must not run or verify a report")
+
+    monkeypatch.setattr(eval_harness, "run_evaluations", unexpected)
+    monkeypatch.setattr(eval_harness, "verify_report", unexpected)
+    monkeypatch.setattr(eval_harness, "verify_canonical_fixture_report", unexpected)
+    extra = [option]
+    if option != "--validate-only":
+        extra.append("untrusted-command" if option == "--provider-id" else str(output))
+    assert eval_harness.main(["--root", str(ROOT), "--verify-canonical-fixture-report", str(path), *extra]) == 1
+    assert "não admite outros modos" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_legacy_verify_report_keeps_consistency_only_mode_and_precedence(
+    tmp_path: Path, capsys: pytest.CaptureFixture, verification_reports: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(verification_reports["provider"]), encoding="utf-8")
+    output = tmp_path / "not-written.json"
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("legacy verification must not run a replay")
+
+    monkeypatch.setattr(eval_harness, "run_evaluations", unexpected)
+    assert eval_harness.main(["--root", str(ROOT), "--verify-report", str(path),
+        "--validate-only", "--report", str(output), "--provider-id", "untrusted-command"]) == 0
+    assert "Evaluation report verification OK." in capsys.readouterr().out
+    assert not output.exists()
