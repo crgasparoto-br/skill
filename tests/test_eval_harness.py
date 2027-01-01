@@ -447,6 +447,86 @@ def test_replay_rejects_wrong_adapter(tmp_path: Path) -> None:
     assert report["summary"]["not_run"] == total_case_count() - 1
 
 
+def test_replay_evaluates_the_same_bytes_used_for_its_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = fixture_result()
+    result["runtime"].update(provider="synthetic", model="synthetic", trust="provider-untrusted")
+    captured = json.dumps(result).encode("utf-8")
+    target = tmp_path / f"{CASE_ID}.json"
+    target.write_bytes(captured)
+    replacement = b'{"malformed":'
+    read_bytes = Path.read_bytes
+    reads = []
+
+    def replace_after_capture(path: Path) -> bytes:
+        raw = read_bytes(path)
+        if path == target:
+            reads.append(raw)
+            path.write_bytes(replacement)
+        return raw
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", replace_after_capture)
+        report = run_evaluations(ROOT, results_dir=tmp_path)
+    assert reads == [captured]
+    assert target.read_bytes() == replacement
+    record = next(item for item in report["cases"] if item["case_id"] == CASE_ID)
+    assert record["status"] == "NOT_RUN"  # Untrusted result never earns PASS.
+    assert record["observed_outcome"] == result["outcome"]
+    assert next(item["result_sha256"] for item in report["inputs"]
+                if item["case_id"] == CASE_ID and "result_sha256" in item) == eval_harness.sha256_bytes(captured)
+
+    # Replaying the now-stable malformed file preserves INVALID and its actual digest.
+    malformed = run_evaluations(ROOT, results_dir=tmp_path)
+    record = next(item for item in malformed["cases"] if item["case_id"] == CASE_ID)
+    assert record["status"] == "INVALID"
+    assert next(item["result_sha256"] for item in malformed["inputs"]
+                if item["case_id"] == CASE_ID and "result_sha256" in item) == eval_harness.sha256_bytes(replacement)
+    target.unlink()
+    missing = run_evaluations(ROOT, results_dir=tmp_path)
+    assert missing["summary"]["not_run"] == total_case_count()
+    assert all(item["result_sha256"] is None for item in missing["inputs"] if "result_sha256" in item)
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("replace", "hash do fixture diverge do manifesto"),
+    ("remove", "fixture manifest aponta para resultado ausente ou não regular"),
+    ("directory", "fixture manifest aponta para resultado ausente ou não regular"),
+])
+def test_canonical_replay_rejects_fixture_drift_after_manifest_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mutation: str, reason: str
+) -> None:
+    shutil.copytree(ROOT / "evals", tmp_path / "evals")
+    results_dir = tmp_path / "evals" / "fixtures" / "results"
+    target = results_dir / f"{CASE_ID}.json"
+    original = target.read_bytes()
+    read_bytes = Path.read_bytes
+    reads = []
+
+    def mutate_after_manifest_capture(path: Path) -> bytes:
+        raw = read_bytes(path)
+        if path == target:
+            reads.append(raw)
+            if len(reads) == 1:
+                if mutation == "replace":
+                    replacement = json.loads(raw)
+                    replacement["outcome"] = "UNKNOWN"
+                    path.write_text(json.dumps(replacement), encoding="utf-8")
+                else:
+                    path.unlink()
+                    if mutation == "directory":
+                        path.mkdir()
+        return raw
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", mutate_after_manifest_capture)
+        with pytest.raises(eval_harness.HarnessError, match=reason):
+            run_evaluations(tmp_path, results_dir=results_dir)
+    assert reads[0] == original
+    assert len(reads) == (2 if mutation == "replace" else 1)
+
+
 def test_mismatched_outcome_fails(tmp_path: Path) -> None:
     result = fixture_result()
     result["outcome"] = "UNKNOWN"

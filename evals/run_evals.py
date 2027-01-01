@@ -367,11 +367,16 @@ def invoke_provider(command: str, case: dict[str, Any]) -> tuple[dict[str, Any] 
     return result, None, elapsed_ms
 
 
-def load_result(path: Path, schema: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+def load_result(path: Path, schema: dict[str, Any], *, raw: bytes | None = None) -> tuple[dict[str, Any] | None, str | None]:
+    label = f"resultado {path}"
     try:
-        result = load_json(path, f"resultado {path}")
+        result = load_json(path, label) if raw is None else json.loads(raw.decode("utf-8"))
     except HarnessError as exc:
         return None, str(exc)
+    except (ValueError, RecursionError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return None, f"{label} inválido: {exc}"
+    if not isinstance(result, dict):
+        return None, f"{label} deve conter um objeto JSON"
     errors = schema_errors(result, schema)
     if errors:
         return None, f"resultado {path}: " + "; ".join(errors)
@@ -503,7 +508,7 @@ def _validate_report_consistency(report: dict[str, Any], schema: dict[str, Any])
     return errors
 
 
-def validate_fixture_manifest(root: Path, results_dir: Path, expected_result_names: set[str], harness_version: str) -> None:
+def validate_fixture_manifest(root: Path, results_dir: Path, expected_result_names: set[str], harness_version: str) -> dict[str, str]:
     manifest_path = root / "evals" / "fixtures" / "manifest.json"
     manifest = load_json(manifest_path, "evals/fixtures/manifest.json")
     errors = schema_errors(manifest, load_schema(root, "eval-fixture-manifest.schema.json"))
@@ -531,6 +536,7 @@ def validate_fixture_manifest(root: Path, results_dir: Path, expected_result_nam
             raise HarnessError(f"fixture nao pode ser lido: {name}: {exc}") from exc
         if observed_sha != expected_sha:
             raise HarnessError(f"hash do fixture diverge do manifesto: {name}")
+    return dict(manifest["results"])
 
 
 def verify_report(root: Path, report_path: Path) -> list[str]:
@@ -573,8 +579,10 @@ def run_evaluations(
 
     canonical_fixture_dir = (root / "evals" / "fixtures" / "results").resolve()
     allow_fixture = results_dir is not None and results_dir.resolve() == canonical_fixture_dir
-    if allow_fixture:
+    fixture_hashes = (
         validate_fixture_manifest(root, canonical_fixture_dir, expected_result_names, manifest["harness_version"])
+        if allow_fixture else {}
+    )
 
     for _, case in cases:
         inputs.append({"case_id": case["case_id"], "case_sha256": sha256_json(case)})
@@ -594,8 +602,13 @@ def run_evaluations(
                     conteudo = result_path.read_bytes()
                 except OSError as exc:
                     raise HarnessError(f"resultado nao pode ser lido: {result_path.name}: {exc}") from exc
-                result, error = load_result(result_path, result_schema)
-                inputs.append({"case_id": case["case_id"], "result_sha256": sha256_bytes(conteudo)})
+                result_sha = sha256_bytes(conteudo)
+                if allow_fixture and result_sha != fixture_hashes[result_path.name]:
+                    raise HarnessError(f"hash do fixture diverge do manifesto: {result_path.name}")
+                result, error = load_result(result_path, result_schema, raw=conteudo)
+                inputs.append({"case_id": case["case_id"], "result_sha256": result_sha})
+            elif allow_fixture:
+                raise HarnessError(f"fixture manifest aponta para resultado ausente ou não regular: {result_path.name}")
             else:
                 error = f"runtime não produziu resultado: {result_path.name}"
                 inputs.append({"case_id": case["case_id"], "result_sha256": None})
