@@ -1464,9 +1464,8 @@ class Round5FailClosedTest(unittest.TestCase):
                                 property_xml.replace(f'value="{expected}"', 'value="01"'),
                                 property_xml.replace(f'value="{expected}"', 'value="3"'),
                                 property_xml.replace(f'value="{expected}"', 'value="٢"')):
-                with self.subTest(name=name, replacement=replacement):
-                    with self.assertRaisesRegex(ValueError, "junit-run-mismatch"):
-                        report_xml(original.replace(property_xml, replacement))
+                with self.subTest(name=name, replacement=replacement), self.assertRaisesRegex(ValueError, "junit-run-mismatch"):
+                    report_xml(original.replace(property_xml, replacement))
             # The same name outside the suite's own properties is not evidence.
             with self.assertRaisesRegex(ValueError, "junit-run-mismatch"):
                 report_xml(original.replace("</testsuites>", f"<properties>{property_xml}</properties></testsuites>"))
