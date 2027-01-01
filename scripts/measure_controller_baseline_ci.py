@@ -50,13 +50,17 @@ def git(root: Path, *arguments: str) -> str | None:
     return result.stdout.strip()
 
 
-def positive_env(name: str, default: int | None = None) -> int:
+def positive_env(name: str) -> int:
     raw = os.environ.get(name)
-    if raw is None or not raw.isdigit():
-        if default is not None:
-            return default
+    if raw is None or not raw.isascii() or not raw.isdecimal():
         raise SystemExit(f"measure-controller-baseline: {name} ausente ou inválido")
-    return int(raw)
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise SystemExit(f"measure-controller-baseline: {name} ausente ou inválido") from exc
+    if value <= 0:
+        raise SystemExit(f"measure-controller-baseline: {name} ausente ou inválido")
+    return value
 
 
 def in_actions() -> bool:
@@ -147,7 +151,7 @@ def identity(root: Path, wall: float) -> dict:
         workflow = {
             "name": os.environ.get("GITHUB_WORKFLOW") or "UNKNOWN",
             "run_id": positive_env("GITHUB_RUN_ID"),
-            "attempt": positive_env("GITHUB_RUN_ATTEMPT", 1),
+            "attempt": positive_env("GITHUB_RUN_ATTEMPT"),
             "job": os.environ.get("GITHUB_JOB") or "UNKNOWN",
         }
     return {
@@ -198,6 +202,9 @@ def main() -> int:
     parser.add_argument("--root", default=".", help="raiz do repositório material")
     args = parser.parse_args()
     root = Path(args.root).resolve()
+    if in_actions():
+        positive_env("GITHUB_RUN_ID")
+        positive_env("GITHUB_RUN_ATTEMPT")
     exit_code, wall, output = run_suite(root)
     data = identity(root, wall)
     embed_subject(root / "junit.xml", data["subject_sha"], data["tree_sha"])

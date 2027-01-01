@@ -14,10 +14,12 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
+import record_baseline_artifact as recorder  # noqa: E402 - caminho da skill fora do pacote raiz
 import report_controller_baseline as baseline  # noqa: E402 - caminho da skill fora do pacote raiz
 
 SUBJECT = "a" * 40
@@ -1344,3 +1346,128 @@ class Round5FailClosedTest(unittest.TestCase):
         })
         with self.assertRaisesRegex(ValueError, "run/attempt diverge"):
             self.report(value, facts=facts, artifact=record)
+
+    def test_hosted_run_and_attempt_are_explicit_positive_integer_bindings(self):
+        self.junit_with_subject()
+        digest = baseline.sha256((self.root / "junit.xml").read_bytes())
+        value = identity(
+            environment={"runner": "github-hosted", "os": "linux-x86_64", "python": "3.12.3"},
+            workflow={"run_id": 1, "attempt": 2},
+            artifact={"id": 9, "digest": "sha256:" + "1" * 64},
+        )
+        facts_value = {
+            "run_id": 1, "attempt": 2, "subject_sha": SUBJECT,
+            "junit_sha256": digest.removeprefix("sha256:"), "exit_code": 0,
+        }
+        artifact_value = {
+            "schema_version": 1, "run_id": 1, "attempt": 2, "head_sha": SUBJECT,
+            "artifact": value["artifact"], "files": {"junit.xml": digest},
+        }
+        facts_path = Path(self.directory.name) / "facts-attempt.json"
+        artifact_path = Path(self.directory.name) / "artifact-attempt.json"
+        facts = write_json(facts_path, facts_value)
+        artifact = write_json(artifact_path, artifact_value)
+        self.assertEqual(self.report(value, facts=facts, artifact=artifact)["binding"]["artifact"]["status"], "verified")
+
+        for field, replacement in (
+            ("run_id", None), ("run_id", True), ("run_id", 1.0),
+            ("run_id", 0), ("run_id", 3), ("attempt", None),
+            ("attempt", True), ("attempt", 2.0), ("attempt", 0), ("attempt", 1),
+        ):
+            with self.subTest(field=field, replacement=replacement, source="facts"):
+                mutated = write_json(facts_path, {**facts_value, field: replacement})
+                with self.assertRaisesRegex(ValueError, f"facts-identity-mismatch:.*{field}"):
+                    self.report(value, facts=mutated, artifact=artifact)
+            write_json(facts_path, facts_value)
+            with self.subTest(field=field, replacement=replacement, source="artifact"):
+                mutated = write_json(artifact_path, {**artifact_value, field: replacement})
+                with self.assertRaisesRegex(ValueError, "artifact-record:.*(attempt|run_id)"):
+                    self.report(value, facts=facts, artifact=mutated)
+            write_json(artifact_path, artifact_value)
+        for field in ("run_id", "attempt"):
+            with self.subTest(field=field, source="missing facts"):
+                mutated = dict(facts_value)
+                del mutated[field]
+                with self.assertRaisesRegex(ValueError, f"facts-identity-mismatch:.*{field}"):
+                    self.report(value, facts=write_json(facts_path, mutated), artifact=artifact)
+            write_json(facts_path, facts_value)
+            with self.subTest(field=field, source="missing artifact"):
+                mutated = dict(artifact_value)
+                del mutated[field]
+                with self.assertRaisesRegex(ValueError, "artifact-record:.*(attempt|run_id)"):
+                    self.report(value, facts=facts, artifact=write_json(artifact_path, mutated))
+            write_json(artifact_path, artifact_value)
+
+        # Explicit historical attempt 1 is still valid. Its absent/Boolean alias
+        # formerly passed the artifact's default-to-one and equality paths.
+        value["workflow"]["attempt"] = 1
+        facts_value["attempt"] = 1
+        artifact_value["attempt"] = 1
+        write_json(facts_path, facts_value)
+        write_json(artifact_path, artifact_value)
+        self.assertEqual(self.report(value, facts=facts, artifact=artifact)["binding"]["artifact"]["status"], "verified")
+        for mutation in ({k: v for k, v in artifact_value.items() if k != "attempt"},
+                         {**artifact_value, "attempt": True}):
+            with self.assertRaisesRegex(ValueError, "artifact-record:.*attempt"):
+                self.report(value, facts=facts, artifact=write_json(artifact_path, mutation))
+
+
+class BaselineArtifactRecorderTest(unittest.TestCase):
+    def test_recorder_refuses_unbound_run_attempt_before_either_write(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            identity_path = root / "baseline-identity.json"
+            output = root / "artifact-record.json"
+            for name in recorder.FILES:
+                (root / name).write_text("fixture", encoding="utf-8")
+            original_identity = identity(workflow={"run_id": 1, "attempt": 2})
+            original_run = {"id": 1, "run_attempt": 2, "head_sha": SUBJECT}
+            artifact = {"id": 9, "name": "controller-baseline-fixture",
+                        "digest": "sha256:" + "1" * 64, "expired": False}
+            argv = ["record_baseline_artifact.py", "--run", "1", "--dir", str(root), "--output", str(output)]
+            cases = (
+                ("api", "id", None), ("api", "id", True), ("api", "id", 1.0),
+                ("api", "id", 0), ("api", "id", 7), ("api", "run_attempt", None),
+                ("api", "run_attempt", True), ("api", "run_attempt", 2.0),
+                ("api", "run_attempt", 0), ("api", "run_attempt", 1),
+                ("workflow", "run_id", None), ("workflow", "run_id", True),
+                ("workflow", "run_id", 1.0), ("workflow", "run_id", 7),
+                ("workflow", "attempt", None), ("workflow", "attempt", True),
+                ("workflow", "attempt", 2.0), ("workflow", "attempt", 0),
+                ("workflow", "attempt", 1),
+            )
+            # None and missing are separate controls.
+            for source, field, replacement in (*cases, ("api", "run_attempt", "missing"),
+                                                ("workflow", "attempt", "missing"), ("workflow", "run_id", "missing")):
+                with self.subTest(source=source, field=field, replacement=replacement):
+                    run = dict(original_run)
+                    value = {**original_identity, "workflow": dict(original_identity["workflow"])}
+                    target = run if source == "api" else value["workflow"]
+                    if replacement == "missing":
+                        del target[field]
+                    else:
+                        target[field] = replacement
+                    write_json(identity_path, value)
+                    output.write_text("previous record", encoding="utf-8")
+                    before = identity_path.read_bytes(), output.read_bytes()
+                    with (
+                        patch.object(recorder, "gh_api", side_effect=[run, {"artifacts": [artifact]}]),
+                        patch.object(sys, "argv", argv),
+                        self.assertRaisesRegex(SystemExit, "record-baseline-artifact:.*(run|ID)"),
+                    ):
+                        recorder.main()
+                    self.assertEqual((identity_path.read_bytes(), output.read_bytes()), before)
+            write_json(identity_path, original_identity)
+            output.write_text("previous record", encoding="utf-8")
+            before = identity_path.read_bytes(), output.read_bytes()
+            with patch.object(recorder, "gh_api") as api, patch.object(sys, "argv", [*argv[:2], "0", *argv[3:]]):
+                with self.assertRaisesRegex(SystemExit, "run solicitado"):
+                    recorder.main()
+                api.assert_not_called()
+            self.assertEqual((identity_path.read_bytes(), output.read_bytes()), before)
+            with patch.object(recorder, "gh_api", side_effect=[original_run, {"artifacts": [artifact]}]), \
+                    patch.object(sys, "argv", argv):
+                self.assertEqual(recorder.main(), 0)
+            result = json.loads(output.read_bytes())
+            self.assertEqual((result["run_id"], result["attempt"]), (1, 2))
+            self.assertEqual(json.loads(identity_path.read_bytes())["artifact"], {"id": 9, "digest": artifact["digest"]})
