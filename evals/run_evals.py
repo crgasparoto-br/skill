@@ -547,6 +547,25 @@ def verify_report(root: Path, report_path: Path) -> list[str]:
     return _validate_report_consistency(report, load_schema(root, "eval-report.schema.json"))
 
 
+def verify_canonical_fixture_report(root: Path, report_path: Path) -> list[str]:
+    """Verify equivalence to the complete deterministic replay of the supplied root."""
+    try:
+        report = load_json(report_path, f"relatório {report_path}")
+    except HarnessError as exc:
+        return [str(exc)]
+    errors = _validate_report_consistency(report, load_schema(root, "eval-report.schema.json"))
+    if errors:
+        return errors
+    expected = run_evaluations(root, results_dir=root / "evals" / "fixtures" / "results")
+    # Canonical serialization distinguishes JSON booleans, integers and floats.
+    # Only generated_at is observational, not part of the logical report.
+    report.pop("generated_at")
+    expected.pop("generated_at")
+    if canonical_json(report) != canonical_json(expected):
+        return ["relatório diverge do replay integral dos fixtures canônicos da raiz informada"]
+    return []
+
+
 def run_evaluations(
     root: Path,
     *,
@@ -666,17 +685,53 @@ def _resolve_root(value: str | None) -> Path:
     return resolvida
 
 
+def _validate_canonical_verification_options(args: argparse.Namespace) -> None:
+    if args.verify_canonical_fixture_report is not None and any((
+        args.verify_report is not None,
+        args.results_dir is not None,
+        args.provider_command is not None,
+        args.provider_id is not None,
+        args.validate_only,
+        args.report is not None,
+    )):
+        raise HarnessError("--verify-canonical-fixture-report não admite outros modos ou opções de execução")
+
+
+def _report_verification(root: Path, args: argparse.Namespace) -> int | None:
+    canonical = args.verify_canonical_fixture_report is not None
+    path = args.verify_canonical_fixture_report if canonical else args.verify_report
+    if path is None:
+        return None
+    report_path = path if path.is_absolute() else root / path
+    verifier = verify_canonical_fixture_report if canonical else verify_report
+    try:
+        errors = verifier(root, report_path)
+    except (HarnessError, OSError, RuntimeError, ValueError, RecursionError) as exc:
+        print(f"REPORT_INVALID: {exc}", file=sys.stderr)
+        return 1
+    if errors:
+        print("REPORT_INVALID: " + "; ".join(errors), file=sys.stderr)
+        return 1
+    if canonical:
+        print("Canonical fixture replay equivalence verified (not behavioral approval).")
+    else:
+        print("Evaluation report verification OK.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = Parser(description=__doc__)
     parser.add_argument("--root", default=None)
     parser.add_argument("--results-dir", type=Path)
     parser.add_argument("--provider-command")
-    parser.add_argument("--provider-id", default="untrusted-command")
+    parser.add_argument("--provider-id")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--verify-report", type=Path)
+    parser.add_argument("--verify-canonical-fixture-report", type=Path)
     parser.add_argument("--validate-only", action="store_true")
     try:
         args = parser.parse_args(argv)
+        _validate_canonical_verification_options(args)
         root = _resolve_root(args.root)
         if args.results_dir is not None and not args.results_dir.is_dir():
             raise HarnessError("--results-dir precisa apontar para um diretorio")
@@ -684,25 +739,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"EVAL_HARNESS_ERROR: {exc}", file=sys.stderr)
         return 1
 
-    if args.verify_report:
-        report_path = args.verify_report if args.verify_report.is_absolute() else root / args.verify_report
-        try:
-            errors = verify_report(root, report_path)
-        except (HarnessError, OSError, RuntimeError, ValueError, RecursionError) as exc:
-            print(f"REPORT_INVALID: {exc}", file=sys.stderr)
-            return 1
-        if errors:
-            print("REPORT_INVALID: " + "; ".join(errors), file=sys.stderr)
-            return 1
-        print("Evaluation report verification OK.")
-        return 0
+    verification = _report_verification(root, args)
+    if verification is not None:
+        return verification
 
     try:
         report = run_evaluations(
             root,
             results_dir=(root / args.results_dir if args.results_dir and not args.results_dir.is_absolute() else args.results_dir),
             provider_command=args.provider_command,
-            provider_id=args.provider_id,
+            provider_id=args.provider_id if args.provider_id is not None else "untrusted-command",
             validate_only=args.validate_only,
         )
     except (HarnessError, OSError, RuntimeError, ValueError, RecursionError) as exc:
