@@ -604,12 +604,13 @@ def validate_facts(facts: dict[str, Any], identity: dict[str, Any], junit_digest
     if facts.get("command") not in {None, identity["command"]}:
         raise ValueError("facts-identity-mismatch: comando difere da identidade")
     workflow = identity.get("workflow") or {}
+    hosted = identity["environment"]["runner"] == "github-hosted"
     for key in ("run_id", "attempt"):
+        if hosted and not positive_int(facts.get(key)):
+            raise ValueError(f"facts-identity-mismatch: execução GitHub-hosted exige {key} inteiro positivo no recibo")
         if facts.get(key) is not None and facts[key] != workflow.get(key):
             raise ValueError(f"facts-identity-mismatch: {key} difere do workflow declarado")
-    if identity["environment"]["runner"] == "github-hosted" and facts.get("run_id") is None:
-        raise ValueError("facts-identity-mismatch: execução GitHub-hosted exige run_id no recibo")
-    if identity["environment"]["runner"] == "github-hosted":
+    if hosted:
         # O recibo remoto não pode ser um esqueleto: sem o SHA medido, o digest do JUnit e o
         # código de saída observado, o run/attempt sozinho não amarra a execução ao material.
         for key in ("subject_sha", "junit_sha256", "exit_code"):
@@ -1329,10 +1330,12 @@ def artifact_record(record: dict[str, Any] | None, identity: dict[str, Any], jun
     validate_artifact(artifact)
     if record is None:
         raise ValueError("artifact-record: identidade com artefato exige registro da API")
-    if record.get("schema_version") != 1 or not positive_int(record.get("run_id")):
-        raise ValueError("artifact-record: schema_version 1 e run_id são obrigatórios")
+    if record.get("schema_version") != 1 or not positive_int(record.get("run_id")) or not positive_int(record.get("attempt")):
+        raise ValueError("artifact-record: schema_version 1, run_id e attempt inteiros positivos são obrigatórios")
     workflow = identity.get("workflow") or {}
-    if record["run_id"] != workflow.get("run_id") or record.get("attempt", 1) != workflow.get("attempt", 1):
+    if not positive_int(workflow.get("run_id")) or not positive_int(workflow.get("attempt")):
+        raise ValueError("artifact-record: workflow exige run_id e attempt inteiros positivos")
+    if record["run_id"] != workflow["run_id"] or record["attempt"] != workflow["attempt"]:
         raise ValueError("artifact-record: run/attempt diverge do workflow declarado")
     if record.get("head_sha") != identity["subject_sha"]:
         raise ValueError("artifact-record: head_sha diverge do material medido")
