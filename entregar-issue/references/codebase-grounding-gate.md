@@ -221,3 +221,4 @@ Sem esta cadeia, nenhuma evidência mista e admitida; `main` e a certificacao
 legada continuam recusando esse formato. O codigo nao instala politica,
 homologa consumidor nem substitui a revisao independente.
 
+[RED-GREEN](implementation-workflow.md)

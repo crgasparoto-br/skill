@@ -134,3 +134,42 @@ Nenhum requisito segue ao gate final com superficie material conhecida sem contr
 4. Fechar por requisito e por obrigacao com prova positiva, negativa por `risk_surfaces`, casos irmaos e regressao em `requirement-attack-matrix.json`, conforme `references/requirement-closure-gate.md`. `obligation_control_map` e `test_coverage_contract` completos; para requisito estrutural executar `references/structural-invariant-gate.md`, efeito correto nao substitui forma exigida.
 5. Referencia posterior: `REF-LIVE-001`; destino temporal: `TEMP-PERIOD-001`/`TEMP-DEST-001` conforme aplicabilidade. Reporting retido: `coverage_contract.retained_tiers`, controle proprio por tier no entrypoint real e probe de borda/timezone, conforme `references/temporal-consistency-gate.md`.
 6. Quando `produced_diff` estabilizar, executar uma reconciliacao pos-diff das superficies conforme `references/implementation-workflow.md`, incluindo `scripts/map_runtime_consumers.py`, `coverage.complete=false` implica `UNKNOWN`. Nova superficie reabre o mesmo work item sem recalcular o plano inteiro.
+
+### Proposta RED–GREEN (politica v1 prospectiva, nao vigente)
+
+Preparo do GROUND-TEST-001, sem novo gate ou autoridade. Schemas v1/v2,
+validadores, publicador, criterios e historico permanecem inalterados.
+Um campo, versao ou comentario do candidato nao ativa a proposta.
+Ativacao futura exige contrato versionado na base confiavel, independente
+do HEAD, compatibilidade e revisao dos pontos existentes de preparo,
+binder, certificacao, publicacao e auditoria. Sem isso vale o contrato
+anterior; campos/versoes desconhecidos continuam recusados.
+
+Para comportamento novo/corrigido ou controle normativo materialmente
+alterado que exija discriminacao reproduzivel, inventariar e reutilizar
+ou estender oraculos existentes. Registrar por controle requisito/risco,
+cenario, nivel, entrypoint, oraculo e disposicao fundamentada. Edicao
+sem impacto nao exige novo teste. Distinguir falha de instrucao,
+contrato, comportamento e operacao real; fixture nao prova operacao real.
+
+Prova futura: baseline anterior ou mutante incorreto plausivel isolado,
+candidato e fonte identificados por SHA/digest, ambiente e entradas
+comparaveis; mesmo caso, comando e oraculo discriminante. Registrar
+origem, RED esperado/observado e razao causal. Setup, sintaxe, dependencia,
+caso nao coletado, troca/enfraquecimento de oraculo ou ambiente
+incompativel nao provam RED. Nunca publicar mutante em branch protegida.
+
+GREEN aponta a prova original autenticada do material exato exigida
+pelo binder, sem duplicar JUnit, IDs ou aliases; preservar papeis
+distintos, ancoras, regressao e controles historicos. Revalidar no
+material final apos refatoracao relevante, sem transferir prova stale.
+RED inviavel: registrar motivo, risco e alternativa verificavel
+(mutacao isolada, adversarial ou estatica conclusiva se pertinente).
+Nao aplicavel exige fonte/justificativa; prova material ausente e
+UNKNOWN/blocked, nunca aprovada. Alternativa nao dispensa GREEN aplicavel.
+
+Controles recusariam identidade/oraculo divergente, RED por setup,
+GREEN ausente/skip/falha/stale, alternativa sem prova ou disposicao
+aplicavel ausente. Juizo semantico continua independente. Piloto e
+extensao da pre-validacao existente sao posteriores; sem retrocertificar
+snapshots ou condicionar a politica ao fechamento do piloto.
