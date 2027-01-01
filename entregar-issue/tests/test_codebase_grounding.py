@@ -306,6 +306,19 @@ def test_legacy_v1_is_explicitly_rejected_for_test_diff(candidate):
     assert "legacy v1 accepted only without test changes" in result.stdout
 
 
+@pytest.mark.parametrize("claim", ["schema-v3", "red-green-field"])
+def test_prospective_effectiveness_policy_cannot_be_activated_by_candidate(candidate, claim):
+    def change(report):
+        if claim == "schema-v3":
+            report["schema_version"] = 3
+        else:
+            report["test_decisions"][0]["red_green"] = {"status": "passed"}
+    result = run(candidate, mutated(candidate, change))
+    assert result.returncode == 2, result.stdout
+    assert "schema violation" in result.stdout
+    assert "READY:" not in result.stdout
+
+
 def test_distinct_oracle_is_not_rejected_by_nominal_similarity(candidate):
     def change(report):
         record = report["test_decisions"][0]
