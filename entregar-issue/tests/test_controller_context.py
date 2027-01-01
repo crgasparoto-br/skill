@@ -297,6 +297,114 @@ class ControllerContextTests(unittest.TestCase):
             self.assertEqual(observed["identity"]["captured_at"], initial["identity"]["captured_at"])
             self.assertEqual(observed["identity"]["observed_at"], "2026-08-05T12:00:00Z")
 
+    def test_refresh_discards_only_unsupplied_dependent_identity(self):
+        head, base, preview = "a" * 40, "b" * 40, "c" * 40
+        next_head, next_base, next_preview = "d" * 40, "e" * 40, "f" * 40
+        observed_at = "2026-08-05T12:00:00Z"
+        cases = (
+            ("head-only", [], {"head_sha": next_head}, (next_head, base, None)),
+            ("base-only", [], {"base_sha": next_base}, (head, next_base, None)),
+            ("unknown-head", [], {"head_sha": None}, (None, base, None)),
+            ("unknown-base", [], {"base_sha": None}, (head, None, None)),
+            ("branch-only", ["--branch", "issue-4"], None, (None, base, None)),
+            ("pr-only", ["--pull-request", "11"], None, (None, base, None)),
+            ("base-ref-only", ["--base-ref", "develop"], None, (head, None, None)),
+            ("branch-with-head", ["--branch", "issue-4"], {"head_sha": next_head},
+             (next_head, base, None)),
+            ("explicit-tuple", ["--branch", "issue-4", "--base-ref", "develop", "--pull-request", "11"],
+             {"head_sha": next_head, "base_sha": next_base, "merge_preview_sha": next_preview},
+             (next_head, next_base, next_preview)),
+            ("same-target", ["--branch", "issue-3", "--base-ref", "main", "--pull-request", "10"],
+             None, (head, base, preview)),
+        )
+        for name, target_args, patch, expected in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as raw_temp:
+                temp = Path(raw_temp)
+                out = temp / "controller-context.json"
+                subprocess.run([
+                    sys.executable, str(CLI), "init-context",
+                    "--repository", "owner/repo", "--repository-path", str(temp),
+                    "--issue", "3", "--base-ref", "main", "--branch", "issue-3",
+                    "--pull-request", "10", "--head-sha", head, "--base-sha", base,
+                    "--merge-preview-sha", preview, "--out", str(out),
+                ], check=True)
+                before_bytes = out.read_bytes()
+                before = json.loads(before_bytes)
+                command = [sys.executable, str(CLI), "refresh-context", "--context", str(out), *target_args]
+                if patch is not None:
+                    identity_file = temp / "identity.json"
+                    identity_file.write_text(json.dumps({**patch, "observed_at": observed_at}))
+                    command.extend(["--identity-file", str(identity_file)])
+                subprocess.run(command, check=True, capture_output=True, text=True)
+                actual = json.loads(out.read_text())
+                identity = actual["identity"]
+                self.assertEqual(tuple(identity[key] for key in (
+                    "head_sha", "base_sha", "merge_preview_sha"
+                )), expected)
+                if name == "same-target":
+                    self.assertEqual(out.read_bytes(), before_bytes)
+                else:
+                    self.assertEqual(actual["controller_revision"], before["controller_revision"] + 1)
+                if patch is None:
+                    self.assertEqual(identity["captured_at"], before["identity"]["captured_at"])
+                    self.assertEqual(identity["observed_at"], before["identity"]["observed_at"])
+                else:
+                    self.assertEqual(identity["captured_at"], observed_at)
+                    self.assertEqual(identity["observed_at"], observed_at)
+                reuse = actual["artifact_reuse"]
+                self.assertEqual(reuse["base_origin"]["base_sha"], expected[1])
+                self.assertEqual(reuse["expected_subject"]["base_ref"], actual["base_ref"])
+                self.assertEqual(reuse["expected_subject"]["head_ref"], actual["branch"])
+                self.assertEqual(reuse["expected_subject"]["pull_request_number"], actual["pull_request"])
+                self.assertEqual(reuse["status"], "fresh")
+                self.assertFalse(reuse["reuse_allowed"])
+                self.assertTrue(reuse["requires_fresh_handoff"])
+
+    def test_refresh_explicit_unknown_parent_invalidates_preview_even_when_already_unknown(self):
+        with tempfile.TemporaryDirectory() as raw_temp:
+            temp = Path(raw_temp)
+            out = temp / "controller-context.json"
+            subprocess.run([
+                sys.executable, str(CLI), "init-context",
+                "--repository", "owner/repo", "--repository-path", str(temp),
+                "--issue", "3", "--base-ref", "main", "--branch", "issue-3",
+                "--merge-preview-sha", "c" * 40, "--out", str(out),
+            ], check=True)
+            identity_file = temp / "identity.json"
+            identity_file.write_text(json.dumps({"head_sha": None, "observed_at": "2026-08-05T12:00:00Z"}))
+            subprocess.run([
+                sys.executable, str(CLI), "refresh-context", "--context", str(out),
+                "--identity-file", str(identity_file),
+            ], check=True)
+            actual = json.loads(out.read_text())
+            self.assertIsNone(actual["identity"]["merge_preview_sha"])
+            self.assertEqual(actual["controller_revision"], 2)
+
+    def test_refresh_invalid_identity_preserves_context_bytes(self):
+        with tempfile.TemporaryDirectory() as raw_temp:
+            temp = Path(raw_temp)
+            out = temp / "controller-context.json"
+            subprocess.run([
+                sys.executable, str(CLI), "init-context",
+                "--repository", "owner/repo", "--repository-path", str(temp),
+                "--issue", "3", "--base-ref", "main", "--branch", "issue-3",
+                "--head-sha", "a" * 40, "--base-sha", "b" * 40,
+                "--merge-preview-sha", "c" * 40, "--out", str(out),
+            ], check=True)
+            before = out.read_bytes()
+            identity_file = temp / "identity.json"
+            identity_file.write_text(json.dumps({"head_sha": []}))
+            for args in (
+                ["--branch", "issue-4", "--identity-file", str(identity_file)],
+                ["--pull-request", "0"],
+            ):
+                with self.subTest(args=args):
+                    result = subprocess.run([
+                        sys.executable, str(CLI), "refresh-context", "--context", str(out), *args,
+                    ], check=False, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(out.read_bytes(), before)
+
     def test_refresh_can_batch_metrics_without_semantic_revision(self):
         with tempfile.TemporaryDirectory() as raw_temp:
             temp = Path(raw_temp)
