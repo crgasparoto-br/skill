@@ -198,6 +198,43 @@ def apply_metric(payload: dict[str, Any], name: str, amount: int) -> None:
     payload["metrics"][name] = current + amount
 
 
+def refresh_identity(
+    payload: dict[str, Any], before: dict[str, Any], patch: dict[str, Any] | None
+) -> None:
+    """Invalidate carried-forward identities on target or material changes."""
+    identity = payload["identity"]
+    old_identity = before["identity"]
+    fields = patch if patch is not None else {}
+    unknown = set(fields) - IDENTITY_PATCH_FIELDS
+    if unknown:
+        raise ValueError(f"unsupported identity fields: {', '.join(sorted(unknown))}")
+
+    base_target_changed = payload["base_ref"] != before["base_ref"]
+    head_target_changed = any(payload.get(key) != before.get(key) for key in ("branch", "pull_request"))
+    if base_target_changed and "base_sha" not in fields:
+        identity["base_sha"] = None
+    if head_target_changed and "head_sha" not in fields:
+        identity["head_sha"] = None
+    for field in MATERIAL_IDENTITY_FIELDS & fields.keys():
+        identity[field] = fields[field]
+
+    material_parent_changed = any(
+        identity.get(key) != old_identity.get(key) or (key in fields and fields[key] is None)
+        for key in ("head_sha", "base_sha")
+    )
+    if "merge_preview_sha" not in fields and (
+        base_target_changed or head_target_changed or material_parent_changed
+    ):
+        identity["merge_preview_sha"] = None
+
+    # Local invalidation alone is not a new observation of the remote material.
+    if patch is not None:
+        observed_at = patch.get("observed_at") or now()
+        identity["observed_at"] = observed_at
+        if any(identity.get(key) != old_identity.get(key) for key in MATERIAL_IDENTITY_FIELDS):
+            identity["captured_at"] = patch.get("captured_at") or observed_at
+
+
 def refresh_context(args: argparse.Namespace) -> int:
     path = Path(args.context).resolve()
     payload = load(path)
@@ -212,26 +249,10 @@ def refresh_context(args: argparse.Namespace) -> int:
     if args.pull_request is not None:
         payload["pull_request"] = args.pull_request
 
-    if args.identity_file:
-        identity_patch = load(Path(args.identity_file).resolve())
-        unknown = set(identity_patch) - IDENTITY_PATCH_FIELDS
-        if unknown:
-            raise ValueError(f"unsupported identity fields: {', '.join(sorted(unknown))}")
-        old_material = {field: payload["identity"].get(field) for field in MATERIAL_IDENTITY_FIELDS}
-        for field in MATERIAL_IDENTITY_FIELDS:
-            if field in identity_patch:
-                payload["identity"][field] = identity_patch[field]
-        material_changed = any(
-            old_material[field] != payload["identity"].get(field)
-            for field in MATERIAL_IDENTITY_FIELDS
-        )
-        observed_at = identity_patch.get("observed_at") or now()
-        payload["identity"]["observed_at"] = observed_at
-        if material_changed:
-            payload["identity"]["captured_at"] = identity_patch.get("captured_at") or observed_at
-
-        # Validate the patched identity before using its base to classify evidence.
-        validate_context(payload)
+    identity_patch = load(Path(args.identity_file).resolve()) if args.identity_file else None
+    refresh_identity(payload, before_payload, identity_patch)
+    # Validate even a target-only refresh before using its identity for classification.
+    validate_context(payload)
 
     previous_binding = payload.get("artifact_reuse") if isinstance(payload.get("artifact_reuse"), dict) else {}
     previous_subject = previous_binding.get("expected_subject") if isinstance(previous_binding, dict) else {}
