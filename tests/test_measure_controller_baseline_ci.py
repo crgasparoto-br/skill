@@ -42,6 +42,6 @@ class MeasureControllerBaselineIdentityTest(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), patch.dict(
             identity.__globals__, {"git": lambda *_: "a" * 40},
         ):
-            value = identity(Path("."), 1.0)
+            value = identity(Path(), 1.0)
         self.assertEqual(value["environment"]["runner"], "local")
         self.assertIsNone(value["workflow"])
