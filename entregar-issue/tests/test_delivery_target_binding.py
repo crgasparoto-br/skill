@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import errno
+import importlib.util
 import json
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CLASSIFIER = ROOT / 'scripts' / 'delivery_target_binding.py'
@@ -547,3 +553,212 @@ def test_controller_refresh_updates_fresh_artifact_origin_without_extra_revision
         assert repeated.returncode == 0, repeated.stdout
         assert 'context-unchanged' in repeated.stdout
         assert context.read_bytes() == exact
+
+
+def _recovery_cli(script: str, *args: str, expected: int = 0):
+    result = subprocess.run(
+        [sys.executable, str(ROOT / 'scripts' / script), *args],
+        check=False, capture_output=True, text=True,
+    )
+    assert result.returncode == expected, result.stdout + result.stderr
+    return result
+
+
+@pytest.mark.skipif(
+    sys.platform != 'linux' or importlib.util.find_spec('resource') is None
+    or not hasattr(signal, 'SIGXFSZ'),
+    reason='requires Linux atomic context writes and a file-size limit',
+)
+def test_local_checkpoint_failure_reclassify_replan_and_resume(tmp_path: Path) -> None:
+    # Disposable Git, no remote CI; same real Linux harness as test_controller_context.
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    audit, base1 = _init_repo_with_foreign_audit_on_base(repo)
+    _git(repo, 'branch', '-f', 'develop', base1)
+    source = repo / 'src' / 'service.py'
+    source.parent.mkdir()
+    source.write_text('value = 1\n', encoding='utf-8')
+    _git(repo, 'add', 'src/service.py')
+    _git(repo, 'commit', '-m', 'first local material')
+    head1 = _git(repo, 'rev-parse', 'HEAD')
+    # Local Git object, not an authenticated GitHub preview.
+    preview1 = _git(repo, 'commit-tree', _git(repo, 'rev-parse', 'HEAD^{tree}'),
+                    '-p', base1, '-p', head1, '-m', 'local merge preview')
+    context = tmp_path / 'controller.json'
+    _recovery_cli(
+        'controller_cli.py', 'init-context', '--repository', 'owner/repo',
+        '--repository-path', str(repo), '--issue', '201', '--pull-request', '202',
+        '--base-ref', 'develop', '--branch', 'feature/current-delivery',
+        '--head-sha', head1, '--base-sha', base1, '--merge-preview-sha', preview1,
+        '--out', str(context),
+    )
+    context.chmod(0o660)
+    alias = tmp_path / 'controller-alias.json'
+    alias.symlink_to(context.name)
+    changed = tmp_path / 'changed.json'
+    changed.write_text(json.dumps(['src/service.py']), encoding='utf-8')
+    requirements = tmp_path / 'requirements.json'
+    _write(requirements, {'requirements': [
+        {'id': 'LOCAL-1', 'statement': 'Ajustar o valor do serviço.'},
+    ]})
+
+    def plan(path: Path, previous: Path | None = None):
+        args = ['--controller-context', str(context), '--changed-files', str(changed),
+                '--requirements', str(requirements), '--out', str(path)]
+        if previous is not None:
+            args.extend(['--previous-plan', str(previous)])
+        _recovery_cli('plan_execution.py', *args)
+        return json.loads(path.read_bytes())
+
+    def inspect(path: Path, stage: str, expected: int = 0):
+        return _recovery_cli('controller_cli.py', 'inspect-stage', '--context', str(context),
+                             '--plan', str(path), '--stage', stage, expected=expected)
+
+    plan1_path = tmp_path / 'plan1.json'
+    plan1 = plan(plan1_path)
+    original = context.read_bytes()
+    initial = json.loads(original)
+    assert initial['artifact_reuse']['status'] == 'inherited-base-artifact'
+    assert initial['artifact_reuse']['base_origin']['base_sha'] == base1
+    assert initial['identity']['merge_preview_sha'] == preview1
+    assert json.loads(inspect(plan1_path, 'implementation').stdout)['authorization'] is False
+    plan1_bytes = plan1_path.read_bytes()
+    inputs = (changed.read_bytes(), requirements.read_bytes())
+    _assert_failed_recovery_advance(tmp_path, repo, context, alias)
+    assert plan1_path.read_bytes() == plan1_bytes
+    assert json.loads(inspect(plan1_path, 'implementation').stdout)['authorization'] is False
+
+    # New observed local material/base, target names and planned inputs unchanged.
+    _git(repo, 'checkout', 'develop')
+    certificate = json.loads((audit / 'handoff-ready.json').read_bytes())
+    certificate['producer_note'] = 'different historical certificate on advanced base'
+    _write(audit / 'handoff-ready.json', certificate)
+    _git(repo, 'add', '.audit/entregar-issue/handoff-ready.json')
+    _git(repo, 'commit', '-m', 'advanced base')
+    base2 = _git(repo, 'rev-parse', 'develop')
+    _git(repo, 'checkout', 'feature/current-delivery')
+    source.write_text('value = 2\n', encoding='utf-8')
+    _git(repo, 'add', 'src/service.py')
+    _git(repo, 'commit', '-m', 'second local material')
+    head2 = _git(repo, 'rev-parse', 'HEAD')
+    assert head2 != head1 and base2 != base1
+    assert _git(repo, 'diff', '--name-only', head1, head2) == 'src/service.py'
+    identity = tmp_path / 'identity.json'
+    _write(identity, {'head_sha': head2, 'base_sha': base2, 'observed_at': '2026-08-05T12:00:00Z'})
+    _recovery_cli('controller_cli.py', 'refresh-context', '--context', str(alias),
+                  '--identity-file', str(identity))
+    refreshed = json.loads(context.read_bytes())
+    _assert_recovery_refresh(initial, refreshed, head2, base2)
+    stale = inspect(plan1_path, 'implementation', expected=2)
+    assert 'controller_revision mismatch' in stale.stderr
+    assert stale.stdout == '' and plan1_path.read_bytes() == plan1_bytes
+    plan2_path = tmp_path / 'plan2.json'
+    plan2 = plan(plan2_path, plan1_path)
+    assert plan2['invalidated_stages'] == [
+        'final-gate', 'internal-adversarial-gate', 'freeze', 'remote-gate', 'decision',
+    ]
+    assert plan2['stages']['implementation']['fingerprint'] == plan1['stages']['implementation']['fingerprint']
+    assert plan2['stages']['implementation']['reused'] is True
+    assert json.loads(inspect(plan2_path, 'final-gate').stdout)['authorization'] is False
+
+    # Simulated caller remediation: remove the artificial child-only size limit.
+    # The advance CLI has no remediation-reason argument.
+    _assert_resumed_recovery_advance(tmp_path, repo, context, alias)
+    assert (changed.read_bytes(), requirements.read_bytes()) == inputs
+    plan3_path = tmp_path / 'plan3.json'
+    plan3 = plan(plan3_path, plan2_path)
+    assert plan3['invalidated_stages'] == ['decision']
+    view = json.loads(inspect(plan3_path, 'decision').stdout)
+    assert view['authorization'] is False
+    for field in ('checkpoint', 'remote_identity', 'next_action', 'plan_provenance'):
+        assert view[field] == 'UNKNOWN'
+    _assert_declared_recovery_and_completion(tmp_path, head1, head2)
+
+
+def _assert_failed_recovery_advance(temp: Path, repo: Path, context: Path, alias: Path) -> None:
+    original = context.read_bytes()
+    files = set(temp.iterdir())
+    refs = _git(repo, 'show-ref')
+    failed = subprocess.run([
+        sys.executable, '-c',
+        'import os, resource, runpy, signal, sys; limit = int(sys.argv.pop(1)); '
+        'signal.signal(signal.SIGXFSZ, signal.SIG_IGN); '
+        'resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit)); '
+        'sys.path.insert(0, os.path.dirname(sys.argv[1])); '
+        "del sys.argv[0]; runpy.run_path(sys.argv[0], run_name='__main__')",
+        str(len(original) // 2), str(CONTROLLER), 'advance-cycle', '--context', str(alias),
+    ], check=False, capture_output=True, text=True)
+    assert failed.returncode == 2 and f'[Errno {errno.EFBIG}]' in failed.stderr
+    assert failed.stdout == ''
+    assert context.read_bytes() == original
+    assert stat.S_IMODE(context.stat().st_mode) == 0o660
+    assert alias.readlink() == Path(context.name) and set(temp.iterdir()) == files
+    assert _git(repo, 'show-ref') == refs
+
+
+def _assert_resumed_recovery_advance(temp: Path, repo: Path, context: Path, alias: Path) -> None:
+    expected = json.loads(context.read_bytes())
+    files = set(temp.iterdir())
+    refs = _git(repo, 'show-ref')
+    _recovery_cli('controller_cli.py', 'advance-cycle', '--context', str(alias))
+    resumed = json.loads(context.read_bytes())
+    expected['controller_cycle'] += 1
+    expected['controller_revision'] += 1
+    expected['updated_at'] = resumed['updated_at']
+    assert resumed == expected
+    assert stat.S_IMODE(context.stat().st_mode) == 0o660
+    assert alias.readlink() == Path(context.name) and set(temp.iterdir()) == files
+    assert _git(repo, 'show-ref') == refs
+
+
+def _assert_recovery_refresh(initial: dict, refreshed: dict, head: str, base: str) -> None:
+    assert refreshed['controller_revision'] == initial['controller_revision'] + 1
+    assert refreshed['controller_cycle'] == initial['controller_cycle']
+    assert refreshed['identity']['head_sha'] == head
+    assert refreshed['identity']['base_sha'] == base
+    assert refreshed['identity']['merge_preview_sha'] is None
+    binding = refreshed['artifact_reuse']
+    assert binding['status'] == 'foreign-target'
+    assert binding['base_origin']['base_sha'] == base
+    assert binding['base_origin']['checked'] is True
+    assert binding['base_origin']['comparison_mode'] == 'git-exact-base-sha'
+    assert binding['base_origin']['inherited_paths'] == ['specification-snapshot.json']
+    assert binding['reuse_allowed'] is False and binding['requires_fresh_handoff'] is True
+    assert binding['expected_subject'] == initial['artifact_reuse']['expected_subject']
+    for field in ('repository', 'issue', 'base_ref', 'branch', 'pull_request', 'permissions',
+                  'workflow_policy', 'work_item_start_sha'):
+        assert refreshed[field] == initial[field]
+
+
+def _assert_declared_recovery_and_completion(temp: Path, head1: str, head2: str) -> None:
+    # Local contract calls only, not an authenticated CI result or a coupled
+    # remote execution: green/READY inputs are explicitly synthetic declarations.
+    envelope = {
+        'schema_version': 2, 'contract_version': '2026-08-20.3',
+        'return_control_to': 'entregar-issue', 'next_phase': 'finalize-after-ci',
+        'ci_owner_closed': True, 'reason': 'post-ci-refreeze',
+        'previous_frozen_sha': head1, 'material_head_sha': head2, 'ci_state': 'green',
+        'recovery_hint': {
+            'checkpoint_ledger_path': '.audit/entregar-issue/stage-checkpoints.json',
+            'material_change': True, 'changed_files': ['src/service.py'],
+            'code_growth_recheck': True, 'resume_from': 'hygiene',
+        },
+    }
+    path = temp / 'recovery.json'
+    _write(path, envelope)
+    assert 'READY:' in _recovery_cli('validate_delivery_recovery_envelope.py', '--input', str(path)).stdout
+    final = _recovery_cli('finalize_after_ci_checkpoint.py', '--input', str(path))
+    assert f'material_head_sha={head2}\nresume_from=hygiene\n' in final.stdout
+    envelope['recovery_hint']['checkpoint_ledger_path'] = 'other/stage-checkpoints.json'
+    _write(path, envelope)
+    for script in ('validate_delivery_recovery_envelope.py', 'finalize_after_ci_checkpoint.py'):
+        result = _recovery_cli(script, '--input', str(path), expected=2)
+        assert 'BLOCK: unexpected checkpoint ledger path' in result.stdout
+    args = ('--audit-transport', 'native-github-audit', '--ci-state', 'green',
+            '--repository', 'owner/repo', '--issue-number', '201', '--pull-request-number', '202',
+            '--current-head-sha', head2, '--terminal-native-audit-ready', 'READY')
+    stale = _recovery_cli('validate_delivery_completion.py', *args,
+                          '--material-head-sha', head1, expected=2)
+    assert 'current_head_sha == material_head_sha' in stale.stdout
+    current = _recovery_cli('validate_delivery_completion.py', *args, '--material-head-sha', head2)
+    assert f'material={head2} current={head2}' in current.stdout
