@@ -1112,6 +1112,87 @@ class Round5FailClosedTest(unittest.TestCase):
         self.assertEqual(payload["flows"]["provenance"], "fixture")
         self.assertIn("Eventos desconhecidos", baseline.markdown(payload))
 
+    def test_flow_trace_binds_declarations_without_echoing_source_fields(self):
+        first = {"schema_version": 1, "scenarios": [
+            {"id": "trace", "events": [
+                {"kind": "plan-deviation", "fingerprint": "p", "phase": "fixture",
+                 "cause": "causa anterior", "anchor": "referencia anterior", "effect": "efeito anterior"},
+            ]},
+        ]}
+        second = json.loads(json.dumps(first))
+        marker = "synthetic-sensitive-marker"
+        second["scenarios"][0]["events"][0].update(
+            cause=marker, anchor=marker + "-anchor", effect=marker + "-effect",
+        )
+        one, two = self.report(flows=first), self.report(flows=second)
+        for original, report in ((first, one), (second, two)):
+            flow = report["flows"]
+            canonical = json.dumps(original, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+            self.assertEqual(flow["declared_source_sha256"], baseline.sha256(canonical))
+            self.assertEqual(flow["provenance"], "fixture")
+            self.assertEqual(flow["causal_proof"], "UNKNOWN")
+            row = flow["scenarios"][0]
+            self.assertEqual(row["scenario_index"], 1)
+            self.assertEqual(row["event_trace"], [
+                {"event_index": 1, "classification": "plan-deviation", "reason": "trace-declared"},
+            ])
+            self.assertIn(flow["declared_source_sha256"], baseline.markdown(report))
+            self.assertIn("prova causal UNKNOWN", baseline.markdown(report))
+        self.assertNotEqual(one["flows"]["declared_source_sha256"], two["flows"]["declared_source_sha256"])
+        self.assertEqual(one["flows"]["scenarios"], two["flows"]["scenarios"])
+        self.assertEqual(self.report(flows=second)["flows"], two["flows"])
+        self.assertNotIn(marker, json.dumps(two))
+        self.assertNotIn(marker, baseline.markdown(two))
+
+    def test_flow_trace_preserves_retry_counts_and_declared_recovery_limits(self):
+        flows = {"schema_version": 1, "scenarios": [
+            {"id": "trace", "retry_limit": 2, "events": [
+                {"kind": "plan", "fingerprint": "a"},
+                {"kind": "retry", "fingerprint": "a", "attempt": 1},
+                {"kind": "retry", "fingerprint": "b", "attempt": 2},
+                {"kind": "retry", "fingerprint": "c", "attempt": 3},
+                {"kind": "retry", "fingerprint": "b"},
+                {"kind": "retry"},
+                {"kind": "retry", "new_input": True},
+                {"kind": "reuse"},
+                {"kind": "resume"},
+                {"kind": "resume", "checkpoint": "declared-only"},
+                {"kind": "unexpected"},
+            ]},
+            {"id": "second", "events": [{"kind": "wait"}]},
+        ]}
+        flow = self.report(flows=flows)["flows"]
+        row, second = flow["scenarios"]
+        expected = [
+            ("plan", "event-declared"),
+            ("retry-without-new-hypothesis", "same-fingerprint"),
+            ("retry-with-new-input", "different-fingerprint"),
+            ("limit-reached", "retry-budget-exceeded"),
+            ("retry-without-new-hypothesis", "same-fingerprint"),
+            ("unknown-event", "missing-comparable-input"),
+            ("retry-with-new-input", "explicit-new-input"),
+            ("reuse", "event-declared"),
+            ("resume-without-checkpoint", "missing-checkpoint"),
+            ("recovery-resume", "checkpoint-declared"),
+            ("unknown-event", "unknown-kind"),
+        ]
+        self.assertEqual(row["event_trace"], [
+            {"event_index": index, "classification": outcome, "reason": reason}
+            for index, (outcome, reason) in enumerate(expected, start=1)
+        ])
+        self.assertEqual(row["counts"], {
+            "plan": 1, "retry-without-new-hypothesis": 2, "retry-with-new-input": 2,
+            "limit-reached": 1, "unknown-event": 2, "reuse": 1,
+            "resume-without-checkpoint": 1, "recovery-resume": 1,
+        })
+        self.assertEqual((row["material_steps"], row["avoidable_repetition"], row["recovery"]), (1, 2, 1))
+        self.assertEqual(row["unknown_events"], [6, 11])
+        self.assertEqual((row["scenario_index"], second["scenario_index"]), (1, 2))
+        self.assertEqual(second["event_trace"], [
+            {"event_index": 1, "classification": "required-wait", "reason": "wait-declared"},
+        ])
+        self.assertEqual(flow["causal_proof"], "UNKNOWN")
+
     def test_trace_events_require_phase_cause_anchor_and_effect(self):
         flows = {"schema_version": 1, "scenarios": [
             {"id": "remediation", "events": [{"kind": "plan-deviation", "fingerprint": "a"}]},

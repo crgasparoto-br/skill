@@ -714,25 +714,38 @@ def pytest_invocations(run: str) -> tuple[str, str] | None:
 
 def classify_retry_event(
     event: dict[str, Any], latest_input_fingerprint: str | None, limit: int,
-) -> tuple[str, str | None]:
-    """Classifica uma tentativa e devolve a entrada admitida para a próxima."""
+) -> tuple[str, str | None, str]:
+    """Classifica a tentativa, a próxima entrada admitida e o motivo mecânico."""
     attempt = event.get("attempt")
     if attempt is not None and (not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1):
         raise ValueError("flows: attempt deve ser inteiro positivo")
     if attempt is not None and attempt > limit:
         # A tentativa recusada pelo orçamento não altera a identidade anterior.
-        return "limit-reached", latest_input_fingerprint
+        return "limit-reached", latest_input_fingerprint, "retry-budget-exceeded"
     fingerprint = event.get("fingerprint")
     next_fingerprint = fingerprint if non_empty(fingerprint) else None
     if event.get("new_input") is True:
-        classification = "retry-with-new-input"
+        classification, reason = "retry-with-new-input", "explicit-new-input"
     elif next_fingerprint is None or latest_input_fingerprint is None:
-        classification = "unknown-event"
+        classification, reason = "unknown-event", "missing-comparable-input"
     elif next_fingerprint != latest_input_fingerprint:
-        classification = "retry-with-new-input"
+        classification, reason = "retry-with-new-input", "different-fingerprint"
     else:
-        classification = "retry-without-new-hypothesis"
-    return classification, next_fingerprint
+        classification, reason = "retry-without-new-hypothesis", "same-fingerprint"
+    return classification, next_fingerprint, reason
+
+
+def declared_flow_event(event: dict[str, Any], kind: str) -> tuple[str, str]:
+    """Não autentica o rótulo declarado nem a causalidade de uma recuperação."""
+    if kind == "resume":
+        if non_empty(event.get("checkpoint")):
+            return "recovery-resume", "checkpoint-declared"
+        return "resume-without-checkpoint", "missing-checkpoint"
+    if kind == "wait":
+        return "required-wait", "wait-declared"
+    if kind == "limit":
+        return "limit-reached", "limit-declared"
+    return kind, "trace-declared" if kind in FLOW_TRACE_KINDS else "event-declared"
 
 
 def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
@@ -747,6 +760,7 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
     latest_input_fingerprint: str | None = None
     seen: dict[str, int] = {}
     unknown_events: list[int] = []
+    event_trace: list[dict[str, Any]] = []
 
     def bump(key: str) -> None:
         counts[key] = counts.get(key, 0) + 1
@@ -757,6 +771,7 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
             # Evento fora da taxonomia não desaparece: o índice fica registrado e o cenário
             # passa a ter lacuna declarada, em vez de o relatório fingir que não houve evento.
             unknown_events.append(index)
+            event_trace.append({"event_index": index, "classification": "unknown-event", "reason": "unknown-kind"})
             continue
         kind = event["kind"]
         fingerprint = event.get("fingerprint")
@@ -765,22 +780,15 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
             if missing:
                 raise ValueError(f"flows: {kind} exige {', '.join(missing)}")
         if kind == "retry":
-            classification, latest_input_fingerprint = classify_retry_event(
+            classification, latest_input_fingerprint, reason = classify_retry_event(
                 event, latest_input_fingerprint, limit,
             )
-            bump(classification)
             if classification == "unknown-event":
                 unknown_events.append(index)
-        elif kind == "resume":
-            bump("recovery-resume" if non_empty(event.get("checkpoint")) else "resume-without-checkpoint")
-        elif kind == "reuse":
-            bump("reuse")
-        elif kind == "wait":
-            bump("required-wait")
-        elif kind == "limit":
-            bump("limit-reached")
         else:
-            bump(kind)
+            classification, reason = declared_flow_event(event, kind)
+        bump(classification)
+        event_trace.append({"event_index": index, "classification": classification, "reason": reason})
         if kind in {"plan", "check"}:
             # A ordem cronológica prevalece; uma entrada sem identidade invalida
             # a comparação com identidades mais antigas.
@@ -805,6 +813,7 @@ def classify_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
         "recurrence": counts.get("recurrence", 0),
         "repeated_fingerprints": repeated,
         "unknown_events": unknown_events,
+        "event_trace": event_trace,
     }
 
 
@@ -821,8 +830,13 @@ def flow_baseline(flows: dict[str, Any], identity: dict[str, Any]) -> dict[str, 
     ids = [scenario.get("id") for scenario in scenarios if isinstance(scenario, dict)]
     if len(ids) != len(scenarios) or not all(non_empty(item) for item in ids) or len(set(ids)) != len(ids):
         raise ValueError("flows: cenários exigem id único e não vazio")
+    # Digest do conteúdo JSON declarado, não autenticação da fonte nem anonimização.
+    source = json.dumps(flows, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    rows = [{"scenario_index": index, **classify_scenario(scenario)}
+            for index, scenario in enumerate(scenarios, start=1)]
     return {"provenance": "fixture", "template": flows.get("subject_sha") is None,
-            "scenarios": [classify_scenario(scenario) for scenario in scenarios]}
+            "declared_source_sha256": sha256(source), "causal_proof": "UNKNOWN",
+            "scenarios": rows}
 
 
 def step_inventory(workflow: str, job_id: str, steps: list[Any], purpose: dict[str, Any] | None, trigger_names: list[str]) -> list[dict[str, Any]]:
@@ -1697,6 +1711,11 @@ def flow_workflow_lines(report: dict[str, Any]) -> list[str]:
             )
         lines.append("")
         lines.append("Fixture declarada: não é observação de sessão real nem prova de economia.")
+        if "declared_source_sha256" in report["flows"]:
+            lines.append(
+                f"Fonte JSON declarada: `{report['flows']['declared_source_sha256']}`. "
+                "Índices de cenário/evento e motivos mecânicos em `event_trace` no JSON; prova causal UNKNOWN."
+            )
     lines += ["", "## Workflows com pytest", ""]
     if report["workflows"]:
         lines += ["| Workflow | Job | Passo | Tipo | JUnit | Propósito | Gate | Isolamento |", "| --- | --- | --- | --- | --- | --- | --- | --- |"]
