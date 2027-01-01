@@ -80,7 +80,7 @@
     "complexity": {
       "state": "reported",
       "max_complexity": 30,
-      "baseline": 49,
+      "baseline": 48,
       "limits": "Não mede complexidade cognitiva, tamanho de arquivo nem acoplamento entre módulos. Mede só o corpo da própria função: função aninhada é medida por si, ramo de default de parâmetro e de decorator não entra, with não conta como ramo e lambda não é medida.",
       "baseline_history": [
         {
@@ -118,6 +118,10 @@
         {
           "value": 49,
           "reason": "A separação do scanner lexical e a decomposição do validador semântico compartilhado reduziram a contagem aberta medida de 50 para 49, sem mudar limiar, regras de validação ou escopo."
+        },
+        {
+          "value": 48,
+          "reason": "A validação canônica compartilhada do envelope de recuperação de CI separou as validações estruturais e semânticas em funções coesas, removendo uma função acima do limiar. Medição CI 53168115977, job 164643724189: 48 ocorrências abertas; limiar 30, escopo e demais exceções preservados."
         }
       ]
     }
