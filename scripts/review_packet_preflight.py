@@ -126,7 +126,12 @@ def review_matrix(packet: dict, official: dict, matrix: dict | None = None) -> d
         return outcome("awaiting-proposed-matrix", [info(
             "matrix-not-provided", "Propose a positive, refusal and regression control per obligation.",
             artifact_id=artifact)])
-    if matrix.get("identity") != official["identity"]:
+    try:
+        validate_identity(matrix.get("identity"))
+        same_identity = matrix["identity"] == official["identity"]
+    except (KeyError, TypeError, ValueError):
+        same_identity = False
+    if not same_identity:
         return outcome("blocked", [info("matrix-identity-mismatch", "Reanchor the matrix to this exact PR and issue.",
                                        artifact_id=artifact)])
     rows = matrix.get("requirements")

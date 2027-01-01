@@ -61,6 +61,8 @@ class MatrixCLI(unittest.TestCase):
             ("valid", None), ("matrix-absent", "matrix-not-provided"),
             ("junit-absent", "official-junit-unavailable"),
             ("identity", "identity-mismatch"), ("stale", "stale-issue-digest"),
+            ("matrix-boolean-issue", "matrix-identity-mismatch"),
+            ("matrix-float-pr", "matrix-identity-mismatch"),
             ("obligation-missing", "obligation-missing"),
             ("control-unproved", "invalid-evidence-link"), ("anchor", "invalid-evidence-link"),
             ("history", None), ("history-with-missing-control", "invalid-evidence-link"),
@@ -73,6 +75,10 @@ class MatrixCLI(unittest.TestCase):
                     official["identity"]["head_sha"] = "f" * 40
                 elif case == "stale":
                     official["identity"]["issue_sha256"] = "f" * 64
+                elif case == "matrix-boolean-issue":
+                    matrix["identity"]["issue"] = True
+                elif case == "matrix-float-pr":
+                    matrix["identity"]["pull_request"] = 2.0
                 elif case == "obligation-missing":
                     matrix["requirements"].clear()
                 elif case == "control-unproved":
