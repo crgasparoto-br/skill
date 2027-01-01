@@ -7,11 +7,14 @@ não instrumentada seria convertida em zero.
 """
 from __future__ import annotations
 
+import io
 import json
+import stat
 import subprocess
 import sys
 import unittest
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -998,11 +1001,13 @@ class Round5FailClosedTest(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = build_root(Path(self.directory.name))
 
-    def junit_with_subject(self) -> None:
+    def junit_with_subject(self, run_id=7, attempt=1) -> None:
         """JUnit de execução remota: o material medido viaja dentro do XML."""
         properties = (
             f'<properties><property name="skill.subject_sha" value="{SUBJECT}"/>'
-            f'<property name="skill.tree_sha" value="{TREE}"/></properties>'
+            f'<property name="skill.tree_sha" value="{TREE}"/>'
+            f'<property name="skill.run_id" value="{run_id}"/>'
+            f'<property name="skill.run_attempt" value="{attempt}"/></properties>'
         )
         (self.root / "junit.xml").write_text(JUNIT.replace('time="4.0">', f'time="4.0">{properties}'), encoding="utf-8")
 
@@ -1348,7 +1353,7 @@ class Round5FailClosedTest(unittest.TestCase):
             self.report(value, facts=facts, artifact=record)
 
     def test_hosted_run_and_attempt_are_explicit_positive_integer_bindings(self):
-        self.junit_with_subject()
+        self.junit_with_subject(1, 2)
         digest = baseline.sha256((self.root / "junit.xml").read_bytes())
         value = identity(
             environment={"runner": "github-hosted", "os": "linux-x86_64", "python": "3.12.3"},
@@ -1400,9 +1405,11 @@ class Round5FailClosedTest(unittest.TestCase):
 
         # Explicit historical attempt 1 is still valid. Its absent/Boolean alias
         # formerly passed the artifact's default-to-one and equality paths.
+        self.junit_with_subject(1, 1)
+        digest = baseline.sha256((self.root / "junit.xml").read_bytes())
         value["workflow"]["attempt"] = 1
-        facts_value["attempt"] = 1
-        artifact_value["attempt"] = 1
+        facts_value.update(attempt=1, junit_sha256=digest.removeprefix("sha256:"))
+        artifact_value.update(attempt=1, files={"junit.xml": digest})
         write_json(facts_path, facts_value)
         write_json(artifact_path, artifact_value)
         self.assertEqual(self.report(value, facts=facts, artifact=artifact)["binding"]["artifact"]["status"], "verified")
@@ -1412,62 +1419,238 @@ class Round5FailClosedTest(unittest.TestCase):
                 self.report(value, facts=facts, artifact=write_json(artifact_path, mutation))
 
 
+    def test_hosted_junit_requires_exact_attempt_per_suite_without_shadow(self):
+        self.junit_with_subject(1, 2)
+        original = (self.root / "junit.xml").read_text(encoding="utf-8")
+        value = identity(environment={"runner": "github-hosted", "os": "linux-x86_64", "python": "3.12.3"},
+                         workflow={"run_id": 1, "attempt": 2})
+        def report_xml(raw):
+            (self.root / "junit.xml").write_text(raw, encoding="utf-8")
+            facts = write_json(Path(self.directory.name) / "facts-junit-run.json", {
+                "run_id": 1, "attempt": 2, "subject_sha": SUBJECT,
+                "junit_sha256": baseline.sha256(raw.encode()).removeprefix("sha256:"), "exit_code": 0,
+            })
+            return self.report(value, facts=facts)
+
+        self.assertEqual(report_xml(original)["suite"]["junit_run_attempt"], "2")
+        for nested in (True, False):
+            document = ET.fromstring(original)
+            direct = document.find("testsuite")
+            # Keep aggregate counters consistent, so rejection is about the
+            # unbound case location, not an incidental total mismatch.
+            direct.set("tests", "4")
+            parent = direct if nested else document
+            if nested:
+                parent = ET.SubElement(parent, "testsuite", tests="1")
+            ET.SubElement(parent, "testcase", classname="tests.foreign", name="unbound", time="1")
+            with self.subTest(nested=nested), self.assertRaisesRegex(ValueError, "junit-run-mismatch:.*fora"):
+                report_xml(ET.tostring(document, encoding="unicode"))
+        document = ET.fromstring(original)
+        sibling = ET.fromstring(ET.tostring(document.find("testsuite")))
+        for case in sibling.iter("testcase"):
+            case.set("name", "sibling_" + case.get("name"))
+        document.append(sibling)
+        self.assertEqual(report_xml(ET.tostring(document, encoding="unicode"))["suite"]["cases"], 6)
+        attempt_property = next(item for item in sibling.findall("properties/property") if item.get("name") == "skill.run_attempt")
+        attempt_property.set("value", "1")
+        with self.assertRaisesRegex(ValueError, "junit-run-mismatch"):
+            report_xml(ET.tostring(document, encoding="unicode"))
+        sibling.find("properties").remove(attempt_property)
+        with self.assertRaisesRegex(ValueError, "junit-run-mismatch"):
+            report_xml(ET.tostring(document, encoding="unicode"))
+        for name, expected in (("skill.run_id", "1"), ("skill.run_attempt", "2")):
+            property_xml = f'<property name="{name}" value="{expected}"/>'
+            for replacement in ("", property_xml * 2, property_xml.replace(f'value="{expected}"', 'value="0"'),
+                                property_xml.replace(f'value="{expected}"', 'value="01"'),
+                                property_xml.replace(f'value="{expected}"', 'value="3"'),
+                                property_xml.replace(f'value="{expected}"', 'value="٢"')):
+                with self.subTest(name=name, replacement=replacement), self.assertRaisesRegex(ValueError, "junit-run-mismatch"):
+                    report_xml(original.replace(property_xml, replacement))
+            # The same name outside the suite's own properties is not evidence.
+            with self.assertRaisesRegex(ValueError, "junit-run-mismatch"):
+                report_xml(original.replace("</testsuites>", f"<properties>{property_xml}</properties></testsuites>"))
+        for name, expected in (("skill.subject_sha", SUBJECT), ("skill.tree_sha", TREE)):
+            property_xml = f'<property name="{name}" value="{expected}"/>'
+            with self.assertRaisesRegex(ValueError, "junit-run-mismatch"):
+                report_xml(original.replace(property_xml, ""))
+            with self.assertRaisesRegex(ValueError, "junit-run-mismatch"):
+                report_xml(original.replace("</testsuites>", f"<properties>{property_xml}</properties></testsuites>"))
+
+
 class BaselineArtifactRecorderTest(unittest.TestCase):
+    def fixture(self, root):
+        xml = JUNIT.replace('time="4.0">', 'time="4.0"><properties>'
+                            f'<property name="skill.subject_sha" value="{SUBJECT}"/>'
+                            f'<property name="skill.tree_sha" value="{TREE}"/>'
+                            '<property name="skill.run_id" value="1"/>'
+                            '<property name="skill.run_attempt" value="2"/></properties>').encode()
+        value = identity(repository=recorder.REPO, provenance="observed", environment={"runner": "github-hosted", "os": "linux", "python": "3.12.3"},
+                         workflow={"run_id": 1, "attempt": 2})
+        facts = {"run_id": 1, "attempt": 2, "subject_sha": SUBJECT, "tree_sha": TREE,
+                 "junit_sha256": baseline.sha256(xml).removeprefix("sha256:"), "exit_code": 0, "command": value["command"]}
+        return {"junit.xml": xml, "baseline.json": b"{}", "baseline.md": b"fixture",
+                "baseline-facts.json": json.dumps(facts).encode(), "baseline-identity.json": json.dumps(value).encode()}
+
+    def archive(self, files):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_STORED) as archive:
+            for name, content in files.items():
+                archive.writestr(name, content)
+        return buffer.getvalue()
+
+    def metadata(self, raw):
+        repo = {"id": 10, "full_name": recorder.REPO}
+        run = {"id": 1, "run_attempt": 2, "head_sha": SUBJECT, "repository": repo,
+               "head_repository": repo, "path": recorder.WORKFLOW_PATH,
+               "event": "workflow_dispatch", "status": "completed", "conclusion": "success"}
+        job = {"id": 3, "name": recorder.JOB_NAME, "run_id": 1, "run_attempt": 2,
+               "head_sha": SUBJECT, "status": "completed", "conclusion": "success"}
+        artifact = {"id": 9, "name": f"controller-baseline-1-2-{SUBJECT}", "expired": False,
+                    "digest": baseline.sha256(raw), "size_in_bytes": len(raw),
+                    "workflow_run": {"id": 1, "repository_id": 10, "head_repository_id": 10, "head_sha": SUBJECT}}
+        return run, job, artifact
+
+    def invoke(self, root, files, raw, metadata, *, run="1", attempt="2", error=None):
+        for name, data in files.items():
+            (root / name).write_bytes(data)
+        zip_path = root / "original.zip"
+        zip_path.write_bytes(raw)
+        output = root / "artifact-record.json"
+        output.write_bytes(b"previous record")
+        identity_path = root / "baseline-identity.json"
+        before = (identity_path.read_bytes(), output.read_bytes())
+        api_run, job, artifact = metadata
+        responses = {
+            "actions/runs/1/attempts/2": api_run,
+            "actions/runs/1/attempts/2/jobs?per_page=100": {"total_count": 1, "jobs": [job]},
+            "actions/runs/1/artifacts?per_page=100": {"total_count": 1, "artifacts": [artifact]},
+        }
+        argv = ["record_baseline_artifact.py", "--run", run, "--attempt", attempt, "--zip", str(zip_path),
+                "--dir", str(root), "--output", str(output)]
+        with patch.object(recorder, "gh_api", side_effect=responses.__getitem__) as api, patch.object(sys, "argv", argv):
+            if error is not None:
+                with self.assertRaisesRegex(SystemExit, error):
+                    recorder.main()
+                self.assertEqual((identity_path.read_bytes(), output.read_bytes()), before)
+            else:
+                self.assertEqual(recorder.main(), 0)
+                self.assertEqual([call.args[0] for call in api.call_args_list], list(responses))
+                result = json.loads(output.read_bytes())
+                self.assertEqual((result["run_id"], result["attempt"]), (1, 2))
+                self.assertEqual(result["files"], {name: baseline.sha256(data) for name, data in files.items()})
+                self.assertEqual(json.loads(identity_path.read_bytes())["artifact"], {"id": 9, "digest": artifact["digest"]})
+        self.assertEqual(zip_path.read_bytes(), raw)
+
     def test_recorder_refuses_unbound_run_attempt_before_either_write(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
+            files = self.fixture(root)
+            raw = self.archive(files)
+            self.invoke(root, files, raw, self.metadata(raw))
+            for field, replacement in (("id", None), ("id", True), ("id", 1.0), ("id", 0), ("id", 7),
+                                       ("run_attempt", None), ("run_attempt", True), ("run_attempt", 2.0),
+                                       ("run_attempt", 0), ("run_attempt", 1), ("run_attempt", "missing")):
+                with self.subTest(source="api", field=field, replacement=replacement):
+                    run, job, artifact = self.metadata(raw)
+                    if replacement == "missing":
+                        del run[field]
+                    else:
+                        run[field] = replacement
+                    self.invoke(root, files, raw, (run, job, artifact), error="record-baseline-artifact:.*(run|ID)")
+            for field, replacement in (("run_id", None), ("run_id", True), ("run_id", 1.0), ("run_id", 7),
+                                       ("attempt", None), ("attempt", True), ("attempt", 2.0), ("attempt", 0),
+                                       ("attempt", 1), ("attempt", "missing"), ("run_id", "missing")):
+                with self.subTest(source="identity", field=field, replacement=replacement):
+                    value = json.loads(files["baseline-identity.json"])
+                    if replacement == "missing":
+                        del value["workflow"][field]
+                    else:
+                        value["workflow"][field] = replacement
+                    candidate = {**files, "baseline-identity.json": json.dumps(value).encode()}
+                    mutated = self.archive(candidate)
+                    self.invoke(root, candidate, mutated, self.metadata(mutated), error=".*(run|attempt)")
+            self.invoke(root, files, raw, self.metadata(raw), run="0", error="run/attempt solicitado")
+
+    def test_recorder_rejects_foreign_api_and_nonoriginal_or_unsafe_archive(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = self.fixture(root)
+            raw = self.archive(files)
+            for index, field, replacement in (
+                (0, "path", ".github/workflows/other.yml"), (0, "event", "push"), (0, "conclusion", "failure"),
+                (1, "run_attempt", 1), (1, "conclusion", "failure"),
+                (2, "name", f"controller-baseline-1-1-{SUBJECT}"), (2, "expired", True),
+                (2, "digest", "sha256:" + "f" * 64), (2, "size_in_bytes", len(raw) + 1),
+            ):
+                with self.subTest(field=field, index=index):
+                    metadata = self.metadata(raw)
+                    metadata[index][field] = replacement
+                    self.invoke(root, files, raw, metadata, error="record-baseline-artifact:")
+            # Same SHA, but different XML bytes and a correspondingly rehashed facts receipt.
+            substitute = {**files, "junit.xml": files["junit.xml"].replace(b'value="2"', b'value="1"')}
+            facts = json.loads(files["baseline-facts.json"])
+            facts["junit_sha256"] = baseline.sha256(substitute["junit.xml"]).removeprefix("sha256:")
+            substitute["baseline-facts.json"] = json.dumps(facts).encode()
+            self.invoke(root, substitute, raw, self.metadata(raw), error="difere do membro original")
+            substituted_zip = self.archive(substitute)
+            self.invoke(root, substitute, substituted_zip, self.metadata(substituted_zip), error="junit-run-mismatch")
+            for invalid in ({**files, "../escape": b"x"}, {**files, "extra.txt": b"x"}):
+                unsafe = self.archive(invalid)
+                self.invoke(root, files, unsafe, self.metadata(unsafe), error="ZIP deve conter exatamente")
+            duplicate = io.BytesIO()
+            with zipfile.ZipFile(duplicate, "w") as archive:
+                for name, content in files.items():
+                    archive.writestr(name, content)
+                with self.assertWarns(UserWarning):
+                    archive.writestr("junit.xml", files["junit.xml"])
+            duplicate_raw = duplicate.getvalue()
+            self.invoke(root, files, duplicate_raw, self.metadata(duplicate_raw), error="ZIP deve conter exatamente")
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                for name, content in files.items():
+                    info = zipfile.ZipInfo(name)
+                    if name == "junit.xml":
+                        info.create_system = 3
+                        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    archive.writestr(info, content)
+            unsafe = buffer.getvalue()
+            self.invoke(root, files, unsafe, self.metadata(unsafe), error="não regular")
+            corrupt = raw.replace(b"fixture", b"fixturE", 1)
+            self.assertNotEqual(corrupt, raw)
+            self.invoke(root, files, corrupt, self.metadata(corrupt), error="CRC")
+
+
+    def test_recorder_refuses_existing_hardlink_write_aliases(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = self.fixture(root)
+            for name, data in files.items():
+                (root / name).write_bytes(data)
+            raw = self.archive(files)
+            zip_path = root / "original.zip"
+            zip_path.write_bytes(raw)
             identity_path = root / "baseline-identity.json"
             output = root / "artifact-record.json"
-            for name in recorder.FILES:
-                (root / name).write_text("fixture", encoding="utf-8")
-            original_identity = identity(workflow={"run_id": 1, "attempt": 2})
-            original_run = {"id": 1, "run_attempt": 2, "head_sha": SUBJECT}
-            artifact = {"id": 9, "name": "controller-baseline-fixture",
-                        "digest": "sha256:" + "1" * 64, "expired": False}
-            argv = ["record_baseline_artifact.py", "--run", "1", "--dir", str(root), "--output", str(output)]
-            cases = (
-                ("api", "id", None), ("api", "id", True), ("api", "id", 1.0),
-                ("api", "id", 0), ("api", "id", 7), ("api", "run_attempt", None),
-                ("api", "run_attempt", True), ("api", "run_attempt", 2.0),
-                ("api", "run_attempt", 0), ("api", "run_attempt", 1),
-                ("workflow", "run_id", None), ("workflow", "run_id", True),
-                ("workflow", "run_id", 1.0), ("workflow", "run_id", 7),
-                ("workflow", "attempt", None), ("workflow", "attempt", True),
-                ("workflow", "attempt", 2.0), ("workflow", "attempt", 0),
-                ("workflow", "attempt", 1),
-            )
-            # None and missing are separate controls.
-            for source, field, replacement in (*cases, ("api", "run_attempt", "missing"),
-                                                ("workflow", "attempt", "missing"), ("workflow", "run_id", "missing")):
-                with self.subTest(source=source, field=field, replacement=replacement):
-                    run = dict(original_run)
-                    value = {**original_identity, "workflow": dict(original_identity["workflow"])}
-                    target = run if source == "api" else value["workflow"]
-                    if replacement == "missing":
-                        del target[field]
-                    else:
-                        target[field] = replacement
-                    write_json(identity_path, value)
-                    output.write_text("previous record", encoding="utf-8")
-                    before = identity_path.read_bytes(), output.read_bytes()
-                    with (
-                        patch.object(recorder, "gh_api", side_effect=[run, {"artifacts": [artifact]}]),
-                        patch.object(sys, "argv", argv),
-                        self.assertRaisesRegex(SystemExit, "record-baseline-artifact:.*(run|ID)"),
-                    ):
-                        recorder.main()
-                    self.assertEqual((identity_path.read_bytes(), output.read_bytes()), before)
-            write_json(identity_path, original_identity)
-            output.write_text("previous record", encoding="utf-8")
-            before = identity_path.read_bytes(), output.read_bytes()
-            with patch.object(recorder, "gh_api") as api, patch.object(sys, "argv", [*argv[:2], "0", *argv[3:]]):
-                with self.assertRaisesRegex(SystemExit, "run solicitado"):
+            alias = root / "baseline.md"
+            output.hardlink_to(alias)
+            argv = ["record_baseline_artifact.py", "--run", "1", "--attempt", "2", "--zip", str(zip_path),
+                    "--dir", str(root), "--output", str(output)]
+            with patch.object(recorder, "gh_api") as api, patch.object(sys, "argv", argv):
+                with self.assertRaisesRegex(SystemExit, "saída não pode substituir"):
                     recorder.main()
                 api.assert_not_called()
-            self.assertEqual((identity_path.read_bytes(), output.read_bytes()), before)
-            with patch.object(recorder, "gh_api", side_effect=[original_run, {"artifacts": [artifact]}]), \
-                    patch.object(sys, "argv", argv):
-                self.assertEqual(recorder.main(), 0)
-            result = json.loads(output.read_bytes())
-            self.assertEqual((result["run_id"], result["attempt"]), (1, 2))
-            self.assertEqual(json.loads(identity_path.read_bytes())["artifact"], {"id": 9, "digest": artifact["digest"]})
+            self.assertEqual((output.read_bytes(), alias.read_bytes()), (files["baseline.md"],) * 2)
+            self.assertTrue(output.samefile(alias))
+            output.unlink()
+            output.write_bytes(b"previous record")
+            alias = root / "baseline.json"
+            alias.unlink()
+            alias.hardlink_to(identity_path)
+            with patch.object(recorder, "gh_api") as api, patch.object(sys, "argv", argv):
+                with self.assertRaisesRegex(SystemExit, "identidade não pode compartilhar inode"):
+                    recorder.main()
+                api.assert_not_called()
+            self.assertEqual((identity_path.read_bytes(), alias.read_bytes()), (files["baseline-identity.json"],) * 2)
+            self.assertTrue(identity_path.samefile(alias))
+            self.assertEqual(output.read_bytes(), b"previous record")
+            self.assertEqual(zip_path.read_bytes(), raw)

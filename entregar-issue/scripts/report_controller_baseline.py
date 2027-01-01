@@ -415,6 +415,7 @@ def parse_junit(raw: bytes) -> dict[str, Any]:
     suites = [root] if root.tag == "testsuite" else [item for item in root if item.tag == "testsuite"]
     if root.tag not in {"testsuites", "testsuite"}:
         raise ValueError("junit: raiz deve ser testsuites ou testsuite")
+    run_binding = junit_run_binding(root, suites)
     cases: list[dict[str, Any]] = []
     ids: set[str] = set()
     for element in root.iter("testcase"):
@@ -450,6 +451,7 @@ def parse_junit(raw: bytes) -> dict[str, Any]:
         "declared_tests": declared["tests"] if "tests" in present else None,
         "junit_subject_sha": properties.get("skill.subject_sha"),
         "junit_tree_sha": properties.get("skill.tree_sha"),
+        **run_binding,
         # O total declarado pode incluir subtestes do pytest-subtests sem um testcase por subteste.
         # Sem recibo de fatos com a contagem própria, a diferença é registrada como UNKNOWN, nunca
         # como número de subtestes nem somada aos casos.
@@ -479,6 +481,55 @@ def junit_properties(root: ET.Element) -> dict[str, str]:
         if name and value is not None:
             values[name] = value
     return values
+
+
+def junit_run_binding(root: ET.Element, suites: list[ET.Element]) -> dict[str, str]:
+    """Full hosted tuple declared once per suite, never shadowed by a nested property."""
+    run_names = ("skill.run_id", "skill.run_attempt")
+    names = {*run_names, "skill.subject_sha", "skill.tree_sha"}
+    all_properties = [item for item in root.iter("property") if item.get("name") in names]
+    if not any(item.get("name") in run_names for item in all_properties):
+        return {}
+    if list(root.iter("testsuite")) != suites:
+        raise ValueError("junit-run-mismatch: suíte fora da estrutura diretamente vinculada")
+    if list(root.iter("testcase")) != [case for suite in suites for case in suite.findall("testcase")]:
+        raise ValueError("junit-run-mismatch: testcase fora de uma suíte diretamente vinculada")
+    if not suites or len(all_properties) != len(names) * len(suites):
+        raise ValueError("junit-run-mismatch: declaração de identidade incompleta ou repetida")
+    values = {}
+    for suite in suites:
+        properties = [item for item in suite.findall("properties/property") if item.get("name") in names]
+        if len(properties) != len(names) or {item.get("name") for item in properties} != names:
+            raise ValueError("junit-run-mismatch: cada suíte exige identidade, run_id e run_attempt únicos")
+        for item in properties:
+            name, value = item.get("name"), item.get("value")
+            pattern = r"[1-9][0-9]*" if name in run_names else r"[0-9a-f]{40}"
+            if value is None or re.fullmatch(pattern, value) is None:
+                raise ValueError("junit-run-mismatch: declaração de identidade não canônica")
+            if name in values and values[name] != value:
+                raise ValueError("junit-run-mismatch: declarações de identidade divergentes")
+            values[name] = value
+    return {"junit_run_id": values[run_names[0]], "junit_run_attempt": values[run_names[1]]}
+
+
+def validate_junit_material(suite: dict[str, Any], identity: dict[str, Any]) -> None:
+    embedded = suite.get("junit_subject_sha")
+    hosted = identity["environment"]["runner"] == "github-hosted"
+    if embedded is not None and embedded != identity["subject_sha"]:
+        raise ValueError(
+            "junit-subject-mismatch: o JUnit declara o material "
+            f"{embedded}, não {identity['subject_sha']}"
+        )
+    if hosted and embedded is None:
+        raise ValueError("junit-subject-mismatch: execução GitHub-hosted exige o SHA medido dentro do JUnit")
+    if embedded is not None and suite.get("junit_tree_sha") not in {None, identity["tree_sha"]}:
+        raise ValueError("junit-subject-mismatch: a tree declarada dentro do JUnit difere da identidade")
+    if hosted:
+        if suite.get("junit_tree_sha") != identity["tree_sha"]:
+            raise ValueError("junit-subject-mismatch: execução GitHub-hosted exige a tree medida dentro do JUnit")
+        workflow = identity["workflow"]
+        if (suite.get("junit_run_id"), suite.get("junit_run_attempt")) != (str(workflow["run_id"]), str(workflow["attempt"])):
+            raise ValueError("junit-run-mismatch: JUnit exige run_id e run_attempt exatos da identidade")
 
 
 def declared_totals(suites: list[ET.Element]) -> tuple[dict[str, int], set[str]]:
@@ -1380,18 +1431,7 @@ def suite_binding(junit: Path, identity: dict[str, Any], facts: Path | None,
     if facts is not None:
         facts_data = validate_facts(strict_object(read_bounded(facts), facts.as_posix()), identity, digest)
     suite = parse_junit(raw)
-    embedded = suite.get("junit_subject_sha")
-    if embedded is not None and embedded != identity["subject_sha"]:
-        raise ValueError(
-            "junit-subject-mismatch: o JUnit declara o material "
-            f"{embedded}, não {identity['subject_sha']}"
-        )
-    if identity["environment"]["runner"] == "github-hosted" and embedded is None:
-        # Um JUnit sem o SHA medido pode ter sido produzido em qualquer commit; o recibo escrito à
-        # mão não fecha essa lacuna, então a amostra remota é recusada.
-        raise ValueError("junit-subject-mismatch: execução GitHub-hosted exige o SHA medido dentro do JUnit")
-    if embedded is not None and suite.get("junit_tree_sha") not in {None, identity["tree_sha"]}:
-        raise ValueError("junit-subject-mismatch: a tree declarada dentro do JUnit difere da identidade")
+    validate_junit_material(suite, identity)
     passed_ids = set(suite.pop("_passed_ids"))
     if facts_data is not None and facts_data.get("subtests") is not None:
         suite["subtests_declared"] = facts_data["subtests"]

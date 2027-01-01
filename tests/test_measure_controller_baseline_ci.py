@@ -5,7 +5,9 @@ import os
 import runpy
 import sys
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "measure_controller_baseline_ci.py"
@@ -45,3 +47,21 @@ class MeasureControllerBaselineIdentityTest(unittest.TestCase):
             value = identity(Path(), 1.0)
         self.assertEqual(value["environment"]["runner"], "local")
         self.assertIsNone(value["workflow"])
+
+
+    def test_hosted_embedding_preserves_case_identity_and_binds_each_suite(self):
+        module = runpy.run_path(str(SCRIPT))
+        with TemporaryDirectory() as temp:
+            junit = Path(temp) / "original.xml"
+            junit.write_text('<testsuites><testsuite><testcase name="a"/></testsuite><testsuite>'
+                             '<testcase name="b"/></testsuite></testsuites>', encoding="utf-8")
+            module["embed_subject"](junit, "a" * 40, "b" * 40, {"run_id": 1, "attempt": 2})
+            suites = ET.parse(junit).getroot().findall("testsuite")
+            self.assertEqual(len(suites), 2)
+            for suite, name in zip(suites, ("a", "b"), strict=True):
+                self.assertEqual(suite.find("testcase").get("name"), name)
+                props = [(item.get("name"), item.get("value")) for item in suite.findall("properties/property")]
+                self.assertEqual(props, [
+                    ("skill.subject_sha", "a" * 40), ("skill.tree_sha", "b" * 40),
+                    ("skill.run_id", "1"), ("skill.run_attempt", "2"),
+                ])

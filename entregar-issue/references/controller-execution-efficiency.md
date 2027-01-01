@@ -119,21 +119,19 @@ Orçamento por fase: limite vs bytes carregáveis, casos ou soma dos tempos; cic
 
 ### Controles de recusa
 
-O relatório recusa identidade incompleta, checkout divergente ou sujo fora das saídas da medição (`checkout-dirty`), JUnit de outro material, digest de artefato stale, ID de caso repetido, totais declarados que não fecham, total de testes menor que os casos, execução sem sucesso, coorte misturada, cenário de outro SHA e ambiente local divergente do runtime. Subtestes só são contados quando o recibo de fatos traz a contagem própria e ela coincide com a diferença entre total declarado e casos lidos; sem ela ficam `UNKNOWN`. Tempos inválidos são recusados. Com tempos incompletos, comparação de parede e orçamento de tempo ficam `UNKNOWN`.
+Recusas: identidade incompleta, checkout divergente/sujo fora das saídas de medição (`checkout-dirty`), JUnit de outro material, digest stale, ID repetido, totais inconsistentes ou menores que casos, execução falha, coorte misturada, cenário de outro SHA, ambiente local divergente do runtime e tempos inválidos. Subtestes só contam se fatos declaram contagem própria igual à diferença entre total e casos; senão `UNKNOWN`. Tempos incompletos deixam comparação de parede/orçamento `UNKNOWN`; módulo sem tempos por caso tem segundos/participação `UNKNOWN`, nunca `0.0`.
 
-Execução `github-hosted` exige o recibo de fatos com run/attempt e o SHA medido gravado dentro do próprio JUnit (`skill.subject_sha`/`skill.tree_sha`): um recibo escrito à mão não reaproveita o XML de outro commit. Execução local confere `os` e `python` declarados contra o runtime. O merge preview é registrado quando declarado e permanece `UNKNOWN` quando ausente, sem presumir equivalência entre HEAD e merge SHA. Um baseline gravado em commit posterior ao material é aceito como `stored-record` somente quando o commit medido é ancestral do checkout e a árvore declarada é a árvore desse commit.
-
-Quando a identidade declara `head_sha` e `merge_preview_sha`, o relatório registra a divergência entre merge preview, material e HEAD e a igualdade das árvores resolvidas; árvore não resolvida fica `UNKNOWN`. Módulo sem nenhum tempo por caso fica com segundos e participação `UNKNOWN`, nunca `0.0`.
+Nova medição `github-hosted` exige run/attempt inteiros positivos explícitos em fatos/identidade e quatro propriedades únicas por suíte JUnit, vinculadas à identidade: `skill.subject_sha`, `skill.tree_sha`, `skill.run_id`, `skill.run_attempt` (run/attempt decimais canônicos). Local confere `os`/`python` ao runtime. Merge preview ausente e árvores não resolvidas são `UNKNOWN`; quando declarados, relatam-se divergências HEAD/material/preview e igualdade das árvores resolvidas, nunca presumida.
 
 ### Caminho em GitHub Actions
 
-Na raiz, fora do pacote, `measure_controller_baseline_ci.py` executa a suíte, mede tempo de parede monotônico, grava SHA/árvore no JUnit e exit code observado nos fatos. A identidade usa `GITHUB_SHA` como material e `GITHUB_EVENT_PATH` para HEAD e prévia, com árvore e base resolvidas; o ambiente é observado. Fatos remotos exigem subject_sha, digest do JUnit e exit_code.
+Na raiz, fora do pacote, `measure_controller_baseline_ci.py` executa a suíte, mede parede monotônica, grava SHA/árvore e run/attempt hosted no JUnit antes do digest, e exit code observado nos fatos. Identidade: `GITHUB_SHA` material, `GITHUB_EVENT_PATH` HEAD/prévia, árvore/base resolvidas e ambiente observado. Fatos remotos exigem subject_sha, digest do JUnit e exit_code.
 
-A medição roda no workflow próprio `.github/workflows/controller-baseline.yml` (passo "Run skill tests and measure controller baseline"), e não no workflow de validação: o workflow obrigatório "Structure and tests" não pode ser alterado pela PR que ele mesmo valida, e o pacote de auditoria recusa essa alteração. O workflow é `workflow_dispatch` com concurrency e publica `baseline.json`, `baseline.md`, `junit.xml`, `baseline-facts.json` e `baseline-identity.json` como artefato do SHA medido, com retenção de 90 dias; a suíte roda dentro da medição para que o mesmo processo observe tempo e código de saída. O comando de medição é documentado em bloco próprio, e o validador de classificação confere a paridade dos dois blocos.
+Workflow próprio `.github/workflows/controller-baseline.yml`, passo "Run skill tests and measure controller baseline" (`workflow_dispatch`, concurrency; não validação obrigatória). "Structure and tests" não pode ser alterado pela PR que valida; auditoria recusa. Publica `baseline.json`, `baseline.md`, `junit.xml`, `baseline-facts.json`, `baseline-identity.json` sob nome run/attempt/SHA, retenção 90 dias. Mesmo processo observa parede/exit code; validador de classificação confere paridade do comando com bloco documentado.
 
 ### Consumo canônico
 
-A baseline medida fica versionada na raiz (`baseline.json`, `baseline.md`, `junit.xml`, `baseline-identity.json`, `baseline-facts.json`, `baseline-artifact.json`) e é reproduzida com as fixtures de `references/`:
+Baseline versionada na raiz (`baseline.json`, `baseline.md`, `junit.xml`, `baseline-identity.json`, `baseline-facts.json`, `baseline-artifact.json`). Novas medições usam fixtures de `references/`:
 
 ```bash
 python entregar-issue/scripts/report_controller_baseline.py --root . \
@@ -150,7 +148,7 @@ python entregar-issue/scripts/report_controller_baseline.py --root . \
   --reconciliation entregar-issue/references/controller-baseline-reconciliation.json
 ```
 
-O checkout posterior à medição é aceito como `stored-record` apenas se o SHA medido for ancestral e sua árvore conferir. Após o upload, `entregar-issue/scripts/record_baseline_artifact.py` lê run e artefato pela API oficial, verifica o HEAD e registra os SHA-256 do artefato e dos arquivos em `baseline-artifact.json`, acrescentando `artifact` à identidade. Artefato sem registro ou `junit.xml` de outro run são recusados.
+Checkout posterior: `stored-record` requer material ancestral/árvore exata, sem dispensar vínculos novos. Após upload: `python entregar-issue/scripts/record_baseline_artifact.py --run <id> --attempt <n> --zip <ZIP-original> --dir <diretorio>` confere tentativa/job/artefato pela API, tamanho/SHA-256 do ZIP, cinco membros regulares, bytes baixados e XML/fatos/identidade antes de gravar `baseline-artifact.json` e `artifact` na identidade. Aquisição sem ZIP original, ou relatório sem registro/run/attempt exato: recusa. Recibo registra aquisição, não assina; relatório verifica consistência, não autentica origem. Histórico imutável: reproduzir com fontes/fixtures pinadas originais, sem reetiquetar XML, completar fatos ou registrar de novo. Sem attempt no XML e ZIP original, vínculo original XML/upload é `UNKNOWN`.
 
 `scripts/report_controller_efficiency.py --baseline baseline.json` exige plano atual consistente; baseline histórica separada; não a recalcula nem alega ganho. #247: custo/risco. #248: carga equivalente.
 

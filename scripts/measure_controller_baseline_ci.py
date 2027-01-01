@@ -105,16 +105,19 @@ def summary_counts(output: str) -> dict[str, int]:
     return counts
 
 
-def embed_subject(junit: Path, subject: str, tree: str) -> None:
+def embed_subject(junit: Path, subject: str, tree: str, workflow: dict | None = None) -> None:
     """Grava o material medido dentro do JUnit, onde o recibo não pode reescrever."""
     tree_xml = ET.parse(junit)
     document = tree_xml.getroot()
     suites = [document] if document.tag == "testsuite" else [item for item in document if item.tag == "testsuite"]
+    fields = [("skill.subject_sha", subject), ("skill.tree_sha", tree)]
+    if workflow is not None:
+        fields.extend((("skill.run_id", str(workflow["run_id"])), ("skill.run_attempt", str(workflow["attempt"]))))
     for suite in suites:
         properties = suite.find("properties")
         if properties is None:
             properties = ET.SubElement(suite, "properties")
-        for name, value in (("skill.subject_sha", subject), ("skill.tree_sha", tree)):
+        for name, value in fields:
             ET.SubElement(properties, "property", {"name": name, "value": value})
     tree_xml.write(junit, encoding="utf-8", xml_declaration=True)
 
@@ -207,7 +210,7 @@ def main() -> int:
         positive_env("GITHUB_RUN_ATTEMPT")
     exit_code, wall, output = run_suite(root)
     data = identity(root, wall)
-    embed_subject(root / "junit.xml", data["subject_sha"], data["tree_sha"])
+    embed_subject(root / "junit.xml", data["subject_sha"], data["tree_sha"], data["workflow"])
     (root / "baseline-identity.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     (root / "baseline-facts.json").write_text(json.dumps(facts(root, data, exit_code, output), indent=2) + "\n", encoding="utf-8")
     if exit_code != 0:
