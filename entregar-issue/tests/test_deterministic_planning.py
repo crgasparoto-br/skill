@@ -357,6 +357,78 @@ class PlanningTests(unittest.TestCase):
                 {name: item["fingerprint"] for name, item in first["stages"].items()},
             )
 
+    def test_material_head_invalidates_final_gate_without_repeating_implementation(self):
+        with tempfile.TemporaryDirectory() as temp_value:
+            temp = Path(temp_value)
+            context = self.init_context(temp)
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/service.py"]))
+            identity = temp / "identity.json"
+
+            def refresh(fields, *extra):
+                identity.write_text(json.dumps(fields))
+                invoke_main(CONTROLLER, [
+                    "refresh-context", "--context", str(context), "--identity-file", str(identity), *extra,
+                ])
+
+            refresh({"head_sha": "a" * 40, "base_sha": "b" * 40, "merge_preview_sha": "c" * 40})
+            previous_path = temp / "first.json"
+            first = self.run_plan(context, changed, previous_path)
+            expected = first["execution_order"][first["execution_order"].index("final-gate"):]
+            self.assertEqual(expected, [
+                "final-gate", "internal-adversarial-gate", "freeze", "remote-gate", "decision",
+            ])
+
+            cases = [
+                ("new-head", {"head_sha": "d" * 40}, expected, []),
+                ("same-head", {"head_sha": "d" * 40}, [], []),
+                ("base-preview-only", {"base_sha": "e" * 40, "merge_preview_sha": "f" * 40},
+                 expected[1:], []),
+                ("preview-only", {"merge_preview_sha": "1" * 40}, expected[1:], []),
+                ("observation", {"observed_at": "2026-08-05T12:30:00Z"}, [], ["--metric", "subskill_calls"]),
+                ("unknown-head", {"head_sha": None}, expected, []),
+                ("known-head", {"head_sha": "2" * 40}, expected, []),
+            ]
+            for label, fields, invalidated, extra in cases:
+                with self.subTest(label=label):
+                    refresh(fields, *extra)
+                    out = temp / f"{label}.json"
+                    plan = self.run_plan(context, changed, out, "--previous-plan", str(previous_path))
+                    self.assertEqual(plan["invalidated_stages"], invalidated)
+                    self.assertEqual(plan["reusable_stages"], [
+                        stage for stage in plan["execution_order"] if stage not in invalidated
+                    ])
+                    self.assertEqual(
+                        plan["stages"]["implementation"]["fingerprint"],
+                        first["stages"]["implementation"]["fingerprint"],
+                    )
+                    previous_path = out
+
+    def test_old_final_gate_fingerprint_replans_without_repeating_implementation(self):
+        with tempfile.TemporaryDirectory() as temp_value:
+            temp = Path(temp_value)
+            context = self.init_context(temp)
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/service.py"]))
+            previous_path = temp / "previous.json"
+            current_inputs = PLANNER.stage_inputs_for_plan
+
+            def legacy_inputs(*args, **kwargs):
+                inputs = current_inputs(*args, **kwargs)
+                inputs["final-gate"] = inputs["final-gate"][:-1]
+                return inputs
+
+            # Build the historical v2 fingerprint with precisely the old gate inputs.
+            with patch.object(PLANNER, "stage_inputs_for_plan", side_effect=legacy_inputs):
+                previous = self.run_plan(context, changed, previous_path)
+            current = self.run_plan(context, changed, temp / "current.json", "--previous-plan", str(previous_path))
+            self.assertEqual(current["invalidated_stages"], [
+                "final-gate", "internal-adversarial-gate", "freeze", "remote-gate", "decision",
+            ])
+            self.assertEqual(current["stages"]["implementation"], previous["stages"]["implementation"] | {
+                "reused": True, "invalidated_by": [],
+            })
+
     def test_workflow_inventory_invalidates_only_remote_audit_and_decision(self):
         with tempfile.TemporaryDirectory() as temp_value:
             temp = Path(temp_value)
