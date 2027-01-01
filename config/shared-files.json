@@ -3,6 +3,12 @@
   "description": "Arquivos operacionais compartilhados entre skills fora de contracts/. Cada skill e empacotada isoladamente, entao a copia e necessaria; a fonte canonica e a unica editavel. Regenerar com scripts/sync_contracts.py --write.",
   "groups": [
     {
+      "canonical": "corrigir-ci/scripts/validate_delivery_recovery_envelope.py",
+      "copies": [
+        "entregar-issue/scripts/validate_delivery_recovery_envelope.py"
+      ]
+    },
+    {
       "canonical": "auditar-issue/schemas/controller-audit-result.schema.json",
       "copies": [
         "entregar-issue/schemas/controller-audit-result.schema.json"
