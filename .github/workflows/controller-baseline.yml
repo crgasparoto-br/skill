@@ -5,6 +5,15 @@ name: Measure controller baseline
 # deveria justamente enxergar. O dispatch escolhe a ref; GITHUB_SHA é o material medido.
 on:
   workflow_dispatch:
+    inputs:
+      direct_main:
+        description: Prospective serial baseline on exact main (not a benchmark)
+        type: boolean
+        default: false
+      expected_sha:
+        description: Exact approved main SHA, required in direct_main mode
+        type: string
+        required: false
 
 concurrency:
   group: controller-baseline-${{ github.ref }}
@@ -27,6 +36,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Python
+        if: ${{ !inputs.direct_main }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -36,16 +46,32 @@ jobs:
             auditar-issue/requirements-dev.lock.txt
             entregar-issue/requirements-dev.lock.txt
 
+      - name: Set up Python without Actions cache
+        if: ${{ inputs.direct_main }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
       - name: Install test dependencies from lockfiles
+        if: ${{ !inputs.direct_main }}
+        run: python -m pip install --require-hashes -r requirements.lock.txt -r entregar-issue/requirements-dev.lock.txt -r auditar-issue/requirements-dev.lock.txt
+
+      - name: Install test dependencies without pip cache
+        if: ${{ inputs.direct_main }}
+        env:
+          PIP_NO_CACHE_DIR: "1"
         run: python -m pip install --require-hashes -r requirements.lock.txt -r entregar-issue/requirements-dev.lock.txt -r auditar-issue/requirements-dev.lock.txt
 
       # A suíte roda dentro da medição para que o tempo de parede e o código de saída sejam
       # observados pelo mesmo processo que gera o recibo. O SHA medido é gravado dentro do JUnit.
       - name: Run skill tests and measure controller baseline
+        env:
+          CONTROLLER_BASELINE_DIRECT_MAIN: ${{ inputs.direct_main }}
+          CONTROLLER_BASELINE_EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: python scripts/measure_controller_baseline_ci.py --root .
 
       - name: Upload controller baseline
-        if: always()
+        if: ${{ always() && !inputs.direct_main }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: controller-baseline-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
@@ -55,5 +81,19 @@ jobs:
             junit.xml
             baseline-facts.json
             baseline-identity.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload direct-main controller baseline
+        if: ${{ success() && inputs.direct_main }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: controller-baseline-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/controller-baseline-direct-main/baseline.json
+            ${{ runner.temp }}/controller-baseline-direct-main/baseline.md
+            ${{ runner.temp }}/controller-baseline-direct-main/junit.xml
+            ${{ runner.temp }}/controller-baseline-direct-main/baseline-facts.json
+            ${{ runner.temp }}/controller-baseline-direct-main/baseline-identity.json
           if-no-files-found: error
           retention-days: 90

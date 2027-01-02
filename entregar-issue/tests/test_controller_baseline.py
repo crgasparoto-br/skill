@@ -7,6 +7,7 @@ não instrumentada seria convertida em zero.
 """
 from __future__ import annotations
 
+import copy
 import io
 import json
 import stat
@@ -22,6 +23,7 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
+import benchmark_aa_b as benchmark  # noqa: E402 - caminho da skill fora do pacote raiz
 import record_baseline_artifact as recorder  # noqa: E402 - caminho da skill fora do pacote raiz
 import report_controller_baseline as baseline  # noqa: E402 - caminho da skill fora do pacote raiz
 
@@ -768,6 +770,260 @@ class CheckoutBindingTest(unittest.TestCase):
             self.assertEqual(
                 [row["maximum"] for row in report(restored)["budgets"]["effective_policy_dimensions"]], [1, 1],
             )
+
+    def direct_report_fixture(self, root):
+        for name in baseline.DIRECT_CONFIG:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((SCRIPTS.parents[1] / name).read_bytes())
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=root, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "direct-main fixture"], cwd=root, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=root, text=True).strip()
+        sources = {name: baseline.sha256((root / name).read_bytes()).removeprefix("sha256:")
+                   for name in baseline.DIRECT_CONFIG}
+        value = identity(
+            repository="crgasparoto-br/skill", cohort="ci-baseline-245-direct-main",
+            subject_sha=head, tree_sha=tree, base_ref="main", base_sha=head, route="direct-main",
+            command="python -m pytest -q -c pytest.ini -n 0 -p no:cacheprovider "
+                    "--junitxml=../controller-baseline-direct-main/junit.xml",
+            environment={"runner": "github-hosted", "os": "linux-x86_64", "python": "3.12.16", "image": "fixture-image"},
+            workflow={"name": "Measure controller baseline", "run_id": 1, "attempt": 1, "job": "measure"},
+            comparison_profile_version=1, parallelism=1, cache_policy=baseline.DIRECT_CACHE,
+            configuration_sources=sources, workload={
+                "entrypoint": "measure-controller-baseline-serial", "covered_operations": ["full-pytest-serial"],
+                "params": {"versions_sha256": "1" * 64, "configuration_sha256": baseline.profile_digest(sources)},
+            },
+        )
+        xml = ET.fromstring(JUNIT)
+        props = ET.SubElement(xml.find("testsuite"), "properties")
+        for key, item in (("skill.subject_sha", head), ("skill.tree_sha", tree),
+                          ("skill.run_id", "1"), ("skill.run_attempt", "1")):
+            ET.SubElement(props, "property", {"name": key, "value": item})
+        junit = root / "junit.xml"
+        junit.write_bytes(ET.tostring(xml, encoding="utf-8"))
+        facts = {
+            "subject_sha": head, "tree_sha": tree, "junit_sha256": baseline.sha256(junit.read_bytes()).removeprefix("sha256:"),
+            "run_id": 1, "attempt": 1, "exit_code": 0, "command": value["command"], "pytest_seconds": 5.0,
+            "comparison_profile_sha256": baseline.direct_profile_digest(value),
+        }
+        fact_path = write_json(root / "baseline-facts.json", facts)
+        report = baseline.build_report(root, value, junit, fact_path, root / "config/context-budget.json", None)
+        return value, facts, report
+
+    def test_direct_main_canonical_report_rejects_profile_and_source_drift(self):
+        with TemporaryDirectory() as directory:
+            root = build_root(Path(directory))
+            value, facts, report = self.direct_report_fixture(root)
+            self.assertEqual(report["identity"], value)
+            self.assertEqual(report["binding"]["checkout"]["status"], "verified")
+            self.assertEqual(report["wall_comparison"]["wall_seconds"], 5.0)
+            self.assertEqual(report["suite"]["sum_case_seconds"], 4.0)
+            self.assertEqual(report["cohorts"]["status"], "UNKNOWN")
+            self.assertEqual(report["g0"]["status"], "UNKNOWN")
+            for field, invalid in (("route", "promotion"), ("parallelism", True), ("parallelism", 2),
+                                   ("comparison_profile_version", True), ("base_sha", "f" * 40)):
+                with (
+                    self.subTest(field=field, invalid=invalid),
+                    self.assertRaisesRegex(ValueError, "direct-main"),
+                ):
+                    baseline.validate_identity({**value, field: invalid})
+            with self.assertRaisesRegex(ValueError, "perfil direct-main"):
+                baseline.validate_facts({**facts, "comparison_profile_sha256": "0" * 64}, value,
+                                        report["binding"]["junit_sha256"])
+            changed = copy.deepcopy(value)
+            changed["configuration_sources"]["pytest.ini"] = "0" * 64
+            changed["workload"]["params"]["configuration_sha256"] = baseline.profile_digest(changed["configuration_sources"])
+            baseline.validate_identity(changed)
+            with self.assertRaisesRegex(ValueError, "configuração direct-main diverge"):
+                baseline.validate_direct_configuration(root, changed)
+
+            raw = {"baseline.json": json.dumps(report).encode(), "baseline.md": b"fixture",
+                   "junit.xml": (root / "junit.xml").read_bytes(),
+                   "baseline-identity.json": json.dumps(value).encode(),
+                   "baseline-facts.json": json.dumps(facts).encode()}
+            parsed = baseline.parse_junit(raw["junit.xml"])
+            recorder.validate_direct_report(raw, value, parsed, facts)
+            changed_report = copy.deepcopy(report)
+            changed_report["suite"]["sum_case_seconds"] += 1
+            with self.assertRaisesRegex(ValueError, "relatório diverge do JUnit"):
+                recorder.validate_direct_report({**raw, "baseline.json": json.dumps(changed_report).encode()},
+                                                value, parsed, facts)
+
+    def test_direct_main_v2_consumes_actual_fixture_report_bytes_without_samples(self):
+        with TemporaryDirectory() as directory:
+            temp = Path(directory)
+            root = build_root(temp)
+            value, _facts, report = self.direct_report_fixture(root)
+            reference_dir = temp / "references"
+            reference_dir.mkdir()
+            references = SCRIPTS.parent / "references"
+            plan = json.loads((references / "benchmark-aa-b-plan-v2.json").read_text())
+            route_source = "performance-critical-path-gate.md"
+            (reference_dir / route_source).write_bytes((references / route_source).read_bytes())
+            source = write_json(reference_dir / "baseline.json", report)
+            plan["claim"] = "fixture-validation"
+            plan["baseline"] = {key: value[key] for key in (
+                "cohort", "repository", "subject_sha", "tree_sha", "provenance", "command",
+                "workload", "route", "cache_policy", "parallelism",
+            )}
+            plan["baseline"].update(status="declared", runner=value["environment"]["runner"],
+                                    environment={key: value["environment"][key] for key in ("os", "python", "image")})
+            plan["candidate"]["cohort"] = value["cohort"]
+            metric = next(item for item in plan["metrics"] if item["id"] == "suite.wall_seconds")
+            metric["provenance"] = "fixture"
+            metric["baseline_reference"] = {"source": f"baseline.json#{baseline.sha256(source.read_bytes())}", "value": 5.0}
+            sum_metric = next(item for item in plan["metrics"] if item["id"] == "suite.sum_case_seconds")
+            sum_metric["provenance"] = "fixture"
+            sum_metric["baseline_reference"] = {"source": metric["baseline_reference"]["source"], "value": 4.0}
+            result = benchmark.evaluate(plan, root=reference_dir)
+            self.assertEqual(result["verdict"], "inconclusive")
+            self.assertFalse(result["gain_claimed"])
+            binding = result["baseline_reference_bindings"][0]
+            self.assertEqual(binding["scope"], "reference-only-not-sample")
+            self.assertEqual(binding["provenance"], "fixture")
+            self.assertEqual(binding["source_sha256"], baseline.sha256(source.read_bytes()))
+            self.assertIsNone(binding["receipt_sha256"])
+            self.assertEqual(result["baseline_reference_bindings"][1]["metric"], "suite.sum_case_seconds")
+            self.assertNotIn("samples", result["metrics"][0])
+            for mutation in ("value", "digest", "denominator", "workload", "real-claim", "cases-discovered"):
+                with self.subTest(mutation=mutation):
+                    invalid = copy.deepcopy(plan)
+                    item = next(row for row in invalid["metrics"] if row["id"] == "suite.wall_seconds")
+                    if mutation == "value":
+                        item["baseline_reference"]["value"] = 6.0
+                    elif mutation == "digest":
+                        item["baseline_reference"]["source"] = "baseline.json#sha256:" + "0" * 64
+                    elif mutation == "denominator":
+                        item["denominator"] = "sum of case seconds in one full pytest run"
+                    elif mutation == "workload":
+                        invalid["baseline"]["workload"]["params"]["versions_sha256"] = "2" * 64
+                    elif mutation == "real-claim":
+                        invalid["claim"] = "real-execution"
+                    else:
+                        cases = next(row for row in invalid["metrics"] if row["id"] == "suite.cases")
+                        cases["provenance"] = "fixture"
+                        cases["baseline_reference"] = {"source": metric["baseline_reference"]["source"], "value": 3}
+                    rejected = benchmark.evaluate(invalid, root=reference_dir)
+                    self.assertEqual(rejected["verdict"], "rejected")
+                    self.assertFalse(rejected["gain_claimed"])
+                    self.assertTrue(rejected["errors"])
+
+    def test_direct_main_reference_requires_canonical_acquisition_receipt(self):
+        with TemporaryDirectory() as directory:
+            temp = Path(directory)
+            root = build_root(temp)
+            value, facts, _fixture_report = self.direct_report_fixture(root)
+            # Emulate the hosted receipt contract with a synthetic Git/JUnit fixture and mocked API.
+            # No actual hosted execution or benchmark is asserted by this test.
+            value["provenance"] = "observed"
+            value["environment"]["image"] = "ubuntu26/20261214.36.1"
+            facts["comparison_profile_sha256"] = baseline.direct_profile_digest(value)
+            write_json(root / "baseline-facts.json", facts)
+            report = baseline.build_report(root, value, root / "junit.xml", root / "baseline-facts.json",
+                                           root / "config/context-budget.json", None)
+            raw = {"baseline.json": json.dumps(report).encode(), "baseline.md": b"synthetic diagnostic",
+                   "junit.xml": (root / "junit.xml").read_bytes(),
+                   "baseline-identity.json": json.dumps(value).encode(),
+                   "baseline-facts.json": json.dumps(facts).encode()}
+            downloaded = temp / "downloaded"
+            downloaded.mkdir()
+            for name, content in raw.items():
+                (downloaded / name).write_bytes(content)
+            zip_path = temp / "original.zip"
+            with zipfile.ZipFile(zip_path, "w") as archive:
+                for name, content in raw.items():
+                    archive.writestr(name, content)
+            head = value["subject_sha"]
+            repo = {"id": 10, "full_name": recorder.REPO}
+            run = {"id": 1, "run_attempt": 1, "head_sha": head, "head_branch": "main", "repository": repo,
+                   "head_repository": repo, "path": recorder.WORKFLOW_PATH, "event": "workflow_dispatch",
+                   "status": "completed", "conclusion": "success"}
+            job = {"id": 3, "name": recorder.JOB_NAME, "run_id": 1, "run_attempt": 1,
+                   "head_sha": head, "status": "completed", "conclusion": "success"}
+            artifact = {"id": 9, "name": f"controller-baseline-1-1-{head}", "expired": False,
+                        "digest": baseline.sha256(zip_path.read_bytes()), "size_in_bytes": zip_path.stat().st_size,
+                        "workflow_run": {"id": 1, "repository_id": 10, "head_repository_id": 10, "head_sha": head}}
+            responses = {
+                "actions/runs/1/attempts/1": run,
+                "actions/runs/1/attempts/1/jobs?per_page=100": {"total_count": 1, "jobs": [job]},
+                "actions/runs/1/artifacts?per_page=100": {"total_count": 1, "artifacts": [artifact]},
+            }
+            args = recorder.argparse.Namespace(run=1, attempt=1, zip=str(zip_path), dir=str(downloaded))
+            with patch.object(recorder, "gh_api", side_effect=responses.__getitem__):
+                _updated, record = recorder.acquire(args)
+                self.assertEqual(record["job_id"], 3)
+                self.assertEqual(record["route"], "direct-main")
+                run["head_branch"] = "develop"
+                with self.assertRaisesRegex(ValueError, "ref/attempt"):
+                    recorder.acquire(args)
+                run["head_branch"] = "main"
+                job["conclusion"] = "failure"
+                with self.assertRaisesRegex(ValueError, "não terminou com sucesso"):
+                    recorder.acquire(args)
+            source = downloaded / "baseline.json"
+            receipt = write_json(downloaded / "baseline-artifact.json", record)
+            arm = {key: value[key] for key in ("cohort", "repository", "subject_sha", "tree_sha", "provenance",
+                                               "command", "workload", "route", "cache_policy", "parallelism")}
+            arm.update(status="declared", runner=value["environment"]["runner"],
+                       environment={key: value["environment"][key] for key in ("os", "python", "image")})
+            metric = {"id": "suite.wall_seconds", "source": "suite", "unit": "seconds", "denominator": "one full pytest run",
+                      "provenance": "observed", "baseline_reference": {
+                          "source": f"baseline.json#{baseline.sha256(source.read_bytes())}", "value": 5.0,
+                          "artifact_record": f"baseline-artifact.json#{baseline.sha256(receipt.read_bytes())}",
+                      }}
+            compatible = benchmark.bind_direct_reference(metric, arm, "real-execution", downloaded)
+            self.assertEqual(compatible["scope"], "reference-only-not-sample")
+            self.assertNotIn("samples", compatible)
+            for key, invalid in (("job_id", 0), ("run_id", 2), ("head_sha", "0" * 40), ("attempt", 2)):
+                with (
+                    self.subTest(key=key),
+                    self.assertRaisesRegex(ValueError, "recibo de aquisição"),
+                ):
+                    benchmark.validate_reference_receipt({**record, key: invalid}, report,
+                                                         baseline.sha256(source.read_bytes()))
+            for invalid_source in (None, "fixture", "gh api actions/runs/2/attempts/1"):
+                with self.subTest(source=invalid_source):
+                    mutated_receipt = write_json(receipt, {**record, "source": invalid_source})
+                    metric["baseline_reference"]["artifact_record"] = f"baseline-artifact.json#{baseline.sha256(mutated_receipt.read_bytes())}"
+                    with self.assertRaisesRegex(ValueError, "fonte canônica"):
+                        benchmark.bind_direct_reference(metric, arm, "real-execution", downloaded)
+            write_json(receipt, record)
+            metric["baseline_reference"]["artifact_record"] = f"baseline-artifact.json#{baseline.sha256(receipt.read_bytes())}"
+            for field, unknown in (("os", "UNKNOWN"), ("python", "UNKNOWN"), ("image", "UNKNOWN"),
+                                   ("image", "ubuntu26/UNKNOWN")):
+                with self.subTest(environment=field, value=unknown):
+                    changed_report = copy.deepcopy(report)
+                    changed_identity = changed_report["identity"]
+                    changed_identity["environment"][field] = unknown
+                    changed_facts = {**facts, "comparison_profile_sha256": baseline.direct_profile_digest(changed_identity)}
+                    fact_path = write_json(root / "baseline-facts.json", changed_facts)
+                    with self.assertRaisesRegex(ValueError, "ambiente efetivo direct-main"):
+                        baseline.build_report(root, changed_identity, root / "junit.xml", fact_path,
+                                              root / "config/context-budget.json", None)
+                    changed_source = write_json(source, changed_report)
+                    changed_record = copy.deepcopy(record)
+                    changed_record["files"]["baseline.json"] = baseline.sha256(changed_source.read_bytes())
+                    changed_record["files"]["baseline-identity.json"] = baseline.sha256(json.dumps(changed_identity).encode())
+                    changed_record["files"]["baseline-facts.json"] = baseline.sha256(json.dumps(changed_facts).encode())
+                    changed_receipt = write_json(receipt, changed_record)
+                    changed_metric = copy.deepcopy(metric)
+                    changed_metric["baseline_reference"].update(
+                        source=f"baseline.json#{baseline.sha256(changed_source.read_bytes())}",
+                        artifact_record=f"baseline-artifact.json#{baseline.sha256(changed_receipt.read_bytes())}",
+                    )
+                    changed_arm = copy.deepcopy(arm)
+                    changed_arm["environment"][field] = unknown
+                    with self.assertRaisesRegex(ValueError, "ambiente efetivo direct-main"):
+                        benchmark.bind_direct_reference(changed_metric, changed_arm, "real-execution", downloaded)
+            source.write_bytes(raw["baseline.json"])
+            write_json(receipt, record)
+            del metric["baseline_reference"]["artifact_record"]
+            with self.assertRaisesRegex(ValueError, "recibo original"):
+                benchmark.bind_direct_reference(metric, arm, "real-execution", downloaded)
 
 
 class BaselineCliTest(unittest.TestCase):
