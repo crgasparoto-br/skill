@@ -1295,6 +1295,155 @@ def cycle_policy(root: Path, identity: dict[str, Any], checkout: dict[str, Any])
             "configured_limit": None, "reason": "contexto efetivo da execução não fornecido"}
 
 
+def material_policy_sources(root: Path, subject: str, paths: tuple[str, ...]) -> tuple[list[dict], list[str]] | None:
+    sources, contents = [], []
+    for path in paths:
+        try:
+            content = git_output(root, "show", f"{subject}:{path}")
+            blob = git_output(root, "rev-parse", f"{subject}:{path}")
+        except UnicodeError:
+            return None
+        if content is None or not SHA.fullmatch(blob or ""):
+            return None
+        sources.append({"path": path, "blob": blob})
+        contents.append(content)
+    return sources, contents
+
+
+def snapshot_policy(contents: list[str]) -> dict[str, int] | None:
+    delivery, remediation, guidance = contents
+
+    def unique_fields(pairs: list[tuple]) -> dict:
+        value = dict(pairs)
+        if len(value) != len(pairs):
+            raise ValueError("duplicate CI policy field")
+        return value
+
+    try:
+        contract = json.loads(delivery, object_pairs_hook=unique_fields)
+        modes = contract["modes"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    expected = {
+        "delivery-snapshot": {
+            "owner": "entregar-issue",
+            "observation": "single-snapshot-per-material-sha",
+            "waits_until_terminal": False,
+            "pending_ends_remote_wait": True,
+            "handoff_required_before_return": True,
+            "may_rerun_or_dispatch": False
+        },
+        "ci-remediation-loop": {
+            "owner": "corrigir-ci",
+            "observation": "monitor-until-material-terminal",
+            "waits_until_terminal": True,
+            "pending_ends_remote_wait": False,
+            "may_rerun_or_dispatch": False,
+            "may_write_delivery_audit_artifacts": False,
+            "post_material_green_transition": "return-to-caller:finalize-after-ci",
+            "terminal_delivery_owner": "entregar-issue"
+        }
+    }
+    if (delivery != remediation or not positive_int(contract.get("schema_version"))
+            or contract["schema_version"] != 2
+            or json.dumps(modes, sort_keys=True) != json.dumps(expected, sort_keys=True)
+            or contract.get("mutual_exclusion") !=
+            "Only one CI owner mode may be active for a material SHA at a time."
+            or contract.get("governed_delivery_rule") !=
+            "After material CI is terminal green, corrigir-ci closes CI ownership and returns a structured "
+            "envelope to the existing entregar-issue controller. Only entregar-issue performs finalize-after-ci, "
+            "post-write refreeze, result-only publication, and terminal handoff validation. corrigir-ci never "
+            "recursively invokes entregar-issue from delegated mode."):
+        return None
+    if not all(text in guidance for text in (
+            "faz no maximo **uma observacao inicial** de CI por SHA candidato",
+            "Ler jobs, steps, logs e artefatos ja existentes faz parte desse snapshot.",
+            "transferir imediatamente para `corrigir-ci` na mesma invocacao de nivel superior.",
+            "Essa delegacao nao e custo proibido nem polling duplicado",
+            "os owners sao mutuamente exclusivos.",
+    )):
+        return None
+    return {"maximum": 1}
+
+
+def replacement_policy(contents: list[str]) -> dict[str, int] | None:
+    guidance, source = contents
+    if (re.findall(r"replacement_pr_budget\s*=\s*([^\x60\s]+)", guidance) != ["1"] * 4
+            or "Aplicar `replacement_pr_budget=1` por invocacao." not in guidance
+            or "Nao abrir uma segunda PR substituta automaticamente." not in guidance):
+        return None
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    mains = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main"]
+    if len(mains) != 1:
+        return None
+    main = mains[0]
+    # Match typed branch and exact return shape; no execution of historical source.
+    closed = ast.parse('''
+if args.pr_state != "open":
+    return emit("replacement-required", "replacement-pr-last-resort",
+                f"original-pr-{args.pr_state}", replacement_pr_budget=1)
+''').body[0]
+    sibling = ast.parse('''
+return emit("ready", "replace-result-only-child-in-original-pr",
+            "sibling-result-only-children-share-material-parent",
+            material_head_sha=current_material, expected_remote_head_sha=args.current_head_sha,
+            requires_force_ref_update=True, force_scope="branch-ref-only",
+            requires_prepublication_terminal_simulation=True, replacement_pr_budget=0)
+''').body[0]
+    ordinary = ast.parse('''
+return emit("ready", "publish-in-original-pr", "original-branch-still-at-material-head",
+            material_head_sha=current_material, requires_force_ref_update=False,
+            requires_prepublication_terminal_simulation=True)
+''').body[0]
+    declarations = [node for node in ast.walk(tree)
+                    if isinstance(node, ast.keyword) and node.arg == "replacement_pr_budget"]
+    conflicting = any(isinstance(node, ast.Constant) and node.value == "replacement_pr_budget"
+                      for node in ast.walk(tree))
+    if (len(declarations) != 2 or conflicting
+            or not any(ast.dump(node) == ast.dump(closed) for node in main.body)
+            or not any(ast.dump(node) == ast.dump(ordinary) for node in ast.walk(main))
+            or ast.dump(main.body[-1]) != ast.dump(sibling)):
+        return None
+    return {"maximum": 1, "same_pr_sibling_budget": 0}
+
+
+def effective_policy_dimensions(root: Path, identity: dict[str, Any],
+                                checkout: dict[str, Any]) -> list[dict[str, Any]]:
+    specs = (
+        ("initial-ci-snapshot", "observations-per-material-sha", (
+            "entregar-issue/contracts/ci-ownership.json",
+            "corrigir-ci/contracts/ci-ownership.json",
+            "entregar-issue/references/controller-execution-efficiency.md",
+        ), snapshot_policy),
+        ("replacement-pr", "prs-per-invocation", (
+            "entregar-issue/references/result-only-pr-recovery.md",
+            "entregar-issue/scripts/validate_result_only_pr_recovery.py",
+        ), replacement_policy),
+    )
+    subject = identity["subject_sha"]
+    rows = []
+    for phase, unit, paths, parse in specs:
+        row = {"phase": phase, "ownership": "entregar-issue", "unit": unit, "status": "UNKNOWN",
+               "configured_limit": None, "consumption": None, "authority": "UNKNOWN",
+               "reason": "política do material não comprovada"}
+        if checkout["status"] in ("verified", "stored-record"):
+            material = material_policy_sources(root, subject, paths)
+            if material is not None:
+                sources, contents = material
+                # git_output strips text; only identical blobs prove byte-identical copies.
+                copy_drift = phase == "initial-ci-snapshot" and sources[0]["blob"] != sources[1]["blob"]
+                limits = None if copy_drift else parse(contents)
+                if limits is not None:
+                    row.update(limits, status="declared-policy", subject_sha=subject,
+                               tree_sha=identity["tree_sha"], sources=sources,
+                               reason="declaração do material; execução e autorização não observadas")
+        rows.append(row)
+    return rows
+
+
 def budget_consumption(measure: str, context: dict[str, Any], suite: dict[str, Any]) -> int | float | None:
     """Consumo medido da fase; `UNKNOWN` declarado nunca vira zero."""
     if measure == "initial_load_bytes":
@@ -1656,6 +1805,8 @@ def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path 
         wall = facts_data.get("pytest_seconds")
     policy = cycle_policy(root, identity, checkout) if budgets is not None else None
     budget_report = budgets_report(budgets, context, suite, policy=policy, wall_seconds=wall, history=history_report)
+    if budgets is not None:
+        budget_report["effective_policy_dimensions"] = effective_policy_dimensions(root, identity, checkout)
     recon_report = reconciliation_record(recon)
     hotspot_data = hotspot_report(suite, hotspots)
     cohort_data = cohorts_record(cohorts, identity)
@@ -1787,6 +1938,22 @@ def suite_lines(report: dict[str, Any]) -> list[str]:
     return lines
 
 
+def policy_dimension_lines(dimensions: list[dict[str, Any]]) -> list[str]:
+    if not dimensions:
+        return ["Política efetiva das demais fases: UNKNOWN no relatório."]
+    lines = ["Política efetiva fora das declarações vinculadas: UNKNOWN no relatório."]
+    for dimension in dimensions:
+        limit = dimension.get("maximum", "UNKNOWN")
+        sibling = dimension.get("same_pr_sibling_budget")
+        extra = f"; filho irmão na mesma PR: {sibling}" if sibling is not None else ""
+        lines.append(
+            f"- {dimension['phase']} ({dimension['unit']}): limite declarado {limit}{extra}; "
+            f"subject `{dimension.get('subject_sha', 'UNKNOWN')}`; "
+            "configuração, consumo e autoridade UNKNOWN."
+        )
+    return lines
+
+
 def cost_lines(report: dict[str, Any]) -> list[str]:
     lines = ["", "## Orçamentos por fase", ""]
     if report["budgets"]["status"] == "declared":
@@ -1816,7 +1983,7 @@ def cost_lines(report: dict[str, Any]) -> list[str]:
                         f"- Tempo de suíte: soma dos casos; parede {wall if wall is not None else 'UNKNOWN'} s; "
                         f"base da referência `{row.get('reference_basis', 'UNKNOWN')}`; comparação UNKNOWN."
                     )
-            lines.append("Política efetiva das demais fases: UNKNOWN no relatório.")
+            lines.extend(policy_dimension_lines(report["budgets"].get("effective_policy_dimensions", [])))
     else:
         lines.append("UNKNOWN: " + report["budgets"]["reason"])
     lines += ["", "## Candidatos de custo", "", "| Candidato | Casos | Segundos | Estado |", "| --- | ---: | ---: | --- |"]
