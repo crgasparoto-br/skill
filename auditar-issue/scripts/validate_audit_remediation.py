@@ -39,24 +39,26 @@ def failed_gate(item: dict) -> dict | None:
     if not isinstance(value, dict) or value.get("deterministic") is not True:
         return None
     command = normalize_command(value.get("command"))
-    if not command:
-        return None
     result = {
         "name": str(value.get("name") or "deterministic-gate"),
         "command": command,
+        "raw_command": value.get("command"),
         "subject_sha": str(value.get("subject_sha") or ""),
         "exit_code": value.get("observed_exit_code"),
         "evidence_sha256": str(value.get("evidence_sha256") or ""),
     }
     if "identity_binding" in value:
-        result.update(identity_binding=value["identity_binding"], raw_command=value.get("command"),
-                      raw_log=value.get("raw_log"))
+        result.update(identity_binding=value["identity_binding"], raw_log=value.get("raw_log"))
     return result
 
 
 def normalize_source(report: dict) -> tuple[str, str, list[dict]]:
     rejection = str(report.get("rejection_id") or "").strip()
-    audited_head = str(report.get("head_sha") or (report.get("identity") or {}).get("head_sha") or "").strip()
+    identity_head = (report.get("identity") or {}).get("head_sha")
+    top_head = report.get("head_sha")
+    audited_head = str(top_head or identity_head or "").strip()
+    if top_head is not None and identity_head is not None and top_head != identity_head:
+        audited_head = ""  # A contradictory source cannot establish a historical checkout.
     items: list[dict] = []
     for finding in report.get("findings") or []:
         if not isinstance(finding, dict):
@@ -92,18 +94,82 @@ def normalize_source(report: dict) -> tuple[str, str, list[dict]]:
 
 
 
-def _literal_checkout_binding(gate: dict, head: str) -> bool:
+# This is a lexical boundary, not a shell parser or an execution authority.
+# Only unambiguous plain legacy commands retain their existing contract.
+PLAIN_LEGACY_COMMAND = re.compile(r"[A-Za-z0-9_./:=+,@-]+(?: +[A-Za-z0-9_./:=+,@-]+)*")
+IDENTITY_ASSIGNMENT = re.compile(r"(?:^| )[-A-Za-z0-9_]*(?:HEAD|SHA|COMMIT|CHECKOUT|REVISION|GIT_DIR|GIT_WORK_TREE|\bREF\b|\bREV\b)[-A-Za-z0-9_]*=", re.IGNORECASE)
+SHELL_WRAPPERS = {
+    "env", "sh", "bash", "dash", "zsh", "ksh", "fish", "csh", "tcsh", "ash",
+    "eval", "exec", "source", "cmd", "powershell", "pwsh", "busybox", "xargs",
+}
+
+
+def _ambiguous_legacy_command(command: object, historical: str) -> bool:
+    if not isinstance(command, str) or not PLAIN_LEGACY_COMMAND.fullmatch(command):
+        return True
+    # Never interpret a historical SHA as an opaque safe argument. This includes
+    # case variants, abbreviated Git IDs, embedded literals and checkout paths.
+    if historical.lower() in command.lower():
+        return True
+    if any(historical.lower().startswith(part.lower())
+           for part in re.findall(r"(?<![0-9a-fA-F])[0-9a-fA-F]{4,39}(?![0-9a-fA-F])", command)):
+        return True
+    tokens = command.split()
+    return (bool(IDENTITY_ASSIGNMENT.search(command))
+            or any(token.rsplit("/", 1)[-1].lower().removesuffix(".exe") in SHELL_WRAPPERS for token in tokens)
+            or any(token.split("=", 1)[0].lower() in {"-c", "-e", "--eval", "--command", "--exec"}
+                   or re.fullmatch(r"-(?:[A-Za-z]*[ce][A-Za-z]*)", token) for token in tokens)
+            or any(token.split("=", 1)[0].lower() in {
+                "checkout", "switch", "worktree", "--git-dir", "--work-tree",
+                "--checkout", "--head", "--head-sha", "--commit", "--revision", "--ref",
+            } for token in tokens)
+            or (any(token.rsplit("/", 1)[-1] == "git" for token in tokens) and "-C" in tokens))
+
+
+def _legacy_identity_boundary(gate: dict, head: str, audited: str) -> bool:
     old = gate.get("subject_sha")
-    return bool(old != head and isinstance(old, str) and re.fullmatch(r"[0-9a-f]{40}", old)
-                and re.search(r"(?:^| )[A-Z][A-Z0-9_]*_HEAD_SHA=" + old + r"(?: |$)", gate.get("command", "")))
+    if not isinstance(old, str) or not re.fullmatch(r"[0-9a-f]{40}", old) or old != audited:
+        return True
+    return old != head and _ambiguous_legacy_command(gate.get("raw_command"), old)
+
+
+def _legacy_replay_boundary(gate: dict, item: dict, head: str, audited: str) -> bool:
+    if _legacy_identity_boundary(gate, head, audited):
+        return True
+    original, replay = item.get("original_failed_gate"), item.get("revalidation")
+    if not isinstance(original, dict) or not isinstance(replay, dict):
+        return True
+    if "execution_receipt" in replay or "execution_attestation" in replay:
+        return True
+    if audited == head:
+        return False
+    source = gate.get("raw_command")
+    return any(_ambiguous_legacy_command(command, audited) or command != source
+               for command in (original.get("command"), replay.get("command")))
 
 
 def requires_subject_bound_validation(report: dict, ledger: dict, head: str) -> bool:
-    """All readers invoke the same validator when the typed or stale-literal boundary is present."""
-    gates = [row.get("failed_gate") or {} for row in normalize_source(report)[2]]
-    return (any("identity_binding" in gate or _literal_checkout_binding(gate, head) for gate in gates)
-            or any((item.get("revalidation") or {}).get("equivalence") == "subject-bound-command-replay"
-                   for item in ledger.get("items") or [] if isinstance(item, dict)))
+    """Apply the identical fail-closed boundary in every reader."""
+    _, audited, expected = normalize_source(report)
+    errors: list[str] = []
+    items = ledger_index(ledger, errors)
+    if errors or any(
+        isinstance(item, dict) and isinstance(item.get("revalidation"), dict)
+        and (item["revalidation"].get("equivalence") == "subject-bound-command-replay"
+             or "execution_receipt" in item["revalidation"] or "execution_attestation" in item["revalidation"])
+        for item in ledger.get("items") or []
+    ):
+        return True
+    for row in expected:
+        gate = row.get("failed_gate")
+        if gate is not None:
+            item = items.get((row["source_kind"], row["source_id"]), {})
+            replay = item.get("revalidation") or {}
+            if ("identity_binding" in gate or not isinstance(replay, dict)
+                    or replay.get("equivalence") == "subject-bound-command-replay"
+                    or _legacy_replay_boundary(gate, item, head, audited)):
+                return True
+    return False
 
 
 def _command_digest(command: str) -> str:
@@ -241,8 +307,9 @@ def _validate_replay_command(item: dict, expected_gate: dict, head_sha: str, lab
             errors.append(f"{label} must replay the exact failed gate command")
         if replay.get("equivalence") != "exact-command-replay":
             errors.append(f"{label} gate replay equivalence must be exact-command-replay")
-        if _literal_checkout_binding(expected_gate, head_sha):
-            errors.append(f"{label} literal historical checkout-head assignment requires explicit source identity binding")
+        audited = normalize_source(report or {})[1]
+        if _legacy_replay_boundary(expected_gate, item, head_sha, audited):
+            errors.append(f"{label} historical checkout or ambiguous legacy command requires explicit source identity binding and authenticated execution")
 
 
 def validate_gate_replay(item: dict, expected_gate: dict, head_sha: str, label: str, errors: list[str], *, preparation: bool = False,

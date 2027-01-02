@@ -127,6 +127,16 @@ registro nao constituem tal rota. A Skill nao executa comandos arbitrarios do
 parecer, nao cria assinatura, nao usa uma flag de registro como nova autoridade
 e nao transforma diagnostico consistente em READY.
 
+O replay legado entre HEADs distintos conserva os bytes brutos do comando
+da fonte e dos dois registros. A fronteira compartilhada recusa SHA historico
+inclusive abreviado, atribuicao de identidade, sintaxe shell ambigua (aspas,
+escapes, expansao, wrappers, redirecionamento ou separadores nao ASCII) e
+comandos divergentes; nao usar normalizacao como prova de equivalencia.
+Recibo de execucao ou atestado nao tipado nao contorna a fronteira.
+Comandos legados simples sem indicio de vinculo mantem o contrato existente;
+a prova canonica de postcondition continua exigida onde aplicavel. A fronteira
+lexica nao demonstra execucao nem interpreta scripts arbitrarios.
+
 Para habilitar futuramente a variante, especificar e aprovar separadamente um
 executor confiavel: allowlist/adapter definido na base protegida; planejar
 comando e argv exatos, ambiente fechado sem secrets/egress, stdin fechado,

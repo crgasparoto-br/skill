@@ -337,3 +337,134 @@ def test_candidate_signed_receipt_and_forged_registry_cannot_create_executor_aut
     assert proc.returncode == 2
     assert "no trusted executor or attestation route" in proc.stdout
     assert "READY:" not in proc.stdout
+
+
+@pytest.mark.parametrize("variant", [
+    "HEAD_SHA={old} python gate.py", "HEAD_SHA='{old}' python gate.py",
+    'HEAD_SHA="{old}" python gate.py', "HEAD_SHA={left}''{right} python gate.py",
+    'HEAD_SHA={left}"{right}" python gate.py', "HEAD_SHA={left}\\{right} python gate.py",
+    "HEAD_SHA={left}\\\n{right} python gate.py", "HEAD_SHA={old}\tpython gate.py",
+    "HEAD_SHA={old}\npython gate.py", "HEAD_SHA={old}\u00a0python gate.py",
+    "HEAD_SHA={upper} python gate.py", "HEAD_SHA={short} python gate.py",
+    "GIT_COMMIT={old} python gate.py", "FOO={short} python gate.py",
+    "FOO={old} HEAD_SHA=$FOO python gate.py", "HEAD_SHA=$(git rev-parse HEAD) python gate.py",
+    "HEAD_SHA=`git rev-parse HEAD` python gate.py", "env HEAD_SHA={old} python gate.py",
+    "sh -c 'HEAD_SHA={old} python gate.py'", "python gate.py --head-sha={old}",
+    "python gate.py --checkout /tmp/{old}/worktree", "python gate.py --checkout /tmp/other",
+    "git -C /tmp/other status", "GIT_DIR=/tmp/other python gate.py",
+    "python gate.py --work-tree=/tmp/other", "python gate.py --head-sha=main",
+    "head_sha=main python gate.py", "python -c print", "npm run test;true",
+    "npm run 'format:check'", "npm run format:check\n", "npm\trun format:check",
+    "npm\u00a0run format:check", "npm run format:check #comment",
+    "npm run format:check > log", "npm run format:check && true",
+])
+@pytest.mark.parametrize("receipt", [False, True])
+def test_legacy_cross_head_ambiguous_commands_block_all_reader_boundaries(tmp_path, variant, receipt):
+    from validate_audit_remediation import requires_subject_bound_validation, validate_ledger
+
+    old, new = "abcdef0123456789" * 2 + "abcdef01", "2" * 40
+    source_path = tmp_path / "audit.json"
+    source = audit(old)
+    command = variant.format(old=old, left=old[:20], right=old[20:], upper=old.upper(), short=old[:7])
+    source["findings"][0]["failed_gate"]["command"] = command
+    write(source_path, source)
+    packet = ledger(source_path, old, new, command)
+    item = packet["items"][0]
+    item["original_failed_gate"]["command"] = command
+    if receipt:
+        item["revalidation"]["execution_receipt"] = {"exit_code": 0, "executed_head_sha": new}
+    # Both handoff certificate and connector preflight call this same predicate;
+    # neither may skip the shared validator for one of these source variants.
+    assert requires_subject_bound_validation(source, packet, new)
+    errors = validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new)
+    assert any("requires explicit source identity binding and authenticated execution" in e for e in errors)
+
+
+@pytest.mark.parametrize("mutation", [
+    "original-newline", "replay-tab", "replay-unicode", "replay-extra-space",
+    "replay-changed-command", "legacy-receipt", "legacy-attestation", "missing-subject",
+    "wrong-subject", "contradictory-audit-head", "source-blank", "source-non-string",
+])
+def test_legacy_boundary_checks_source_and_both_commands_not_normalized_equivalence(tmp_path, mutation):
+    from validate_audit_remediation import requires_subject_bound_validation, validate_ledger
+
+    old, new = "a" * 40, "b" * 40
+    source_path = tmp_path / "audit.json"
+    source = audit(old)
+    write(source_path, source)
+    command = "npm run format:check"
+    packet = ledger(source_path, old, new, command)
+    gate = source["findings"][0]["failed_gate"]
+    item = packet["items"][0]
+    replay = item["revalidation"]
+    if mutation == "original-newline":
+        item["original_failed_gate"]["command"] = command.replace(" ", "\n", 1)
+    elif mutation == "replay-tab":
+        replay["command"] = command.replace(" ", "\t", 1)
+    elif mutation == "replay-unicode":
+        replay["command"] = command.replace(" ", "\u00a0", 1)
+    elif mutation == "replay-extra-space":
+        replay["command"] = command.replace(" ", "  ", 1)
+    elif mutation == "replay-changed-command":
+        replay["command"] = "npm run format:fix"
+    elif mutation == "legacy-receipt":
+        replay["execution_receipt"] = {}
+    elif mutation == "legacy-attestation":
+        replay["execution_attestation"] = {}
+    elif mutation == "missing-subject":
+        gate.pop("subject_sha")
+    elif mutation == "wrong-subject":
+        gate["subject_sha"] = new
+        item["original_failed_gate"]["subject_sha"] = new
+    elif mutation == "contradictory-audit-head":
+        source["identity"] = {"head_sha": new}
+    elif mutation == "source-blank":
+        gate["command"] = ""
+    elif mutation == "source-non-string":
+        gate["command"] = ["npm", "run", "format:check"]
+    write(source_path, source)
+    packet["source"]["audit_report_sha256"] = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    assert requires_subject_bound_validation(source, packet, new)
+    assert validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new)
+
+
+def test_unbound_plain_legacy_and_canonical_postcondition_commands_retain_existing_contract(tmp_path):
+    from validate_audit_remediation import requires_subject_bound_validation, validate_ledger
+
+    old, new = "a" * 40, "b" * 40
+    source_path = tmp_path / "audit.json"
+    for command in ("npm run format:check", "/usr/bin/python /review/entregar-issue/scripts/require_actions_handoff_certificate.py --evidence-dir /review/evidence --event /review/event.json --base-ref develop"):
+        source = audit(old)
+        source["findings"][0]["failed_gate"]["command"] = command
+        write(source_path, source)
+        packet = ledger(source_path, old, new, command)
+        packet["items"][0]["original_failed_gate"]["command"] = command
+        assert not requires_subject_bound_validation(source, packet, new)
+        assert not validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new)
+
+
+@pytest.mark.parametrize("literal", [
+    "{old}", "'{old}'", '"{old}"', "{left}''{right}", '{left}"{right}"',
+    "{left}\\{right}", "{left}\\\n{right}",
+])
+def test_real_shell_equivalent_historical_assignments_never_claim_green(tmp_path, literal):
+    from validate_audit_remediation import requires_subject_bound_validation, validate_ledger
+
+    repo, _base, old, new, source, source_path, packet = subject_case(tmp_path)
+    gate = source["findings"][0]["failed_gate"]
+    gate.pop("identity_binding")
+    command = gate["command"].replace(old, literal.format(old=old, left=old[:20], right=old[20:]))
+    # Only fixed synthetic shell templates are executed here, never source JSON.
+    for sha, expected in ((old, "rejected by gate"), (new, "unbound checkout")):
+        subprocess.run(["git", "checkout", "-q", sha], cwd=repo, check=True)
+        real = subprocess.run(["/bin/sh", "-c", command], cwd=repo, text=True, capture_output=True, check=False)
+        assert (real.returncode, real.stdout.strip()) == (1, expected)
+    gate["command"] = command
+    item = packet["items"][0]
+    item["original_failed_gate"]["command"] = command
+    item["revalidation"].pop("execution_receipt")
+    item["revalidation"].update(command=command, equivalence="exact-command-replay")
+    write(source_path, source)
+    packet["source"]["audit_report_sha256"] = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    assert requires_subject_bound_validation(source, packet, new)
+    assert validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new)

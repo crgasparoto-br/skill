@@ -12,7 +12,11 @@ Antes de qualquer preflight pesado, verificar se a tentativa corrente realmente 
 de identidade de checkout, comandos, Git/base, blobs e recibo. O contrato
 vigente nao fornece executor/atestado autenticado desse gate: o fechamento
 fica BLOCK mesmo se o recibo ou replay manual forem verdes. Nao aceitar
-chave/registro do candidato nem executar comando arbitrario de JSON. Ver
+chave/registro do candidato nem executar comando arbitrario de JSON.
+Para HEADs distintos, aplicar nos leitores a mesma fronteira conservadora do
+replay legado: bytes da fonte, original e replay, identidade historica,
+sintaxe ambigua e recibo nao tipado. Bloquear a ambiguidade, sem converter
+comandos por normalizacao ou interpretar o shell como prova de equivalencia. Ver
 [fluxo de implementacao](../../entregar-issue/references/learning-generalization.md#replay-deterministico-vinculado-ao-checkout).
 
 
