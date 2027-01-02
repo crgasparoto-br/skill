@@ -207,6 +207,108 @@ def test_provider_non_object_or_invalid_json_is_invalid(tmp_path: Path, payload:
     assert report["summary"]["invalid"] == total_case_count()
 
 
+# Valid JSON escapes may decode to a lone UTF-16 half. Numeric overflow and
+# nonstandard constants can also decode to nonfinite Python floats. Cover
+# their distinct admission failure before any digest or schema evaluation.
+JSON_ADMISSION_MUTATIONS = (
+    ("response_text", "\ud800"), ("response_text", "\udfff"),
+    ("evidence", "\ud800"), ("evidence", "\udfff"),
+    ("score", "NaN"), ("score", "Infinity"),
+    ("score", "-Infinity"), ("score", "1e999"),
+)
+
+
+def result_admission_corpus(cases: list) -> dict[str, bytes]:
+    payloads = {}
+    for index, (_, case) in enumerate(cases):
+        case_id = case["case_id"]
+        result = eval_harness.load_json(
+            ROOT / "evals" / "fixtures" / "results" / f"{case_id}.json", "fixture",
+        )
+        result["runtime"].update(trust="provider-untrusted", provider="test-provider", model="test-model")
+        if index == len(JSON_ADMISSION_MUTATIONS):
+            # Keep both an actual UTF-8 scalar and an escaped astral pair.
+            result["response_text"] = "Olá 🧪"
+            result["selection"] = {
+                "candidates": [{"skill": "candidate", "score": 0.25, "rationale": "finite"}],
+                "disambiguation_required": False, "reason": "finite",
+            }
+            payloads[case_id] = json.dumps(result, ensure_ascii=True).encode().replace(
+                br"\u00e1", "á".encode("utf-8"),
+            )
+            assert json.loads(payloads[case_id]) == result
+            continue
+        field, value = JSON_ADMISSION_MUTATIONS[index]
+        if field == "score":
+            result["selection"] = {
+                "candidates": [{"skill": "candidate", "score": 0.25, "rationale": "finite"}],
+                "disambiguation_required": False, "reason": "finite",
+            }
+            raw = json.dumps(result, ensure_ascii=True).encode()
+            assert raw.count(b'"score": 0.25') == 1
+            payloads[case_id] = raw.replace(b'"score": 0.25', b'"score": ' + value.encode(), 1)
+        else:
+            # Schema-valid attestation shape only, not an authenticated attestation.
+            # Replay would otherwise try to hash the lone surrogate inside its payload.
+            result["runtime"].update(trust="attested", attestation={
+                "case_id": case_id, "result_sha256": "0" * 64, "producer": "synthetic",
+                "subject_sha": "a" * 40, "observed_at": "2026-01-01T00:00:00Z",
+            })
+            result[field] = [value] if field == "evidence" else value
+            payloads[case_id] = json.dumps(result, ensure_ascii=True).encode()
+    return payloads
+
+
+@pytest.mark.parametrize("ingress", ["provider", "replay"])
+def test_result_admission_preserves_valid_sibling_and_invalid_digests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ingress: str,
+) -> None:
+    # Bound the corpus without replacing the harness's actual ingress, result
+    # validation, report generation or verification paths.
+    cases = eval_harness.discover_cases(ROOT)[:len(JSON_ADMISSION_MUTATIONS) + 1]
+    assert len(cases) == len(JSON_ADMISSION_MUTATIONS) + 1
+    payloads = result_admission_corpus(cases)
+    monkeypatch.setattr(eval_harness, "discover_cases", lambda _root: cases)
+    if ingress == "provider":
+        provider = tmp_path / "provider.py"
+        provider.write_text(
+            "import json, sys\n"
+            f"payloads = {payloads!r}\n"
+            "case = json.load(sys.stdin)\n"
+            "sys.stdout.buffer.write(payloads[case['case_id']])\n",
+            encoding="utf-8",
+        )
+        report = run_evaluations(ROOT, provider_command=shlex.join([sys.executable, str(provider)]))
+    else:
+        for case_id, payload in payloads.items():
+            (tmp_path / f"{case_id}.json").write_bytes(payload)
+        report = run_evaluations(ROOT, results_dir=tmp_path)
+    assert report["summary"] == {
+        "total": len(cases), "passed": 0, "failed": 0, "not_run": 1,
+        "invalid": len(JSON_ADMISSION_MUTATIONS),
+    }
+    records = report["cases"]
+    digests = {row["case_id"]: row["result_sha256"] for row in report["inputs"] if "result_sha256" in row}
+    for index, record in enumerate(records[:-1]):
+        assert record["status"] == "INVALID" and record["observed_outcome"] is None
+        reason = record["reasons"][0]
+        diagnostic = "JSON contém caractere Unicode não representável em UTF-8" if index < 4 else "JSON contém número não finito"
+        assert reason.endswith(diagnostic)
+        assert "\\ud800" not in reason and "\\udfff" not in reason
+        expected = eval_harness.sha256_bytes(payloads[record["case_id"]]) if ingress == "replay" else None
+        assert digests[record["case_id"]] == expected
+    valid_id = records[-1]["case_id"]
+    assert records[-1]["status"] == "NOT_RUN"
+    assert records[-1]["observed_outcome"] == json.loads(payloads[valid_id])["outcome"]
+    if ingress == "replay":
+        assert digests[valid_id] == eval_harness.sha256_bytes(payloads[valid_id])
+    else:
+        entry = next(row for row in report["inputs"] if row["case_id"] == valid_id and "result_sha256" in row)
+        observed = json.loads(payloads[valid_id])
+        observed["metrics"]["duration_ms"] = entry["elapsed_ms"]
+        assert digests[valid_id] == eval_harness.sha256_json(observed)
+
+
 def test_provider_stdout_limit_is_enforced_during_capture(tmp_path: Path) -> None:
     provider = tmp_path / "provider.py"
     provider.write_text("print('x' * 1000001)\n", encoding="utf-8")
