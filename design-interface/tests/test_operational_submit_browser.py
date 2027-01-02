@@ -550,7 +550,7 @@ def browser_scope(checkout: str) -> tuple[str, bool]:
          "design-interface", ".github/workflows/validate.yml", "scripts/run_tests_ci.py",
          "AGENTS.md", "docs/SECURITY.md", "docs/WEB_INDEPENDENT_AUDIT.md",
          "requirements.lock.txt", "pytest.ini", "pyproject.toml"],
-        cwd=FIXTURE.parents[3], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+        cwd=FIXTURE.parents[3], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
     )
     if result.returncode not in (0, 1):
         raise BrowserProtocolError("ADMISSION: exact scope diff unavailable")
