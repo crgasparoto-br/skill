@@ -107,6 +107,18 @@ def trusted_default_base_ref(event: dict, producer_path: str) -> str:
     return base_ref
 
 
+def require_native_run_identity(event: dict, repo: str, base: str, base_ref: str, head: str) -> None:
+    run = event["workflow_run"]
+    associated = run["pull_requests"][0]
+    observed, observed_head = associated.get("base"), associated.get("head")
+    head_repo = run.get("head_repository")
+    if (not isinstance(observed, dict) or observed.get("ref") != base_ref
+            or observed.get("sha") != base or not isinstance(observed_head, dict)
+            or observed_head.get("sha") != head or not isinstance(head_repo, dict)
+            or head_repo.get("full_name") != repo):
+        block("workflow run and live PR base or repository identities differ")
+
+
 def native_transport_installed(repo: str, base: str, base_ref: str) -> bool:
     """Only a contract from the authenticated immutable base can suppress publication."""
     from resolve_trusted_audit_transport import read_native_contract_api
@@ -578,15 +590,7 @@ def publish(event_path: Path, *, base_ref: str | None = None,
     base_ref = selected_base
     prefix, certificate = publication_layout(selection, repo, pr_number)
     if guarded:
-        run = event["workflow_run"]
-        associated = run["pull_requests"][0]
-        observed, observed_head = associated.get("base"), associated.get("head")
-        head_repo = run.get("head_repository")
-        if (not isinstance(observed, dict) or observed.get("ref") != base_ref
-                or observed.get("sha") != base or not isinstance(observed_head, dict)
-                or observed_head.get("sha") != head or not isinstance(head_repo, dict)
-                or head_repo.get("full_name") != repo):
-            block("workflow run and live PR base or repository identities differ")
+        require_native_run_identity(event, repo, base, base_ref, head)
         if native_transport_installed(repo, base, base_ref):
             # Native GitHub audit consumes the material HEAD directly.
             # Result-only publication is forbidden.
