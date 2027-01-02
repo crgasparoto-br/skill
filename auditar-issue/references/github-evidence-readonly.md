@@ -1,8 +1,18 @@
 # Evidência técnica GitHub em leitura, sem execução no auditor
 
+## Quando ler este arquivo
+
+Na avaliação independente de evidência GitHub em leitura pela autoridade
+vigente, incluindo instalação administrativa e transição de opt-in.
+
+## Índice
+
+- [Primeira instalação administrativa do contrato nativo](#primeira-instalação-administrativa-do-contrato-nativo)
+- [Transição formal para a primeira adoção](#transição-formal-para-a-primeira-adoção)
+
 Aplicável a `native-github-audit` com opt-in no contrato lido no SHA
-imutável da base, à transição estrita vigente descrita no contrato nativo, ou
-ao fluxo técnico da própria Skill em main quando sua norma protegida e
+imutável da base, à transição estrita vigente descrita no contrato nativo, à
+primeira instalação administrativa delimitada abaixo, ou ao fluxo técnico da própria Skill em main quando sua norma protegida e
 contrato nativo da main na base confiável já o determinarem. Não exige
 certificação por sessão adicional onde ela não for obrigatória; não altera
 o contrato dos consumidores. Outra sessão de IA, separada da implementação, confirma por
@@ -49,6 +59,35 @@ dados reais, credenciais do produto nem execução do candidato na sessão.
 normalizados em testes de regressão; não é novo requisito de execução pelo
 auditor. Não autentica snapshots, não verifica independência da sessão e não
 emite parecer. O auditor deve conferir os valores diretamente nas fontes.
+
+## Primeira instalação administrativa do contrato nativo
+
+Apenas mediante decisão prospectiva específica do proprietário, registrada
+fora do candidato, identificando repositório, branch, SHA confiável sem
+contrato e escopo da instalação, esta regra publicada na `main` protegida
+da Skill permite revisão administrativa independente em leitura da primeira
+instalação do contrato canônico. **O candidato não seleciona modo nativo.**
+
+- Confirme por leitura autenticada a ausência do contrato na árvore da base,
+  a autorização externa e o diff integral. O recorte é exclusivamente a
+  introdução do contrato canônico completo (incluindo o opt-in de leitura
+  somente se autorizado) e o teste estritamente necessário à sua validação.
+  Mudança de workflow, permissões, checks, produto, critérios, proteção
+  ou referência móvel exclui esta rota administrativa.
+- Use os checks obrigatórios efetivos e o CI oficial aplicável à instalação
+  sob a autoridade anterior, terminalmente verdes na identidade exata.
+  A sessão independente confere base, HEAD, prévia e árvore, origem da CI,
+  a execução e os controles negativos pertinentes. Não reutilize pareceres
+  ou certificados históricos nem declare obrigações de produto satisfeitas.
+- Se a autoridade anterior exigir certificado ou handoff para a instalação,
+  preserve o fluxo certificado e todos os seus gates. Não use esta regra
+  para contornar um gate obrigatório. Se algum não puder ser satisfeito,
+  mantenha o bloqueio. A revisão administrativa não emite READY de entrega,
+  certificado de material ou aprovação automática.
+- Somente após integração regular autorizada e readback do contrato na nova
+  base confiável, classifique entregas subsequentes pela rota nativa.
+  Ausência de autorização, prova ou identidade suficiente não autoriza
+  integração. CI e parecer não conferem autoridade de merge.
 
 ## Transição formal para a primeira adoção
 

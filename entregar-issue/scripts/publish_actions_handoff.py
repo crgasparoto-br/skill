@@ -54,7 +54,8 @@ def api_get(repository: str, endpoint: str) -> dict:
 
 
 def target_from_event(event: dict, base_ref: str = "develop",
-                      producer_path: str = ".github/workflows/handoff-evidence.yml") -> tuple[str, int, str, str]:
+                      producer_path: str = ".github/workflows/handoff-evidence.yml", *,
+                      require_base_identity: bool = False) -> tuple[str, int, str, str]:
     if not re.fullmatch(r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml", producer_path):
         block("producer workflow path must be a GitHub Actions workflow file")
     run = event.get("workflow_run") or {}
@@ -76,9 +77,11 @@ def target_from_event(event: dict, base_ref: str = "develop",
     branch = (pr.get("head") or {}).get("ref")
     actual = (pr.get("head") or {}).get("sha")
     base = (pr.get("base") or {}).get("sha")
+    base_repo = (pr.get("base") or {}).get("repo")
     if (pr.get("state") != "open" or actual != head
             or (pr.get("head") or {}).get("repo", {}).get("full_name") != repo
             or (pr.get("base") or {}).get("ref") != base_ref
+            or (require_base_identity and (not isinstance(base_repo, dict) or base_repo.get("full_name") != repo))
             or not HEX_SHA.fullmatch(str(base)) or not REF.fullmatch(str(branch))):
         block("PR was closed, moved, forked, or changed identity since CI")
     return repo, pr_number, head, base
@@ -105,29 +108,10 @@ def trusted_default_base_ref(event: dict, producer_path: str) -> str:
 
 
 def native_transport_installed(repo: str, base: str, base_ref: str) -> bool:
-    """Only a contract from authenticated GitHub base can suppress legacy publication."""
-    import base64
-    import urllib.error
+    """Only a contract from the authenticated immutable base can suppress publication."""
+    from resolve_trusted_audit_transport import read_native_contract_api
 
-    from resolve_trusted_audit_transport import CONTRACT_PATH, validate_native_contract_blob
-
-    if base_ref != "develop":
-        return False
-    if HEX_SHA.fullmatch(base) is None:
-        block("invalid immutable base for native transport routing")
-    try:
-        payload = api_get(repo, f"contents/{CONTRACT_PATH}?ref={base}")
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            return False  # A candidate-only policy never exempts legacy.
-        raise
-    if (payload.get("type") != "file" or payload.get("encoding") != "base64"
-            or not isinstance(payload.get("content"), str)
-            or not isinstance(payload.get("sha"), str)):
-        block("trusted native audit policy source is not an authenticated regular Git blob")
-    raw = base64.b64decode("".join(payload["content"].split()), validate=True)
-    validate_native_contract_blob(raw, payload["sha"], repo, base_ref)
-    return True
+    return base_ref == "develop" and read_native_contract_api(api_get, repo, base, base_ref)
 
 
 def allowed_paths(cert: dict, *, selection: TrustedSelection | None = None) -> list[str]:
@@ -587,13 +571,26 @@ def publish(event_path: Path, *, base_ref: str | None = None,
             selection: TrustedSelection | None = None) -> str | None:
     event = json.loads(event_path.read_text(encoding="utf-8"))
     selected_base = trusted_default_base_ref(event, producer_path) if base_ref is None else base_ref
-    repo, pr_number, head, base = target_from_event(event, selected_base, producer_path)
+    guarded = skip_native_publication and selected_base == "develop"
+    repo, pr_number, head, base = target_from_event(
+        event, selected_base, producer_path, **({"require_base_identity": True} if guarded else {}),
+    )
     base_ref = selected_base
     prefix, certificate = publication_layout(selection, repo, pr_number)
-    if skip_native_publication and native_transport_installed(repo, base, base_ref):
-        # Native GitHub audit consumes the material HEAD directly; result-only
-        # publication is forbidden and legacy certificate absence is not a defect.
-        return None
+    if guarded:
+        run = event["workflow_run"]
+        associated = run["pull_requests"][0]
+        observed, observed_head = associated.get("base"), associated.get("head")
+        head_repo = run.get("head_repository")
+        if (not isinstance(observed, dict) or observed.get("ref") != base_ref
+                or observed.get("sha") != base or not isinstance(observed_head, dict)
+                or observed_head.get("sha") != head or not isinstance(head_repo, dict)
+                or head_repo.get("full_name") != repo):
+            block("workflow run and live PR base or repository identities differ")
+        if native_transport_installed(repo, base, base_ref):
+            # Native GitHub audit consumes the material HEAD directly.
+            # Result-only publication is forbidden.
+            return None
     run_id = event["workflow_run"]["id"]
     name = f"handoff-evidence-{pr_number}-{head}"
     listed = api_get(repo, f"actions/runs/{run_id}/artifacts?per_page=100")
