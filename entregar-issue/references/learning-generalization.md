@@ -100,8 +100,9 @@ O validador aplica cinco regras bloqueantes sobre asset permanente: teste numera
 
 ## Replay deterministico vinculado ao checkout
 
-Para um gate cujo comando literal vincula o HEAD rejeitado ao checkout, existe
-uma unica variante estrita: `subject-bound-command-replay`. O parecer adverso
+Para um gate cujo comando literal vincula o HEAD rejeitado ao checkout, a
+variante `subject-bound-command-replay` e reconhecida para diagnostico,
+**nao habilitada para fechamento** no contrato vigente. O parecer adverso
 original precisa declarar `failed_gate.identity_binding` com
 `kind=environment-assignment`, `role=checkout-head`, a variavel
 `*_HEAD_SHA` e um mapa nao vazio `immutable_inputs` (paths Git de oraculos,
@@ -117,7 +118,23 @@ original e reexecutado, digest do parecer, rejection/finding, repositorio,
 issue/PR, base, HEAD auditado e executado, mapa de inputs, exit 0 e log bruto
 com digest calculado, incluindo cabecalho factual CHECKOUT_HEAD_SHA e COMMAND_SHA256
 seguido da saida capturada. Um log stale, de outro alvo ou alterado nao fecha o gate.
-O recibo e evidencia material estruturada, nao assinatura nem aprovacao; a
-auditoria independente reexecuta o gate e verifica o papel da variavel e dos
-oraculos. A Skill nao executa um comando externo arbitrario ao validar JSON.
-Sem declaracao do auditor ou sem Git/input verificavel, manter bloqueio.
+A igualdade estrutural do recibo nao prova que o comando foi executado, nem
+que o exit ou o log foram produzidos pelo checkout. O validador recusa sempre
+esse fechamento sem uma rota de execucao autenticada estabelecida no contrato
+confiavel. Um teste sintetico verde, uma chave gerada pelo candidato, um
+registro anexado ao recibo, ou assinatura verificavel apenas contra esse
+registro nao constituem tal rota. A Skill nao executa comandos arbitrarios do
+parecer, nao cria assinatura, nao usa uma flag de registro como nova autoridade
+e nao transforma diagnostico consistente em READY.
+
+Para habilitar futuramente a variante, especificar e aprovar separadamente um
+executor confiavel: allowlist/adapter definido na base protegida; planejar
+comando e argv exatos, ambiente fechado sem secrets/egress, stdin fechado,
+runtime/dependencias e blobs imutaveis, B/H/preview/checkout, oraculo, saida e
+exit reais. O atestado tem de vir do runner/autoridade autenticada pelo contrato,
+nao do produtor, e ser verificado contra o Git exato e o parecer original.
+A rota existente de postconditions e limitada a seus gates confiaveis e o
+coletor nativo prova a suite definida, nao um replay arbitrario. Sem extensao
+normativa independente e implementacao testada do executor, manter o finding
+aberto, inclusive quando a reexecucao manual foi verde. A auditoria independente
+continua obrigatoria e nao e implicada por atestado tecnico.

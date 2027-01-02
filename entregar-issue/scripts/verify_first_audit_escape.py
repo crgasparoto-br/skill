@@ -145,27 +145,123 @@ def _exact_descriptor(descriptor: dict, name: str, physical: bytes, logical: byt
             and descriptor.get("logical_size") == len(logical))
 
 
-def _verified_historical_child(repo: Path, commit: str, cert: dict, old: dict) -> str:
-    from handoff_postcondition import require_final_phase
+def _historical_sha(value: object, field: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise ValueError(f"historical certificate {field} must be an exact Git SHA")
+    return value
 
-    require_final_phase(cert)
-    identity = cert.get("identity") or {}
-    material = identity.get("material_head_sha")
-    if (cert.get("schema_version") != 2 or cert.get("status") != "ready"
-            or not isinstance(material, str) or not re.fullmatch(r"[0-9a-f]{40}", material)
-            or identity.get("head_sha") != material or old.get("head_sha") != material
-            or (cert.get("scope") or {}).get("material_head_sha") != material
-            or git_run(repo, "rev-list", "--parents", "-n", "1", commit).decode().split() != [commit, material]):
-        raise ValueError("historical ledger certificate is not bound to its material result child")
-    policy = cert.get("certificate_commit_policy") or {}
+
+def _historical_scope(repo: Path, scope: object, material: str, base: str) -> None:
+    from validate_handoff_certificate import issue_scope_digest, normalize_repo_path
+
+    if (not isinstance(scope, dict) or type(scope.get("schema_version")) is not int
+            or scope["schema_version"] != 1 or scope.get("material_head_sha") != material):
+        raise ValueError("historical certificate scope identity is malformed")
+    start = _historical_sha(scope.get("work_item_start_sha"), "work-item start")
+    git_run(repo, "cat-file", "-e", start + "^{commit}")
+    git_run(repo, "merge-base", "--is-ancestor", start, base)
+    git_run(repo, "merge-base", "--is-ancestor", start, material)
+    paths = scope.get("issue_changed_paths")
+    if (not isinstance(paths, list) or any(not isinstance(p, str) or normalize_repo_path(p) != p for p in paths)
+            or len(paths) != len(set(paths))):
+        raise ValueError("historical certificate scope paths are malformed")
+    actual = git_run(repo, "diff", "--name-only", "-z", start, material).decode().rstrip("\0")
+    if sorted(paths) != sorted(actual.split("\0") if actual else []):
+        raise ValueError("historical certificate scope differs from exact Git delta")
+    if scope.get("issue_delta_sha256") != issue_scope_digest(start, material, paths):
+        raise ValueError("historical certificate scope digest mismatch")
+
+
+def _verified_historical_identity(repo: Path, cert: dict, material: str) -> tuple[str, str]:
+    identity = cert["identity"]
+    base = _historical_sha(identity.get("base_sha"), "base")
+    preview = _historical_sha(identity.get("material_merge_preview_sha"), "material preview")
+    if (base == material or preview in (base, material) or identity.get("merge_preview_sha") != preview
+            or identity.get("head_sha") != material):
+        raise ValueError("historical certificate base/material/preview identities conflict")
+    try:
+        for sha in (base, material, preview):
+            git_run(repo, "cat-file", "-e", sha + "^{commit}")
+        git_run(repo, "merge-base", "--is-ancestor", base, material)
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("historical certificate base/material/preview objects or ancestry are not proven") from exc
+    if git_run(repo, "rev-list", "--parents", "-n", "1", preview).decode().split() != [preview, base, material]:
+        raise ValueError("historical certificate merge preview has wrong ordered parents")
+    if git_run(repo, "rev-parse", preview + "^{tree}") != git_run(repo, "rev-parse", material + "^{tree}"):
+        raise ValueError("historical certificate preview differs from exact material tree")
+    _historical_scope(repo, cert.get("scope"), material, base)
+    return base, preview
+
+
+def _historical_subject(repo: Path, cert: dict, specification: dict) -> dict:
+    subject = cert.get("subject")
+    if not isinstance(subject, dict):
+        raise ValueError("historical ledger certificate subject is missing")
+    repo_name, issue, pr = (subject.get(k) for k in ("repository", "issue_number", "pull_request_number"))
+    if (not isinstance(repo_name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo_name)
+            or type(issue) is not int or issue <= 0 or type(pr) is not int or pr <= 0
+            or subject.get("work_item_kind") != "issue" or type(subject.get("work_item_number")) is not int
+            or subject["work_item_number"] != issue or type(subject.get("pull_request")) is not int
+            or subject["pull_request"] != pr):
+        raise ValueError("historical ledger certificate subject identity is malformed")
+    if (type(specification.get("schema_version")) is not int or specification["schema_version"] != 1
+            or specification.get("repository") != repo_name or type(specification.get("issue")) is not int
+            or specification["issue"] != issue):
+        raise ValueError("historical ledger certificate and specification subject disagree")
+    identity = cert["identity"]
+    for field, expected in (("repository", repo_name), ("issue_number", issue), ("pull_request_number", pr)):
+        for carrier in (identity, cert):
+            if field in carrier and (type(carrier[field]) is not type(expected) or carrier[field] != expected):
+                raise ValueError("historical certificate identity and subject conflict")
+    for field in ("base_ref", "head_ref"):
+        ref = subject.get(field)
+        if not isinstance(ref, str) or not ref or ref.strip() != ref:
+            raise ValueError("historical certificate ref identity is malformed")
+        git_run(repo, "check-ref-format", "refs/heads/" + ref)
+    if subject["base_ref"] == subject["head_ref"]:
+        raise ValueError("historical certificate base and head refs conflict")
+    return subject
+
+
+def _verified_historical_policy(repo: Path, commit: str, material: str, policy: object) -> None:
+    from validate_handoff_certificate import normalize_repo_path
+
+    if not isinstance(policy, dict) or policy.get("mode") != "result-only-child":
+        raise ValueError("historical ledger certificate is not an exact result-only publication")
     allowed = policy.get("allowed_paths")
     changed = set(git_run(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z",
                           material, commit).decode().rstrip("\0").split("\0"))
-    if (policy.get("mode") != "result-only-child" or not isinstance(allowed, list)
-            or any(not isinstance(path, str) or not path.startswith(".audit/entregar-issue/") for path in allowed)
+    if (not isinstance(allowed, list)
+            or any(not isinstance(path, str) or normalize_repo_path(path) != path
+                   or not path.startswith(".audit/entregar-issue/") for path in allowed)
+            or len(allowed) != len(set(allowed))
             or not {ROOT_CERTIFICATE, ROOT_LEDGER} <= changed or not changed <= set(allowed)):
         raise ValueError("historical ledger certificate is not an exact result-only publication")
-    return material
+
+
+def _verified_historical_child(repo: Path, commit: str, cert: dict, old: dict) -> tuple[str, str, str]:
+    from handoff_postcondition import require_final_phase
+
+    require_final_phase(cert)
+    # Old certificates legitimately omit phase/authority. Present values must
+    # be exact final/boolean true, never truthy integers or null.
+    if (("release_authority" in cert and cert["release_authority"] is not True)
+            or ("phase" in cert and cert["phase"] != "final")):
+        raise ValueError("historical ledger certificate has invalid final authority")
+    identity = cert.get("identity")
+    if (not isinstance(identity, dict) or type(cert.get("schema_version")) is not int
+            or cert["schema_version"] != 2 or cert.get("status") != "ready"
+            or type(old.get("schema_version")) is not int or old["schema_version"] != 1
+            or not isinstance(old.get("contract_version"), str) or not old["contract_version"]
+            or old["contract_version"] != cert.get("contract_version")):
+        raise ValueError("historical ledger certificate envelope is malformed")
+    material = _historical_sha(identity.get("material_head_sha"), "material head")
+    if (old.get("head_sha") != material
+            or git_run(repo, "rev-list", "--parents", "-n", "1", commit).decode().split() != [commit, material]):
+        raise ValueError("historical ledger certificate is not bound to its material result child")
+    base, preview = _verified_historical_identity(repo, cert, material)
+    _verified_historical_policy(repo, commit, material, cert.get("certificate_commit_policy"))
+    return material, base, preview
 
 
 def _candidate_historical_subject(repo: Path, commit: str, cert: dict, physical: bytes,
@@ -178,24 +274,21 @@ def _candidate_historical_subject(repo: Path, commit: str, cert: dict, physical:
         raise ValueError("historical ledger certificate descriptor mismatch")
     if material_parent_blob(repo, commit, ROOT_LEDGER) != physical:
         raise ValueError("historical certificate ledger bytes differ")
-    material = _verified_historical_child(repo, commit, cert, old)
-    subject = cert.get("subject") or {}
+    material, historical_base, historical_preview = _verified_historical_child(repo, commit, cert, old)
     specification = material_parent_blob(repo, commit, ROOT_SPECIFICATION)
     if specification is None or not _exact_descriptor(
             (cert.get("artifacts") or {}).get("specification_snapshot"),
             Path(ROOT_SPECIFICATION).name, specification, specification):
         raise ValueError("historical ledger specification descriptor mismatch")
-    spec = _historical_object(specification)
-    if (spec.get("repository") != subject.get("repository") or spec.get("issue") != subject.get("issue_number")
-            or subject.get("work_item_kind") != "issue" or subject.get("work_item_number") != subject.get("issue_number")
-            or subject.get("pull_request") != subject.get("pull_request_number")):
-        raise ValueError("historical ledger certificate and specification subject disagree")
+    subject = _historical_subject(repo, cert, _historical_object(specification))
     # Sharded legacy provenance is not supported until all physical descriptors can be independently bound.
     if physical != logical:
         raise ValueError("legacy sharded ledger requires complete historical shard provenance")
     return {key: subject.get(key) for key in ("repository", "issue_number", "pull_request_number")} | {
         "material_head_sha": material, "legacy_provenance": {
-            "publication_sha": commit, "ledger_sha256": hashlib.sha256(logical).hexdigest(),
+            "publication_sha": commit, "historical_base_sha": historical_base,
+            "historical_preview_sha": historical_preview,
+            "ledger_sha256": hashlib.sha256(logical).hexdigest(),
             "specification_sha256": hashlib.sha256(specification).hexdigest(),
         }}
 

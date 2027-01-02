@@ -216,6 +216,11 @@ def validate_bound_replay(item: dict, expected: dict, head: str, report: dict | 
             or replay.get("evidence_sha256") != expected_receipt["raw_log_sha256"]
             or expected_receipt["raw_log_sha256"] == expected.get("evidence_sha256")):
         raise ValueError("bound replay execution receipt is stale, unrelated or differs from raw evidence")
+    # These checks establish structural consistency, not execution. No generic
+    # gate executor/attestation trust anchor is admitted by the current contract.
+    # Neither candidate-supplied signatures/registries nor a green receipt can
+    # grant authority. Keep the rejection open until a trusted mechanism exists.
+    raise ValueError("subject-bound replay requires authenticated execution; no trusted executor or attestation route is defined")
 
 
 def _validate_replay_command(item: dict, expected_gate: dict, head_sha: str, label: str, errors: list[str],

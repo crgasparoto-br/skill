@@ -426,6 +426,64 @@ def test_anchor_reports_target_mismatch_frontier_for_divergent_identity(tmp_path
         proof(case)
 
 
+def _mutate_legacy_identity(value, corruption, repo, history_tree, historical_base, start, issue, ledger):
+    if corruption == "missing-base":
+        value["identity"].pop("base_sha")
+    elif corruption == "missing-base-object":
+        value["identity"]["base_sha"] = "f" * 40
+    elif corruption == "non-ancestral-base":
+        value["identity"]["base_sha"] = git(repo, "commit-tree", history_tree, "-m", "unrelated root")
+    elif corruption == "preview-parents":
+        wrong_preview = git(repo, "commit-tree", history_tree, "-p", start, "-p", historical_base, "-m", "reversed")
+        value["identity"].update(merge_preview_sha=wrong_preview, material_merge_preview_sha=wrong_preview)
+    elif corruption == "preview-tree":
+        base_tree = git(repo, "rev-parse", historical_base + "^{tree}")
+        wrong_preview = git(repo, "commit-tree", base_tree, "-p", historical_base, "-p", start, "-m", "different tree")
+        value["identity"].update(merge_preview_sha=wrong_preview, material_merge_preview_sha=wrong_preview)
+    elif corruption == "preview-missing":
+        value["identity"].update(merge_preview_sha="f" * 40, material_merge_preview_sha="f" * 40)
+    elif corruption == "preview-conflict":
+        value["identity"]["merge_preview_sha"] = "f" * 40
+    elif corruption == "authority-zero":
+        value["release_authority"] = 0
+    elif corruption == "authority-one":
+        value["release_authority"] = 1
+    elif corruption == "authority-null":
+        value["release_authority"] = None
+    elif corruption == "authority-false":
+        value["release_authority"] = False
+    elif corruption == "phase-null":
+        value["phase"] = None
+    elif corruption == "scope-start":
+        value["scope"]["work_item_start_sha"] = "f" * 40
+    elif corruption == "scope-digest":
+        value["scope"]["issue_delta_sha256"] = "f" * 64
+    elif corruption == "scope-path":
+        value["scope"]["issue_changed_paths"] = ["fake.txt"]
+    elif corruption == "identity-conflict":
+        value["identity"].update(repository="another/repo", issue_number=42, pull_request_number=99)
+    elif corruption == "top-identity-conflict":
+        value["repository"] = "another/repo"
+    elif corruption == "subject-type":
+        value["subject"]["work_item_number"] = str(issue)
+    elif corruption == "ref-malformed":
+        value["subject"]["base_ref"] = "../main"
+    elif corruption == "ref-conflict":
+        value["subject"]["head_ref"] = value["subject"]["base_ref"]
+    elif corruption == "policy-path":
+        value["certificate_commit_policy"]["allowed_paths"].append(".audit/entregar-issue/../README.md")
+    elif corruption == "policy-duplicate":
+        value["certificate_commit_policy"]["allowed_paths"].append(str(ledger.relative_to(repo)))
+    elif corruption == "contract":
+        value["contract_version"] = "wrong"
+    elif corruption == "compound":
+        value["identity"]["base_sha"] = "f" * 40
+        value["release_authority"] = 0
+        value["scope"]["issue_delta_sha256"] = "f" * 64
+    else:
+        raise AssertionError("unknown synthetic corruption")
+
+
 def legacy_publication(tmp_path: Path, *, issue=40, pr=80, repo_name=REPO,
                        corruption=None, candidate_only=False):
     """Synthetic historical result child, independently anchored in a pre-candidate base."""
@@ -434,6 +492,14 @@ def legacy_publication(tmp_path: Path, *, issue=40, pr=80, repo_name=REPO,
     case = fixture_repo(tmp_path)
     repo = case["repo"]
     start = case["material"]
+    historical_base = case["audited"]
+    history_tree = git(repo, "rev-parse", start + "^{tree}")
+    preview = git(repo, "commit-tree", history_tree, "-p", historical_base, "-p", start, "-m", "historical preview")
+    scope_paths = git(repo, "diff", "--name-only", historical_base, start).splitlines()
+    scope_payload = {"work_item_start_sha": historical_base, "material_head_sha": start,
+                     "issue_changed_paths": sorted(set(scope_paths))}
+    scope_digest = hashlib.sha256(json.dumps(scope_payload, ensure_ascii=False, sort_keys=True,
+                                             separators=(",", ":")).encode()).hexdigest()
     root = repo / ".audit/entregar-issue"
     old = {"schema_version": 1, "contract_version": "2026-08-20.3",
            "head_sha": start, "escapes": [{"escape_id": "LEGACY-001"}]}
@@ -453,12 +519,18 @@ def legacy_publication(tmp_path: Path, *, issue=40, pr=80, repo_name=REPO,
     value = {"schema_version": 2, "status": "ready",
              "identity": {"head_sha": start, "material_head_sha": start},
              "subject": {"repository": repo_name, "issue_number": issue, "pull_request_number": pr,
-                         "work_item_kind": "issue", "work_item_number": issue, "pull_request": pr},
-             "scope": {"material_head_sha": start},
+                         "work_item_kind": "issue", "work_item_number": issue, "pull_request": pr,
+                         "base_ref": "main", "head_ref": "feature/historical"},
+             "scope": {"schema_version": 1, **scope_payload, "issue_delta_sha256": scope_digest},
              "certificate_commit_policy": {"mode": "result-only-child",
                  "allowed_paths": [str(path.relative_to(repo)) for path in (ledger, cert, snapshot)]},
              "artifacts": {"audit_escape_closure": desc(ledger.name, old_raw),
                            "specification_snapshot": desc(snapshot.name, spec_raw)}}
+    value["contract_version"] = "2026-08-20.3"
+    # setdefault preserves the original auditor's injected contradictory base.
+    value["identity"].setdefault("base_sha", historical_base)
+    value["identity"]["merge_preview_sha"] = preview
+    value["identity"]["material_merge_preview_sha"] = preview
     if corruption == "descriptor":
         value["artifacts"]["audit_escape_closure"]["sha256"] = "0" * 64
     elif corruption == "spec":
@@ -474,6 +546,8 @@ def legacy_publication(tmp_path: Path, *, issue=40, pr=80, repo_name=REPO,
         ledger.write_bytes(old_raw + b"\n")
     elif corruption == "non-result":
         (repo / "source.txt").write_text("material change")
+    elif corruption is not None:
+        _mutate_legacy_identity(value, corruption, repo, history_tree, historical_base, start, issue, ledger)
     cert.write_text(json.dumps(value))
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "historical result publication")
@@ -495,6 +569,10 @@ def test_legacy_foreign_ledger_proved_on_trusted_base_without_changing_bytes(tmp
     assert receipt["foreign_target_paths"] == [".audit/entregar-issue/audit-escape-closure.json"]
     assert case["ledger"].read_bytes() == case["legacy_raw"]
     assert "subject" not in json.loads(case["legacy_raw"])
+    provenance = receipt["legacy_foreign_proofs"][0]["legacy_provenance"]
+    parents = git(case["repo"], "rev-list", "--parents", "-n", "1", provenance["historical_preview_sha"]).split()
+    assert parents == [provenance["historical_preview_sha"], provenance["historical_base_sha"],
+                       json.loads(case["legacy_raw"])["head_sha"]]
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -502,6 +580,12 @@ def test_legacy_foreign_ledger_proved_on_trusted_base_without_changing_bytes(tmp
     {"corruption": "descriptor"}, {"corruption": "spec"}, {"corruption": "material"},
     {"corruption": "unpublished"}, {"corruption": "prepared-marker"}, {"corruption": "bytes"}, {"corruption": "non-result"},
     {"candidate_only": True},
+    *({"corruption": variant} for variant in (
+        "missing-base", "missing-base-object", "non-ancestral-base", "preview-parents", "preview-tree",
+        "preview-missing", "preview-conflict", "authority-zero", "authority-one", "authority-null",
+        "authority-false", "phase-null", "scope-start", "scope-digest", "scope-path",
+        "identity-conflict", "top-identity-conflict", "subject-type", "ref-malformed", "ref-conflict", "policy-path", "policy-duplicate", "contract", "compound",
+    )),
 ])
 def test_legacy_origin_missing_conflicting_or_candidate_only_blocks(tmp_path, kwargs):
     case = legacy_publication(tmp_path, **kwargs)

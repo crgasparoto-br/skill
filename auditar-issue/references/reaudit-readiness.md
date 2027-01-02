@@ -7,13 +7,12 @@ Evitar gastar uma auditoria independente ampla apenas para descobrir que a remed
 
 ## Fast path: finding anterior ainda aberto
 
-Antes de qualquer preflight pesado, verificar se a tentativa corrente realmente fechou o finding anterior. Quando o finding anterior for uma falha de gate deterministico, comparar `audit-remediation.json` com `failed_gate.command` do resultado anterior e exigir `closure_kind=deterministic-gate-replay`, o mesmo comando, `subject_sha` do novo material head, `exit_code=0` e evidencia hasheada. O unico desvio literal reconhecido
-e `subject-bound-command-replay`, quando o parecer adverso declara
-explicitamente a atribuicao ambiental de identidade de checkout e os inputs
-imutaveis; o validador canonico compara comandos brutos, Git/base, blobs e
-recibo de execucao. Reexecutar efetivamente o mesmo gate com o novo SHA e
-verificar oraculos e fixtures no contexto auditor, sem promover recibo ou
-envelope sem assinatura a prova de independencia. Ver
+Antes de qualquer preflight pesado, verificar se a tentativa corrente realmente fechou o finding anterior. Quando o finding anterior for uma falha de gate deterministico, comparar `audit-remediation.json` com `failed_gate.command` do resultado anterior e exigir `closure_kind=deterministic-gate-replay`, o mesmo comando, `subject_sha` do novo material head, `exit_code=0` e evidencia hasheada. O formato
+`subject-bound-command-replay` permite apenas diagnosticar a declaracao
+de identidade de checkout, comandos, Git/base, blobs e recibo. O contrato
+vigente nao fornece executor/atestado autenticado desse gate: o fechamento
+fica BLOCK mesmo se o recibo ou replay manual forem verdes. Nao aceitar
+chave/registro do candidato nem executar comando arbitrario de JSON. Ver
 [fluxo de implementacao](../../entregar-issue/references/learning-generalization.md#replay-deterministico-vinculado-ao-checkout).
 
 

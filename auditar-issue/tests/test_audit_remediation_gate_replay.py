@@ -189,10 +189,14 @@ def validate_subject_case(case):
                           check=False, capture_output=True, text=True)
 
 
-def test_subject_bound_command_red_green_and_stale_checkout(tmp_path):
+def test_subject_bound_command_red_green_and_stale_checkout_never_self_certifies(tmp_path):
+    # The fixture really executes RED, stale-checkout RED and corrected GREEN.
+    # However, a candidate-authored receipt of that execution is not proof.
     case = subject_case(tmp_path)
     proc = validate_subject_case(case)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "no trusted executor or attestation route" in proc.stdout
+    assert "READY:" not in proc.stdout
 
 
 @pytest.mark.parametrize("mutation", [
@@ -282,3 +286,54 @@ def test_new_git_material_with_changed_oracle_is_rejected_even_with_fresh_receip
     proc = validate_subject_case((repo, base, old, current, source, report, packet))
     assert proc.returncode == 2
     assert "immutable oracle/fixture input differs" in proc.stdout
+
+def test_forged_green_receipt_does_not_close_real_red_gate(tmp_path):
+    import os
+
+    repo, base, old, previous, source, report, packet = subject_case(tmp_path)
+    subprocess.run(["git", "-C", str(repo), "checkout", old, "--", "gate.py"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "restore rejected gate"], check=True)
+    current = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    packet["candidate_head_sha"] = current
+    replay = packet["items"][0]["revalidation"]
+    replay["subject_sha"] = current
+    replay["command"] = replay["command"].replace(previous, current)
+    receipt = replay["execution_receipt"]
+    receipt["executed_head_sha"] = current
+    receipt["replay_command_sha256"] = hashlib.sha256(replay["command"].encode()).hexdigest()
+    receipt["raw_log"] = f"CHECKOUT_HEAD_SHA={current}\nCOMMAND_SHA256={receipt['replay_command_sha256']}\npassed by gate\n"
+    replay["evidence_sha256"] = receipt["raw_log_sha256"] = hashlib.sha256(receipt["raw_log"].encode()).hexdigest()
+    real = subprocess.run([sys.executable, "gate.py", "--strict"], cwd=repo,
+                          env={**os.environ, "FIXTURE_HEAD_SHA": current}, capture_output=True, text=True, check=False)
+    assert (real.returncode, real.stdout) == (1, "rejected by gate\n")
+    proc = validate_subject_case((repo, base, old, current, source, report, packet))
+    assert proc.returncode == 2
+    assert "no trusted executor or attestation route" in proc.stdout
+    assert "READY:" not in proc.stdout
+
+
+def test_candidate_signed_receipt_and_forged_registry_cannot_create_executor_authority(tmp_path):
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    case = subject_case(tmp_path)
+    replay = case[6]["items"][0]["revalidation"]
+    key = Ed25519PrivateKey.generate()  # Synthetic attacker key only, never a real trust anchor.
+    public = key.public_key().public_bytes(serialization.Encoding.PEM,
+                                           serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+    payload = json.dumps(replay["execution_receipt"], sort_keys=True, separators=(",", ":")).encode()
+    signature = key.sign(payload)
+    key.public_key().verify(signature, payload)  # The forgery is mathematically valid under its own key.
+    replay["execution_attestation"] = {"signature": {"algorithm": "ed25519", "key_id": "candidate-test-key",
+                                       "signed_payload_sha256": hashlib.sha256(payload).hexdigest(),
+                                       "value_base64": base64.b64encode(signature).decode()}}
+    forged = {"key_id": "candidate-test-key", "name": "Candidate synthetic", "enabled": True,
+              "repositories": ["owner/repo"], "public_key_pem": public,
+              "public_key_sha256": hashlib.sha256(public.encode()).hexdigest()}
+    case[6]["trusted_replay_registry"] = {"schema_version": 1, "auditors": [forged, forged]}
+    proc = validate_subject_case(case)
+    assert proc.returncode == 2
+    assert "no trusted executor or attestation route" in proc.stdout
+    assert "READY:" not in proc.stdout

@@ -80,9 +80,15 @@ auditado, e o Git completo demonstra uma publicacao historica inequívoca no
 alcance dessa base: filho direto result-only do SHA material registrado no
 ledger, certificado final com digest fisico/logico e tamanho exatos do ledger,
 snapshot da especificacao autenticado no mesmo filho e identidade
-repositorio/issue/PR consistente. O leitor registra o SHA da publicacao, os
-digests historicos e a base na prova `legacy_foreign_proofs`; nao reescreve o
-ledger nem converte certificado historico em parecer independente.
+repositorio/issue/PR consistente. Exigir base historica Git existente e
+ancestral do material, merge preview existente com pais ordenados base/material
+e arvore igual ao material, inicio de escopo ancestral, paths/digest do delta
+exatos; tipos de identidade e politica result-only validados. Campo de fase
+presente deve ser final; autoridade presente deve ser boolean true literal,
+nunca inteiro ou null. A falta de objeto historico (inclusive preview) bloqueia,
+mesmo com historia atual completa. O leitor registra SHA de publicacao,
+base/preview historicos, digests e base confiavel em `legacy_foreign_proofs`;
+nao reescreve ledger nem converte certificado historico em parecer independente.
 
 Metadados introduzidos apenas pelo candidato, prova ausente/ambigua, sujeito
 inconsistente, mesma issue/PR, conflitos ou Git incompleto continuam bloqueando.
