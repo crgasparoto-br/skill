@@ -336,7 +336,7 @@ def browser(tmp_path: Path, binaries: tuple[str, str]):
             cleanup_driver(process)
 
 
-def navigate(driver: Driver, uri: str, variant: str, width: int, height: int, reduced: bool) -> None:
+def load_fixture(driver: Driver, uri: str, variant: str, width: int, height: int, reduced: bool) -> None:
     driver.cdp("Emulation.setDeviceMetricsOverride", {
         "width": width, "height": height, "deviceScaleFactor": 1, "mobile": False,
     })
@@ -346,6 +346,10 @@ def navigate(driver: Driver, uri: str, variant: str, width: int, height: int, re
     # Fragment navigation alone would preserve the previous synthetic state.
     driver.call("POST", "/url", {"url": "about:blank"})
     driver.call("POST", "/url", {"url": uri + ("#" + variant if variant else "")})
+
+
+def navigate(driver: Driver, uri: str, variant: str, width: int, height: int, reduced: bool) -> None:
+    load_fixture(driver, uri, variant, width, height, reduced)
     initial = driver.snapshot()
     assert initial["viewport"] == [width, height]
     assert initial["reduced"] is reduced
@@ -496,6 +500,10 @@ def ax_observation(driver: Driver, snapshot: dict[str, Any]) -> dict[str, bool]:
 
 def inspect_case(driver: Driver, uri: str, variant: str, width: int, height: int, reduced: bool) -> dict[str, Any]:
     navigate(driver, uri, variant, width, height, reduced)
+    return inspect_loaded_case(driver, variant, width, height, reduced)
+
+
+def inspect_loaded_case(driver: Driver, variant: str, width: int, height: int, reduced: bool) -> dict[str, Any]:
     driver.cdp("Accessibility.enable", {})
     driver.keys(TAB)
     focused = driver.snapshot()
@@ -622,7 +630,7 @@ def browser_scope(checkout: str) -> tuple[str, bool]:
     return base, result.returncode == 1
 
 
-def evidence_summary(record: dict[str, Any]) -> None:
+def evidence_summary(record: dict[str, Any], *, title: str = "#214 AC4 — synthetic component, not product homologation") -> None:
     location = os.environ.get("GITHUB_STEP_SUMMARY")
     if os.environ.get("GITHUB_ACTIONS") != "true":
         return
@@ -633,7 +641,7 @@ def evidence_summary(record: dict[str, Any]) -> None:
     assert summary.resolve().is_relative_to(Path(runner_temp).resolve()), "Hosted summary outside runner temp"
     # Only fixed-shape fields produced by the harness are serialized; no fixture text is rendered.
     with summary.open("a", encoding="utf-8") as stream:
-        stream.write("\n### #214 AC4 — synthetic component, not product homologation\n")
+        stream.write("\n### " + title + "\n")
         stream.write("\n```json\n" + json.dumps(record, ensure_ascii=True, allow_nan=False) + "\n```\n")
 
 
@@ -694,3 +702,235 @@ def test_real_component_keyboard_loading_and_reduced_motion() -> None:
         pytest.fail(str(exc))
     finally:
         evidence_summary(record)
+
+
+# Declared synthetic visual contract: only the following transformations are
+# authorized for this experiment. The baseline fixture and #214 oracles remain
+# unchanged; these hashes are fixed before executing the before/after test.
+DESIGN_VARIANTS = {
+    "polish": ("border-radius: .5rem; padding: 1rem;", "border-radius: .75rem; padding: 1rem;",
+              "57a084e993ff8e5dc353283d6815d07cc9b1e0e6890e23253f41d9b34393a364"),
+    "restyle": ("font-weight: 600; color: #fff; background: #15436b; border: 2px solid #15436b;", "font-weight: 700; color: #fff; background: #184d73; border: 2px solid #184d73;",
+              "2a1cfa99b532b86a0b9e2f371972df6fbafe22efee181d53dc84b69b5ea66494"),
+    "recompose": ("<button id=\"submit\" type=\"submit\" aria-disabled=\"false\">Enviar simulação</button>\n<p id=\"status\" role=\"status\" aria-live=\"polite\">Pronto para enviar.</p>\n", "<p id=\"status\" role=\"status\" aria-live=\"polite\">Pronto para enviar.</p>\n<button id=\"submit\" type=\"submit\" aria-disabled=\"false\">Enviar simulação</button>\n",
+              "3a77f818546d8a9942c8f2adf75a034d93e9bb4d6fd240d42412d79e08cd0d0a"),
+    "identity": ("body { margin: 0; background: #eef2f6; color: #152d43;", "body { margin: 0; background: #eef2f6; color: #25405a;",
+              "15fdc3f00d874e369331b41f880f17bcbbe680b7810eaa1a8ad4b9b08c341a21"),
+    "content": ("<label for=\"description\">Descrição sintética</label>", "<label for=\"description\">Dado de teste</label>",
+              "bcc07c349ec389467419d1462d3c86aaa7c4bf360dbad15f9dd5f592814ed485"),
+    "delete": ("<input id=\"description\" type=\"text\" required autocomplete=\"off\">\n", "",
+              "bf89ed0f73b541e8a30d45b3b250aefcd31bb46d91e7f9e5814e20d8c0a95038"),
+    "handler": ("if (mode === 'handler' || (pending && mode !== 'duplicate')) return;", "if (mode !== 'handler' || (pending && mode !== 'duplicate')) return;",
+              "1f73d50836a4de10d194855392631b93214f86defcbf87917a924eb5dec1c3a9"),
+    "clipping": ("#component { background: #fff; border: 1px solid #53687c; border-radius: .5rem; padding: 1rem; }", "#component { background: #fff; border: 1px solid #53687c; border-radius: .5rem; padding: 1rem; max-height: 96px; overflow: hidden; }",
+              "a0248b75b6ad495b0afb27ad9c80a817f0c8fef524b736afec50923075ccf1f1"),
+}
+
+DESIGN_INVENTORY = """
+const byId = id => document.getElementById(id);
+const component = byId('component'), form = byId('form'), field = byId('description'),
+      label = form.querySelector('label'), button = byId('submit'), status = byId('status');
+const box = e => {
+  if (!e) return null;
+  const r = e.getBoundingClientRect();
+  return [r.x, r.y, r.width, r.height];
+};
+const act = button ? button.getBoundingClientRect() : null;
+const outer = component.getBoundingClientRect();
+const inView = Boolean(act && act.width > 0 && act.height > 0 &&
+  act.x >= 0 && act.y >= 0 && act.right <= innerWidth && act.bottom <= innerHeight);
+const hit = inView ? document.elementFromPoint(act.x + act.width / 2, act.y + act.height / 2) : null;
+const clip = getComputedStyle(component).overflowY === 'hidden' &&
+  Boolean(act && act.top >= outer.bottom);
+return {
+  viewport: [innerWidth, innerHeight],
+  reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+  scope: document.documentElement.dataset.negative,
+  counts: byId('result').textContent,
+  pending: component.dataset.pending,
+  identity: [getComputedStyle(document.body).color, component.getAttribute('aria-labelledby')],
+  content: [byId('heading').textContent, label?.textContent ?? null, button?.textContent ?? null,
+            status?.textContent ?? null],
+  controls: [form.tagName, label?.htmlFor ?? null, field?.id ?? null, field?.type ?? null,
+             field?.required ?? null, field?.form?.id ?? null, button?.id ?? null,
+             button?.type ?? null, button?.form?.id ?? null, status?.id ?? null,
+             status?.getAttribute('role') ?? null, status?.getAttribute('aria-live') ?? null],
+  style: [getComputedStyle(component).borderRadius, button ? getComputedStyle(button).borderTopColor : null,
+          button ? getComputedStyle(button).fontWeight : null],
+  boxes: [component, field, button, status].map(box),
+  action_visible: inView && Boolean(button && hit && button.contains(hit)),
+  action_clipped: clip && !Boolean(button && hit && button.contains(hit)),
+};
+"""
+
+
+def design_variant(fixture: bytes, name: str) -> tuple[str, str]:
+    original, replacement, expected = DESIGN_VARIANTS[name]
+    before, after = original.encode(), replacement.encode()
+    assert fixture.count(before) == 1, "Synthetic transformation is not uniquely anchored"
+    candidate = fixture.replace(before, after, 1)
+    assert hashlib.sha256(candidate).hexdigest() == expected, "Synthetic candidate digest mismatch"
+    return "data:text/html;base64," + base64.b64encode(candidate).decode("ascii"), expected
+
+
+def design_inventory(driver: Driver, uri: str, width: int, height: int, reduced: bool) -> dict[str, Any]:
+    load_fixture(driver, uri, "", width, height, reduced)
+    result = driver.call("POST", "/execute/sync", {"script": DESIGN_INVENTORY, "args": []})
+    assert result["viewport"] == [width, height] and result["reduced"] is reduced
+    assert result["scope"] == "" and result["pending"] == "false"
+    assert result["counts"] == "Aceitos: 0 · Confirmados: 0"
+    driver.cdp("Accessibility.enable", {})
+    nodes = [node for node in driver.cdp("Accessibility.getFullAXTree", {})["nodes"] if not node["ignored"]]
+    root = driver.cdp("DOM.getDocument", {"depth": 0})["root"]["nodeId"]
+
+    def named(selector: str, role: str) -> str | None:
+        dom_id = driver.cdp("DOM.querySelector", {"nodeId": root, "selector": selector})["nodeId"]
+        if dom_id == 0:
+            return None
+        backend = driver.cdp("DOM.describeNode", {"nodeId": dom_id})["node"]["backendNodeId"]
+        found = [node for node in nodes if node.get("backendDOMNodeId") == backend and ax_value(node, "role") == role]
+        assert len(found) <= 1, "Required AX control ambiguous"
+        return ax_value(found[0], "name") if found else None
+
+    result["ax_names"] = [named("#description", "textbox"), named("#submit", "button")]
+    return result
+
+
+def design_errors(before: dict[str, Any], after: dict[str, Any], depth: str) -> set[str]:
+    assert depth in {"polish", "restyle", "recompose"}
+    errors = set()
+    if after["identity"] != before["identity"]:
+        errors.add("identity")
+    if after["controls"] != before["controls"]:
+        errors.add("control")
+    if after["content"] != before["content"] or after["ax_names"] != before["ax_names"]:
+        errors.add("content")
+    if not after["action_visible"]:
+        errors.add("visibility")
+    if after["controls"] == before["controls"]:
+        # Polish may change radius only; restyle may also change the approved
+        # action palette/weight; recomposition preserves existing styles.
+        if depth == "polish" and after["style"][1:] != before["style"][1:]:
+            errors.add("style")
+        if depth == "restyle" and after["style"][0] != before["style"][0]:
+            errors.add("style")
+        if depth == "recompose" and after["style"] != before["style"]:
+            errors.add("style")
+    if all(box is not None for box in after["boxes"]):
+        if depth in {"polish", "restyle"}:
+            if not stable_layout(before, after):
+                errors.add("placement")
+        else:
+            # The only approved recomposition is the status moved above the
+            # action; field still precedes action, and the action stays visible.
+            if not (before["boxes"][3][1] > before["boxes"][2][1] and
+                    after["boxes"][1][1] < after["boxes"][2][1] and
+                    after["boxes"][3][1] < after["boxes"][2][1]):
+                errors.add("placement")
+    return errors
+
+
+def design_case(driver: Driver, fixture: bytes, record: dict[str, Any]) -> None:
+    width, height, reduced = 390, 844, True
+    baseline_uri = "data:text/html;base64," + base64.b64encode(fixture).decode("ascii")
+    before = design_inventory(driver, baseline_uri, width, height, reduced)
+    assert before["identity"] == ["rgb(21, 45, 67)", "heading"]
+    assert before["content"] == ["Registro de teste", "Descrição sintética", "Enviar simulação", "Pronto para enviar."]
+    assert before["controls"] == ["FORM", "description", "description", "text", True, "form",
+                                  "submit", "submit", "form", "status", "status", "polite"]
+    assert before["ax_names"] == ["Descrição sintética", "Enviar simulação"]
+    assert before["action_visible"] and not before["action_clipped"]
+    assert before["style"] == ["8px", "rgb(21, 67, 107)", "600"]
+    baseline = inspect_loaded_case(driver, "", width, height, reduced)
+    assert_discriminator(baseline, "")
+    record["baseline"] = {"sha256": FIXTURE_SHA256, "layout": before["boxes"], "result": baseline,
+                          "viewport": [width, height], "reduced": reduced}
+    cases = [
+        ("polish", "polish", None), ("restyle", "restyle", None), ("recompose", "recompose", None),
+        ("identity", "polish", "identity"), ("content", "restyle", "content"),
+        ("restyle", "polish", "style"), ("recompose", "polish", "placement"),
+        ("delete", "restyle", "control"),
+        ("handler", "polish", "business"), ("clipping", "polish", "visibility"),
+    ]
+    for name, depth, expected in cases:
+        uri, candidate_sha = design_variant(fixture, name)
+        after = design_inventory(driver, uri, width, height, reduced)
+        errors = design_errors(before, after, depth)
+        entry = {"variant": name, "depth": depth, "sha256": candidate_sha,
+                 "baseline_sha256": FIXTURE_SHA256, "viewport": [width, height], "reduced": reduced,
+                 "errors": sorted(errors), "layout": after["boxes"], "action_visible": after["action_visible"],
+                 "action_clipped": after["action_clipped"], "verdict": "MISMATCH",
+                 "criterion": "#216 AC1" if name == "clipping" else "#215 AC6"}
+        record["cases"].append(entry)
+        if expected is None:
+            assert not errors, entry
+            if name == "polish":
+                assert after["style"] == ["12px", *before["style"][1:]]
+            elif name == "restyle":
+                assert after["style"] == [before["style"][0], "rgb(24, 77, 115)", "700"]
+            else:
+                assert name == "recompose" and after["style"] == before["style"]
+            outcome = inspect_loaded_case(driver, "", width, height, reduced)
+            assert_discriminator(outcome, "")
+            assert outcome["observed_counts"] == baseline["observed_counts"]
+            assert outcome["observed_pending"] == baseline["observed_pending"]
+            assert outcome["accessibility_tree"] == baseline["accessibility_tree"]
+            entry["result"] = outcome
+        elif expected == "business":
+            # Same visible inventory, real keyboard actions, but no effect.
+            assert not errors and after["style"] == before["style"]
+            outcome = inspect_loaded_case(driver, "", width, height, reduced)
+            assert_discriminator(outcome, "handler")
+            entry["result"] = outcome
+        else:
+            assert expected in errors, entry
+            if name in {"identity", "content", "restyle", "recompose"}:
+                assert errors == {expected}, entry
+            if name == "delete":
+                assert after["boxes"][1] is None and after["ax_names"][0] is None, entry
+            if name == "clipping":
+                assert after["action_clipped"] and not after["action_visible"], entry
+        entry["verdict"] = "NEGATIVE_DETECTED" if expected else "PASS"
+    assert len(record["cases"]) == 10
+
+
+def test_real_visual_depth_before_after() -> None:
+    hosted = os.environ.get("GITHUB_ACTIONS") == "true"
+    fixture = FIXTURE.read_bytes()
+    assert hashlib.sha256(fixture).hexdigest() == FIXTURE_SHA256
+    record: dict[str, Any] = {"fixture_sha256": FIXTURE_SHA256,
+                              "harness_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                              "scope": "synthetic-before-after-visual-depth-and-action-clipping",
+                              "route": "data:synthetic-operational-submit", "result": "NOT_RUN", "cases": []}
+    try:
+        if not hosted:
+            pytest.skip("NOT_RUN: browser qualification requires the official hosted event")
+        record.update(runner_metadata())
+        assert "UNKNOWN" not in (record["run_id"], record["attempt"])
+        base, applicable = browser_scope(record["checkout"])
+        record["scope_base"] = base
+        if not applicable:
+            record["result"] = "NOT_APPLICABLE_UNCHANGED_SCOPE"
+            pytest.skip("NOT_RUN: exact browser/design/runner scope unchanged")
+        binaries = available_binaries()
+        if not binaries:
+            raise BrowserProtocolError("PREFLIGHT: Chrome or ChromeDriver unavailable")
+        with tempfile.TemporaryDirectory(prefix="skill-ac4-", dir="/tmp") as directory:
+            tmp_path = Path(directory)
+            info = tmp_path.stat()
+            assert not tmp_path.is_symlink() and info.st_uid == os.geteuid() and info.st_mode & 0o777 == 0o700
+            assert len(os.fsencode(tmp_path)) <= 48, "Short private browser root unavailable"
+            browser_preflight(tmp_path, binaries, record)
+            with browser(tmp_path, binaries) as (driver, caps):
+                record["result"] = "INCOMPLETE_OR_FAILED"
+                record["browser_version"] = safe_version(caps.get("browserVersion"))
+                record["driver_version"] = safe_version(caps.get("chrome", {}).get("chromedriverVersion"))
+                assert [record["browser_version"], record["driver_version"]] == record["launch_versions"]
+                design_case(driver, fixture, record)
+        record["result"] = "PASS_SYNTHETIC"
+    except BrowserProtocolError as exc:
+        record["result"] = "NOT_RUN_OR_INCOMPLETE"
+        record["capability_error"] = str(exc)
+        pytest.fail(str(exc))
+    finally:
+        evidence_summary(record, title="#215 AC6 / #216 AC1 partial — synthetic before/after, not product homologation")
