@@ -59,15 +59,64 @@ def check_rejection_claim(declared: object, *, artifacts: dict | None = None,
         raise ValueError("rejection history contradicts absent/false previous_independent_rejection; recertification required")
 
 
+def _verified_inherited_foreign_file(path: Path, root: Path, material: str, base: str,
+                                     repository: str, issue: int, pr: int) -> bool:
+    """A byte-identical, trusted-base foreign publication is not current evidence."""
+    from git_tree_snapshot import git_run, material_parent_blob
+    from verify_first_audit_escape import ROOT_CERTIFICATE, ROOT_LEDGER, verified_git_ledger
+
+    if path.is_symlink() or not path.is_file() or path.name not in {
+        key.replace("_", "-") + ".json" for key in REJECTION_ARTIFACTS
+    }:
+        return False
+    relative = ".audit/entregar-issue/" + path.name
+    raw = path.read_bytes()
+    if (raw != material_parent_blob(root, base, relative)
+            or raw != material_parent_blob(root, material, relative)):
+        return False
+    original = material_parent_blob(root, base, ROOT_LEDGER)
+    if original is None or original != material_parent_blob(root, material, ROOT_LEDGER):
+        return False
+    _, ledger = verified_git_ledger(root, base, original, ROOT_LEDGER, trusted_base_sha=base)
+    subject = ledger["subject"]
+    if (not isinstance(ledger.get("escapes"), list) or subject.get("repository") != repository
+            or subject.get("issue_number") == issue or type(subject.get("pull_request_number")) is not int
+            or subject.get("pull_request_number") == pr):
+        return False
+    git_run(root, "cat-file", "-e", subject["material_head_sha"] + "^{commit}")
+    git_run(root, "merge-base", "--is-ancestor", subject["material_head_sha"], base)
+    if relative == ROOT_LEDGER:
+        return True
+    # Additional foreign records must also be covered by the authenticated
+    # historical certificate, not merely a self-declared foreign subject.
+    certificate_raw = material_parent_blob(root, base, ROOT_CERTIFICATE)
+    certificate = strict_json_loads(certificate_raw) if certificate_raw is not None else {}
+    declared_subject = certificate.get("subject") or {}
+    if any(declared_subject.get(key) != subject.get(key) for key in ("repository", "issue_number", "pull_request_number")):
+        return False
+    from audit_artifact_io import sha256_bytes
+
+    return any(isinstance(descriptor, dict) and descriptor.get("name") == path.name
+               and descriptor.get("sha256") == sha256_bytes(raw)
+               for descriptor in (certificate.get("artifacts") or {}).values())
+
+
 def check_history_directory(declared: object, directory: Path | None, *,
-                            repository: str | None, issue: int | None) -> None:
+                            repository: str | None, issue: int | None, pr: int | None = None,
+                            root: Path | None = None, material: str | None = None,
+                            base: str | None = None) -> None:
     if declared is True or directory is None or not directory.exists():
         return
-    # This is the selected current packet directory, not the inherited global
-    # repository. An unlisted source is not made foreign by its own metadata.
+    # An unlisted source is not made foreign by its own metadata. Exclude
+    # only byte-verified unchanged historical foreign material from trusted Git.
     for path in directory.iterdir():
-        if _history_marker(path.name):
-            raise ValueError(f"rejection history artifact present without recertification: {path.name}")
+        if not _history_marker(path.name):
+            continue
+        if (root is not None and isinstance(material, str) and isinstance(base, str)
+                and isinstance(repository, str) and type(issue) is int and type(pr) is int
+                and _verified_inherited_foreign_file(path, root, material, base, repository, issue, pr)):
+            continue
+        raise ValueError(f"rejection history artifact present without recertification: {path.name}")
 
 
 def check_reviewed_history_claim(manifest: dict, directory: Path | None = None) -> None:
@@ -81,6 +130,15 @@ def check_reviewed_history_claim(manifest: dict, directory: Path | None = None) 
                          markers=(manifest.get("remediation_mode"), manifest.get("rejection_id")))
     check_history_directory(declared, directory, repository=manifest.get("repository"),
                             issue=manifest.get("issue_number"))
+
+
+def _check_foreign_ledger_ancestry(root: Path, material: str, base: str) -> None:
+    from audit_artifact_io import sha256_bytes
+    from verify_first_audit_escape import ROOT_LEDGER, ledger_history
+
+    inherited = {sha256_bytes(raw) for _, raw in ledger_history(root, base, ROOT_LEDGER)}
+    if any(sha256_bytes(raw) not in inherited for _, raw in ledger_history(root, material, ROOT_LEDGER)):
+        raise ValueError("foreign rejection ledger is not inherited from the trusted base")
 
 
 def _check_global_rejection_sources(root: Path, material: str, base: str, repository: str, issue: int) -> None:
@@ -159,6 +217,7 @@ def check_git_history_claim(declared: object, root: Path | None, *, material: st
     issue_path = f".audit/entregar-issue/issue-{issue}/audit-escape-closure.json"
     ensure_no_historical_ledger(root, material, issue_path, repository, issue,
                                 trusted_base_sha=base, pull_request_number=pr)
+    _check_foreign_ledger_ancestry(root, material, base)
     _check_global_rejection_sources(root, material, base, repository, issue)
     _check_scoped_rejection_history(root, material, issue)
 
@@ -185,7 +244,8 @@ def check_certificate_history(cert: dict, *, directory: Path | None = None,
     check_rejection_claim(declared, artifacts=manifest_artifacts, paths=extra_paths,
                           markers=(external_history.get("postcondition"), external_history.get("rejection_id"),
                                    external_history.get("audit_history") == "previous-rejection"))
-    check_history_directory(declared, directory, repository=repository, issue=issue)
+    check_history_directory(declared, directory, repository=repository, issue=issue, pr=pr,
+                            root=root, material=material, base=base)
     check_git_history_claim(declared, root, material=material, base=base,
                             repository=repository, issue=issue, pr=pr)
 

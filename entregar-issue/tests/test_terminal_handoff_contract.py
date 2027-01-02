@@ -19,7 +19,7 @@ def _write_json(path: Path, value: dict) -> None:
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
-def _fixture(base: Path, material: str = "a" * 40):
+def _fixture(base: Path, material: str = "a" * 40, base_sha: str = "b" * 40):
     artifacts = base / "artifacts"
     artifacts.mkdir()
     names = {
@@ -60,7 +60,7 @@ def _fixture(base: Path, material: str = "a" * 40):
             "base_ref": "develop",
             "head_ref": "feature/test",
         },
-        "identity": {"head_sha": material, "material_head_sha": material, "base_sha": "b" * 40},
+        "identity": {"head_sha": material, "material_head_sha": material, "base_sha": base_sha},
         "certificate_commit_policy": {"mode": "result-only-child", "allowed_paths": allowed},
         "contract_version": "2026-08-20.3",
         "producer": {"skill": "entregar-issue", "skill_sha256": "c" * 64},
@@ -78,7 +78,7 @@ def _run(
     previous_escape: Path | None = None, current: str | None = None,
     current_parent: str | None = None, current_paths: list[str] | None = None,
     post_handoff_paths: list[str] | None = None, proof_out: Path | None = None,
-    material_parent_repository: Path | None = None,
+    material_parent_repository: Path | None = None, base_sha: str = "b" * 40,
 ):
     cmd = [
         sys.executable, str(SCRIPT),
@@ -92,7 +92,7 @@ def _run(
         "--published-parent-sha", parent,
         "--current-head-sha", current or published,
         "--current-parent-sha", current_parent or parent,
-        "--base-sha", "b" * 40,
+        "--base-sha", base_sha,
         "--base-ref", "develop",
         "--head-ref", "feature/test",
         "--contract-version", "2026-08-20.3",
@@ -526,7 +526,12 @@ def test_terminal_guard_rejects_escape_removed_between_material_parent_and_resul
             material_parent_escape=parent_escape,
         )
         assert proc.returncode == 2
-        assert "previous escape ids disappeared: A-003" in proc.stdout
+        assert "rejection history contradicts" in proc.stdout
+        lineage = subprocess.run([sys.executable, str(ROOT / "scripts" / "validate_audit_escape_lineage.py"),
+                                  "--closure", str(current_escape), "--previous-closure", str(parent_escape),
+                                  "--require-previous"], capture_output=True, text=True, check=False)
+        assert lineage.returncode == 2
+        assert "previous escape ids disappeared: A-003" in lineage.stdout
 
 
 @pytest.mark.parametrize("mutation,reason", [
@@ -602,12 +607,16 @@ def test_terminal_parent_git_proof_accepts_exact_snapshot(tmp_path):
               "controls": [], "source_audits": [], "unresolved_controls": []}
     _write_json(parent, ledger)
     git(repo, "init", "-q")
+    (repo / "README.md").write_text("base")
+    git(repo, "add", "README.md")
+    git(repo, "commit", "-q", "-m", "base")
+    base_sha = git(repo, "rev-parse", "HEAD")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "material controls")
     material = git(repo, "rev-parse", "HEAD")
     snapshot = tmp_path / "material-inherited.json"
     snapshot.write_bytes(parent.read_bytes())
-    cert, artifacts, _ = _fixture(tmp_path, material)
+    cert, artifacts, _ = _fixture(tmp_path, material, base_sha)
     current = artifacts / "inherited-controls.json"
     _write_json(current, dict(ledger, head_sha=material))
     certificate = json.loads(cert.read_text(encoding="utf-8"))
@@ -615,24 +624,24 @@ def test_terminal_parent_git_proof_accepts_exact_snapshot(tmp_path):
     _write_json(cert, certificate)
     result = _run(cert, artifacts, material, "d" * 40, material,
                   [".audit/entregar-issue/handoff-ready.json", relative],
-                  material_parent_inherited=snapshot, material_parent_repository=repo)
+                  material_parent_inherited=snapshot, material_parent_repository=repo, base_sha=base_sha)
     assert result.returncode == 0, result.stdout
 
 @pytest.mark.parametrize("case,expected", [
     ("unchanged-foreign", ""),
-    ("same-target", "certificate lacks the published artifact"),
-    ("same-issue-other-pr", "certificate lacks the published artifact"),
+    ("same-target", "historical same-target global ledger exists"),
+    ("same-issue-other-pr", "historical same-target global ledger exists"),
     ("other-issue-same-pr", "certificate lacks the published artifact"),
-    ("other-repository", "certificate lacks the published artifact"),
-    ("missing-subject", "certificate lacks the published artifact"),
-    ("malformed-subject", "certificate lacks the published artifact"),
+    ("other-repository", "historical ledger repository differs"),
+    ("missing-subject", "rejection history"),
+    ("malformed-subject", "previous ledger subject identity is malformed"),
     ("unknown-pr", "certificate lacks the published artifact"),
     ("malformed-ledger", "certificate lacks the published artifact"),
     ("without-repository-proof", "certificate lacks the published artifact"),
     ("tampered-snapshot", "snapshot bytes differ"),
     ("changed-without-snapshot", "without material-parent snapshot"),
-    ("changed-without-artifact", "certificate lacks the published artifact"),
-    ("declared-without-artifact", "certificate lacks the published artifact"),
+    ("changed-without-artifact", "rejection history contradicts"),
+    ("declared-without-artifact", "rejection history contradicts"),
 ])
 def test_terminal_guard_distinguishes_unchanged_historical_escape(tmp_path, case, expected):
     repo = tmp_path / "repo"
@@ -658,15 +667,25 @@ def test_terminal_guard_distinguishes_unchanged_historical_escape(tmp_path, case
         ledger["subject"]["pull_request_number"] = None
     if case == "malformed-ledger":
         ledger["escapes"] = {}
-    _write_json(parent, ledger)
     git = importlib.import_module("entregar-issue.tests.test_codebase_grounding").git
     git(repo, "init", "-q")
+    (repo / "README.md").write_text("historical material")
+    git(repo, "add", "README.md")
+    git(repo, "commit", "-q", "-m", "historical material")
+    historical_material = git(repo, "rev-parse", "HEAD")
+    if case not in {"missing-subject", "malformed-subject"}:
+        ledger["subject"]["material_head_sha"] = historical_material
+    _write_json(parent, ledger)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "historical audit")
+    base_sha = git(repo, "rev-parse", "HEAD")
+    (repo / "README.md").write_text("new material")
+    git(repo, "add", "README.md")
+    git(repo, "commit", "-q", "-m", "material after history")
     material = git(repo, "rev-parse", "HEAD")
     snapshot = tmp_path / "material-parent-escape.json"
     snapshot.write_bytes(parent.read_bytes())
-    cert, artifacts, _ = _fixture(tmp_path, material)
+    cert, artifacts, _ = _fixture(tmp_path, material, base_sha)
     payload = json.loads(cert.read_text(encoding="utf-8"))
     paths = [".audit/entregar-issue/handoff-ready.json"]
     if case == "tampered-snapshot":
@@ -682,9 +701,11 @@ def test_terminal_guard_distinguishes_unchanged_historical_escape(tmp_path, case
         }
         payload["certificate_commit_policy"]["allowed_paths"].append(relative)
     _write_json(cert, payload)
+    if case == "unchanged-foreign":
+        (artifacts / "audit-escape-closure.json").write_bytes(parent.read_bytes())
     result = _run(cert, artifacts, material, "d" * 40, material, paths,
                   material_parent_escape=snapshot,
-                  material_parent_repository=None if case == "without-repository-proof" else repo)
+                  material_parent_repository=None if case == "without-repository-proof" else repo, base_sha=base_sha)
     if expected:
         assert result.returncode == 2, result.stdout
         assert expected in result.stdout, result.stdout

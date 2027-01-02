@@ -782,3 +782,47 @@ def test_explicit_history_checkout_shallow_or_missing_objects_is_not_absence(tmp
         check_git_history_claim(False, repo, material=base, base=base, repository="owner/repo", issue=42, pr=99)
     with pytest.raises(ValueError, match="exact material"):
         check_git_history_claim(False, repo, material="--all", base=base, repository="owner/repo", issue=42, pr=99)
+
+
+def test_foreign_ledger_is_excluded_only_when_git_inherited_and_unchanged(tmp_path):
+    from handoff_rejection_inputs import (
+        check_git_history_claim,
+        check_history_directory,
+    )
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    (repo / "README.md").write_text("foreign material")
+    git("add", ".")
+    git("commit", "-qm", "foreign material")
+    foreign = git("rev-parse", "HEAD")
+    ledger = repo / ".audit/entregar-issue/audit-escape-closure.json"
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text(json.dumps({"schema_version": 1, "escapes": [{"escape_id": "HISTORICAL"}],
+        "subject": {"repository": "owner/repo", "issue_number": 5,
+                    "pull_request_number": 21, "material_head_sha": foreign}}))
+    git("add", ".")
+    git("commit", "-qm", "foreign historical publication")
+    base = git("rev-parse", "HEAD")
+    (repo / "README.md").write_text("current material")
+    git("add", ".")
+    git("commit", "-qm", "current material")
+    material = git("rev-parse", "HEAD")
+    packet = tmp_path / "packet"
+    packet.mkdir()
+    local = packet / ledger.name
+    local.write_bytes(ledger.read_bytes())
+    check_history_directory(False, packet, repository="owner/repo", issue=42, pr=99,
+                            root=repo, base=base, material=material)
+    check_git_history_claim(False, repo, material=material, base=base, repository="owner/repo", issue=42, pr=99)
+    local.write_text(local.read_text().replace("HISTORICAL", "FORGED"))
+    with pytest.raises(ValueError, match="artifact present without recertification"):
+        check_history_directory(False, packet, repository="owner/repo", issue=42, pr=99,
+                                root=repo, base=base, material=material)
+    with pytest.raises(ValueError, match="foreign rejection ledger is not inherited"):
+        check_git_history_claim(False, repo, material=material, base=foreign, repository="owner/repo", issue=42, pr=99)

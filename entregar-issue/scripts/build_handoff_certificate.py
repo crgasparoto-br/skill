@@ -263,7 +263,9 @@ def main() -> int:
 
     try:
         check_history_directory(args.previous_independent_rejection, files["requirement_closure"].parent,
-                                repository=args.repository, issue=issue_number)
+                                repository=args.repository, issue=issue_number, pr=pull_request_number,
+                                root=Path(args.source_repository_root) if args.source_repository_root else None,
+                                material=args.head_sha, base=args.base_sha)
         check_git_history_claim(args.previous_independent_rejection,
                                 Path(args.source_repository_root) if args.source_repository_root else None,
                                 material=args.head_sha, base=args.base_sha, repository=args.repository,
