@@ -582,17 +582,40 @@ def safe_version(value: Any) -> str:
     return match.group(0) if match else "UNKNOWN"
 
 
+class CheckoutIdentityError(RuntimeError):
+    """Only an observed valid Git SHA and valid different event SHA establish stale checkout."""
+
+    def __init__(self, reason: str, checkout: str | None, event_sha: str | None) -> None:
+        self.receipt = {
+            "result": "NOT_VERIFIABLE_STALE_CHECKOUT" if reason == "STALE_CHECKOUT" else "NOT_VERIFIABLE_CHECKOUT_IDENTITY",
+            "checkout_identity_reason": reason,
+            "observed_checkout_sha": checkout,
+            "event_sha": event_sha,
+        }
+        super().__init__(self.receipt["result"] + ": " + reason)
+
+
 def runner_metadata() -> dict[str, str]:
     def safe_env(name: str, pattern: str) -> str:
         value = os.environ.get(name, "")
         return value if re.fullmatch(pattern, value) else "UNKNOWN"
 
-    checkout = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, capture_output=True, text=True,
-        check=True, timeout=5,
-    ).stdout.strip()
-    assert re.fullmatch(r"[a-f0-9]{40}", checkout)
-    assert checkout == safe_env("GITHUB_SHA", r"[a-f0-9]{40}"), "Hosted exact-SHA mismatch"
+    raw_event = os.environ.get("GITHUB_SHA", "")
+    event_sha = raw_event if re.fullmatch(r"[a-f0-9]{40}", raw_event) else None
+    try:
+        checkout = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, capture_output=True, text=True,
+            check=True, timeout=5,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        raise CheckoutIdentityError("CHECKOUT_UNAVAILABLE", None, event_sha) from None
+    if not re.fullmatch(r"[a-f0-9]{40}", checkout):
+        raise CheckoutIdentityError("CHECKOUT_SHA_MALFORMED", None, event_sha)
+    if event_sha is None:
+        reason = "EVENT_SHA_MISSING" if not raw_event else "EVENT_SHA_MALFORMED"
+        raise CheckoutIdentityError(reason, checkout, None)
+    if checkout != event_sha:
+        raise CheckoutIdentityError("STALE_CHECKOUT", checkout, event_sha)
     return {
         "checkout": checkout, "run_id": safe_env("GITHUB_RUN_ID", r"\d+"),
         "attempt": safe_env("GITHUB_RUN_ATTEMPT", r"\d+"),
@@ -722,6 +745,9 @@ def test_real_component_keyboard_loading_and_reduced_motion() -> None:
                     result["verdict"] = "NEGATIVE_DETECTED" if case[0] else "PASS"
                 assert len(record["cases"]) == 13
         record["result"] = "PASS_SYNTHETIC"
+    except CheckoutIdentityError as exc:
+        record.update(exc.receipt)
+        pytest.fail(str(exc))
     except BaselineUnavailableError as exc:
         pytest.fail(str(exc))
     except BrowserProtocolError as exc:
@@ -1042,6 +1068,9 @@ def test_real_visual_depth_before_after() -> None:
         record["result"] = "NOT_VERIFIABLE_INCOMPATIBLE_COMPARISON"
         record["incompatible_fields"] = exc.fields
         pytest.fail(str(exc))
+    except CheckoutIdentityError as exc:
+        record.update(exc.receipt)
+        pytest.fail(str(exc))
     except BaselineUnavailableError as exc:
         pytest.fail(str(exc))
     except BrowserProtocolError as exc:
@@ -1129,3 +1158,67 @@ def test_design_comparison_admission_rejects_invalid_initial_context() -> None:
     with pytest.raises(IncompatibleComparisonError) as pending:
         admit_design_comparison(both_pending, both_pending)
     assert pending.value.fields == ["pending"]
+
+
+@pytest.mark.parametrize("entrypoint", [
+    test_real_component_keyboard_loading_and_reduced_motion,
+    test_real_visual_depth_before_after,
+])
+@pytest.mark.parametrize("kind,reason,result", [
+    ("stale", "STALE_CHECKOUT", "NOT_VERIFIABLE_STALE_CHECKOUT"),
+    ("missing", "EVENT_SHA_MISSING", "NOT_VERIFIABLE_CHECKOUT_IDENTITY"),
+    ("malformed", "EVENT_SHA_MALFORMED", "NOT_VERIFIABLE_CHECKOUT_IDENTITY"),
+])
+def test_checkout_identity_refuses_before_baseline_or_browser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entrypoint: Any, kind: str, reason: str, result: str,
+) -> None:
+    # Actual local Git identity; only deliberately incompatible event metadata
+    # and a disposable summary file. No authenticated run/approval is claimed.
+    actual = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, capture_output=True, text=True,
+        check=True, timeout=5,
+    ).stdout.strip()
+    assert re.fullmatch(r"[a-f0-9]{40}", actual)
+    stale = subprocess.run(
+        ["git", "rev-parse", "HEAD^"], cwd=Path(__file__).parent, capture_output=True, text=True,
+        check=True, timeout=5,
+    ).stdout.strip()
+    assert re.fullmatch(r"[a-f0-9]{40}", stale) and stale != actual
+    malformed = "not-a-sha-synthetic"
+    if kind == "missing":
+        monkeypatch.delenv("GITHUB_SHA", raising=False)
+    else:
+        monkeypatch.setenv("GITHUB_SHA", stale if kind == "stale" else malformed)
+    summary = tmp_path / "summary"
+    summary.write_text("", encoding="utf-8")
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> Any:
+        pytest.fail("Invalid checkout reached baseline or browser admission")
+
+    for name in ("admit_visual_baseline", "browser_scope", "available_binaries", "browser_preflight", "browser"):
+        monkeypatch.setitem(globals(), name, forbidden)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    with pytest.raises(pytest.fail.Exception, match=f"^{result}: {reason}$"):
+        entrypoint()
+    text = summary.read_text(encoding="utf-8")
+    receipt = json.loads(text.split("```json\n", 1)[1].split("\n```", 1)[0])
+    assert receipt["result"] == result and receipt["checkout_identity_reason"] == reason
+    assert receipt["observed_checkout_sha"] == actual
+    assert receipt["event_sha"] == (stale if kind == "stale" else None)
+    assert receipt["fixture_sha256"] is None and receipt["cases"] == []
+    assert "scope_base" not in receipt and "browser_version" not in receipt
+    assert malformed not in text and "PASS_SYNTHETIC" not in text
+
+
+def test_checkout_identity_exact_local_git_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    actual = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, capture_output=True, text=True,
+        check=True, timeout=5,
+    ).stdout.strip()
+    assert re.fullmatch(r"[a-f0-9]{40}", actual)
+    monkeypatch.setenv("GITHUB_SHA", actual)
+    metadata = runner_metadata()
+    assert metadata["checkout"] == actual
+    assert "result" not in metadata and "checkout_identity_reason" not in metadata
