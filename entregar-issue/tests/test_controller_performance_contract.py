@@ -69,6 +69,33 @@ def test_efficiency_report_uses_runtime_metrics(
         "handoff_commits": handoff_commits,
         "remote_collections": remote_collections,
     }
+    # The declared counters are not attributable occurrences, even when they are zero.
+    accounting = payload["operation_accounting"]
+    assert accounting["scope"] == "entregar-issue-and-corrigir-ci-only"
+    dimensions = accounting["dimensions"]
+    assert {name: row["unit"] for name, row in dimensions.items()} == {
+        "physical_job_executions": "job-execution",
+        "result_observations": "result-observation",
+        "material_cycles": "material-cycle",
+        "retries": "retry",
+    }
+    expected_missing = {
+        "physical_job_executions": "repository/run_id/attempt/job_id",
+        "result_observations": "ocorrência de leitura do resultado",
+        "material_cycles": "ciclo material e transição de identidade",
+        "retries": "ocorrência de tentativa",
+    }
+    for name, row in dimensions.items():
+        assert set(row["owner_subtotals"]) == {"entregar-issue", "corrigir-ci"}
+        for subtotal in row["owner_subtotals"].values():
+            assert subtotal["status"] == "UNKNOWN" and subtotal["count"] is None
+            assert subtotal["reason"]
+            assert expected_missing[name] in subtotal["missing_source"]
+        combined = row["combined"]
+        assert combined["status"] == "UNKNOWN" and combined["count"] is None
+        assert "identidade de ocorrência compartilhada" in combined["reason"]
+        assert expected_missing[name] in combined["missing_source"]
+        assert "unidade comparável" in combined["missing_source"]
     assert payload["kpis"]["publication_amplification"] == publication
     assert payload["kpis"]["remote_collections_per_material_commit"] == collections
     assert payload["plan_counts"]["applicable_skills"] == 0

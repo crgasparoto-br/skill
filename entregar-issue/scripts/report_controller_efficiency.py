@@ -40,6 +40,33 @@ def baseline_summary(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def operation_accounting() -> dict[str, Any]:
+    """Os acumuladores locais não identificam ocorrências nem o responsável pela operação."""
+    dimensions = (
+        ("physical_job_executions", "job-execution", "repository/run_id/attempt/job_id vinculados ao responsável"),
+        ("result_observations", "result-observation", "ocorrência de leitura do resultado vinculada ao responsável"),
+        ("material_cycles", "material-cycle", "ciclo material e transição de identidade vinculados ao responsável"),
+        ("retries", "retry", "ocorrência de tentativa vinculada à entrada e ao responsável"),
+    )
+    rows = {}
+    for name, unit, missing_source in dimensions:
+        rows[name] = {
+            "unit": unit,
+            "owner_subtotals": {
+                owner: {"status": "UNKNOWN", "count": None,
+                        "reason": "contador cumulativo sem atribuição de ocorrência ao responsável",
+                        "missing_source": missing_source}
+                for owner in ("entregar-issue", "corrigir-ci")
+            },
+            "combined": {
+                "status": "UNKNOWN", "count": None,
+                "reason": "sem identidade de ocorrência compartilhada e unidades compatíveis comprovadas",
+                "missing_source": f"{missing_source}; identidade compartilhada e unidade comparável",
+            },
+        }
+    return {"scope": "entregar-issue-and-corrigir-ci-only", "dimensions": rows}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--context', required=True)
@@ -83,6 +110,7 @@ def main() -> int:
         'plan_provenance': 'UNKNOWN',
         'raw_metrics_scope': 'cumulative-controller-context',
         'raw_metrics': metrics,
+        'operation_accounting': operation_accounting(),
         'kpis': {name: ratio(n, d) for name, (n, d, _) in measures.items()},
         'plan_counts': {
             'stages': len(stages),
