@@ -42,6 +42,16 @@ def sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
+def require_finite_utf8_json(value: Any) -> None:
+    """Reject decoded results that cannot be represented as finite UTF-8 JSON."""
+    try:
+        json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("JSON contém caractere Unicode não representável em UTF-8") from exc
+    except ValueError as exc:
+        raise ValueError("JSON contém número não finito") from exc
+
+
 def load_json(path: Path, label: str) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
@@ -358,6 +368,7 @@ def invoke_provider(command: str, case: dict[str, Any]) -> tuple[dict[str, Any] 
         return None, f"provider falhou: {detail}", elapsed_ms
     try:
         result = json.loads(bytes(stdout).decode("utf-8"))
+        require_finite_utf8_json(result)
     except (ValueError, RecursionError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         return None, f"provider-result-invalid: JSON inválido: {exc}", elapsed_ms
     if not isinstance(result, dict):
@@ -371,6 +382,7 @@ def load_result(path: Path, schema: dict[str, Any], *, raw: bytes | None = None)
     label = f"resultado {path}"
     try:
         result = load_json(path, label) if raw is None else json.loads(raw.decode("utf-8"))
+        require_finite_utf8_json(result)
     except HarnessError as exc:
         return None, str(exc)
     except (ValueError, RecursionError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -542,7 +554,8 @@ def validate_fixture_manifest(root: Path, results_dir: Path, expected_result_nam
 def verify_report(root: Path, report_path: Path) -> list[str]:
     try:
         report = load_json(report_path, f"relatório {report_path}")
-    except HarnessError as exc:
+        require_finite_utf8_json(report)
+    except ValueError as exc:
         return [str(exc)]
     return _validate_report_consistency(report, load_schema(root, "eval-report.schema.json"))
 
@@ -551,7 +564,8 @@ def verify_canonical_fixture_report(root: Path, report_path: Path) -> list[str]:
     """Verify equivalence to the complete deterministic replay of the supplied root."""
     try:
         report = load_json(report_path, f"relatório {report_path}")
-    except HarnessError as exc:
+        require_finite_utf8_json(report)
+    except ValueError as exc:
         return [str(exc)]
     errors = _validate_report_consistency(report, load_schema(root, "eval-report.schema.json"))
     if errors:
