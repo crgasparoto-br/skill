@@ -321,6 +321,8 @@ def main() -> int:
         return 2
     if plan is not None:
         print(f"PREPARED: {args.evidence_profile} semantic evidence validated; certificate postconditions remain blocked")
+    elif args.previous_independent_rejection:
+        print(f"CONTROLS VERIFIED: {args.evidence_profile} semantic evidence; final replay proof and certificate still required")
     else:
         print(f"READY: {args.evidence_profile} handoff readiness is closed")
     return 0

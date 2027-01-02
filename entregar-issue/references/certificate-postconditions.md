@@ -91,7 +91,12 @@ Mudanca nao prevista invalida a prova e exige nova preparacao e execucao.
 Executar novamente todos os validadores finais, sem permissao de preparacao.
 `validate_audit_remediation.py` continua exigindo ledger `closed`, itens `fixed`,
 `closure_kind=deterministic-gate-replay`, comando original e reexecutado iguais,
-`subject_sha` atual, `exit_code=0` e hash da evidencia integra. O builder somente
+`subject_sha` atual, `exit_code=0` e hash da evidencia integra. O validador standalone nao pode conferir autoridade de execucao ao ledger
+por si so. O builder final e os leitores verificam a cadeia completa,
+reexecutam o gate do anchor Git confiavel e validam o ledger inteiro;
+somente os itens efetivamente executados sao reconhecidos. Sem Git/base
+externa, prova incompleta ou outro failed_gate sem execucao autenticada,
+bloquear, mesmo que o recibo tenha sido rehasheado. O builder somente
 entao emite o certificado final, vinculando preparacao, replay e fechamento.
 O sucesso do verificador final posterior nao e reinserido nos artefatos de modo
 a recriar a autorreferencia.

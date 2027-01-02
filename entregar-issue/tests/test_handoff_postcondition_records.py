@@ -80,7 +80,9 @@ def test_postcondition_records_preserve_history_and_close_only_verified_fields(p
     validate_prepared(case)
     final = records.expected_final_records(case["ledger"], case["closure"], case["plan"], case["receipts"])
     assert case == before
-    assert not validate_ledger(final["audit_remediation"], case["source"], case["source_sha"], HEAD)
+    # The transition oracle is pure; a perfect receipt alone cannot authenticate.
+    assert any("no trusted execution proof" in error for error in
+               validate_ledger(final["audit_remediation"], case["source"], case["source_sha"], HEAD))
     assert records.finalization_projection(case["ledger"], case["closure"], case["plan"]) == records.finalization_projection(
         final["audit_remediation"], final["audit_escape_closure"], case["plan"])
     item = final["audit_remediation"]["items"][0]
@@ -153,7 +155,8 @@ def test_preparation_keeps_unrelated_failed_gate_strict(prepared_records):
     other = replay_fixture.ledger(case["source_path"], BASE, HEAD, "npm run format:check")["items"][0]
     other["source_id"] = "F-UNRELATED"
     case["ledger"]["items"].append(other)
-    validate_prepared(case)
+    with pytest.raises(ValueError, match="no trusted execution proof"):
+        validate_prepared(case)
     other["revalidation"]["exit_code"] = None
     with pytest.raises(ValueError, match="gate replay must exit 0"):
         validate_prepared(case)

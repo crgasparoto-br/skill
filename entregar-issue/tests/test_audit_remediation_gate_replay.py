@@ -89,9 +89,11 @@ def run_case(replay_command: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPT), "--ledger", str(remediation), "--audit-result", str(report), "--head-sha", new_head], check=False, capture_output=True, text=True)
 
 
-def test_exact_failed_gate_replay_closes_remediation() -> None:
+def test_exact_failed_gate_replay_without_authenticated_execution_cannot_close_remediation() -> None:
     proc = run_case("npm run format:check")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "no trusted execution proof" in proc.stdout
+    assert "READY:" not in proc.stdout
 
 
 def test_substitute_check_cannot_close_failed_gate() -> None:
@@ -373,8 +375,8 @@ def test_legacy_cross_head_ambiguous_commands_block_all_reader_boundaries(tmp_pa
     item["original_failed_gate"]["command"] = command
     if receipt:
         item["revalidation"]["execution_receipt"] = {"exit_code": 0, "executed_head_sha": new}
-    # Both handoff certificate and connector preflight call this same predicate;
-    # neither may skip the shared validator for one of these source variants.
+    # Diagnostic selector remains conservative; all authorizing readers now
+    # validate the whole ledger in the canonical finalization path.
     assert requires_subject_bound_validation(source, packet, new)
     errors = validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new)
     assert any("requires explicit source identity binding and authenticated execution" in e for e in errors)
@@ -428,7 +430,7 @@ def test_legacy_boundary_checks_source_and_both_commands_not_normalized_equivale
     assert validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new)
 
 
-def test_unbound_plain_legacy_and_canonical_postcondition_commands_retain_existing_contract(tmp_path):
+def test_plain_legacy_and_canonical_postcondition_text_alone_never_grant_authority(tmp_path):
     from validate_audit_remediation import requires_subject_bound_validation, validate_ledger
 
     old, new = "a" * 40, "b" * 40
@@ -439,8 +441,9 @@ def test_unbound_plain_legacy_and_canonical_postcondition_commands_retain_existi
         write(source_path, source)
         packet = ledger(source_path, old, new, command)
         packet["items"][0]["original_failed_gate"]["command"] = command
-        assert not requires_subject_bound_validation(source, packet, new)
-        assert not validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new)
+        assert requires_subject_bound_validation(source, packet, new)
+        assert any("no trusted execution proof" in error
+                   for error in validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new))
 
 
 @pytest.mark.parametrize("literal", [
@@ -468,3 +471,139 @@ def test_real_shell_equivalent_historical_assignments_never_claim_green(tmp_path
     packet["source"]["audit_report_sha256"] = hashlib.sha256(source_path.read_bytes()).hexdigest()
     assert requires_subject_bound_validation(source, packet, new)
     assert validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new)
+
+
+@pytest.mark.parametrize("command", [
+    "FIXTURE_REF=refs/tags/rejected python3 check.py",
+    "git diff --quiet refs/tags/baseline refs/tags/rejected -- data",
+    "git diff --quiet refs/heads/baseline refs/heads/rejected -- data",
+    "git diff --quiet baseline HEAD~1 -- data", "python3 helper.py",
+    "SHARD=1 python3 helper.py", "python3 helper.py --fixture archived",
+    "python3 helper.py --strict", "npm run format:check",
+])
+@pytest.mark.parametrize("receipt", [False, True])
+def test_gate_provenance_never_inferred_from_command_spelling(tmp_path, command, receipt):
+    from validate_audit_remediation import requires_subject_bound_validation, validate_ledger
+
+    old, new = "a" * 40, "b" * 40
+    source = audit(old)
+    source["findings"][0]["failed_gate"]["command"] = command
+    path = tmp_path / "audit.json"
+    write(path, source)
+    packet = ledger(path, old, new, command)
+    item = packet["items"][0]
+    item["original_failed_gate"]["command"] = command
+    # A candidate's perfectly matching identity or explicit "verified" keys
+    # cannot transform its synthetic self-report into an execution authority.
+    item["revalidation"]["verified"] = True
+    packet["authenticated_postconditions"] = [["finding", "F-GATE-001"]]
+    if receipt:
+        item["revalidation"]["execution_receipt"] = {
+            "command": command, "subject_sha": new, "exit_code": 0, "evidence_sha256": "b" * 64}
+    assert requires_subject_bound_validation(source, packet, new)
+    errors = validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new)
+    assert any("no trusted execution proof" in error for error in errors)
+
+
+def test_public_ledger_api_and_cli_cannot_accept_verified_keys(tmp_path):
+    from validate_audit_remediation import validate_ledger
+
+    old, new = "a" * 40, "b" * 40
+    source = audit(old)
+    path = tmp_path / "audit.json"
+    write(path, source)
+    packet = ledger(path, old, new, "npm run format:check")
+    with pytest.raises(TypeError):
+        validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new,
+                        authenticated_postconditions=frozenset({("finding", "F-GATE-001")}))
+    path_ledger = tmp_path / "ledger.json"
+    write(path_ledger, packet)
+    proc = subprocess.run([sys.executable, str(SCRIPT), "--ledger", str(path_ledger),
+                           "--audit-result", str(path), "--head-sha", new,
+                           "--authenticated-postconditions", "finding:F-GATE-001"],
+                          capture_output=True, text=True, check=False)
+    assert proc.returncode == 2 and "unrecognized arguments" in proc.stderr
+
+
+def test_real_opaque_helper_and_actual_green_do_not_self_authenticate(tmp_path):
+    import os
+
+    from validate_audit_remediation import validate_ledger
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*argv):
+        return subprocess.check_output(["git", "-C", str(repo), *argv], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    # Fixed synthetic script deliberately selects a stale Git object without
+    # putting a ref, SHA, or env assignment in the public command text.
+    (repo / "helper.py").write_text(
+        "import os, subprocess, sys\n"
+        "ref = os.environ.get('FIXTURE_REF', 'refs/tags/rejected')\n"
+        "sys.exit(subprocess.run(['git','diff','--quiet','refs/tags/baseline',ref,'--','data']).returncode)\n")
+    for label, value in (("baseline", "ok"), ("rejected", "bad"), ("fixed", "ok")):
+        (repo / "data").write_text(value)
+        git("add", ".")
+        git("commit", "-qm", label)
+        git("tag", label)
+    old, new = git("rev-parse", "rejected"), git("rev-parse", "fixed")
+    cmd = f"{sys.executable} helper.py"
+    git("checkout", "-q", old)
+    for sha in (old, new):
+        git("checkout", "-q", sha)
+        red = subprocess.run([sys.executable, "helper.py"], cwd=repo, env={"PATH": os.environ["PATH"]}, check=False)
+        # The isolated fixture's Git binary needs PATH, but its fixture selector
+        # must not inherit from the caller environment.
+        if red.returncode != 1:
+            pytest.fail(f"expected literal stale fixture RED, got {red.returncode}")
+    source = audit(old)
+    source["findings"][0]["failed_gate"]["command"] = cmd
+    path = tmp_path / "audit.json"
+    write(path, source)
+    packet = ledger(path, old, new, cmd)
+    packet["items"][0]["original_failed_gate"]["command"] = cmd
+    green = subprocess.run([sys.executable, "helper.py"], cwd=repo,
+                           env={"PATH": os.environ["PATH"], "FIXTURE_REF": "HEAD"}, check=False)
+    assert green.returncode == 0
+    # Even a real green run with environmental selection is not authenticated
+    # within this receipt and cannot replace the historical literal semantics.
+    assert any("no trusted execution proof" in error for error in
+               validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new))
+
+
+def test_behavioral_remediation_without_deterministic_source_retains_contract(tmp_path):
+    from validate_audit_remediation import validate_ledger
+
+    old, new = "a" * 40, "b" * 40
+    source = audit(old)
+    source["findings"][0].pop("failed_gate")
+    path = tmp_path / "audit.json"
+    write(path, source)
+    packet = ledger(path, old, new, "npm run format:check")
+    item = packet["items"][0]
+    item["closure_kind"] = "behavioral-fix"
+    item.pop("original_failed_gate")
+    item.pop("revalidation")
+    assert not validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new)
+
+
+@pytest.mark.parametrize("malformed", [{}, {"deterministic": False}, {"deterministic": 1}, "command"])
+def test_invalid_failed_gate_cannot_be_downgraded_to_behavioral_fix(tmp_path, malformed):
+    from validate_audit_remediation import validate_ledger
+
+    old, new = "a" * 40, "b" * 40
+    source = audit(old)
+    source["findings"][0]["failed_gate"] = malformed
+    path = tmp_path / "audit.json"
+    write(path, source)
+    packet = ledger(path, old, new, "npm run format:check")
+    item = packet["items"][0]
+    item["closure_kind"] = "behavioral-fix"
+    item.pop("original_failed_gate")
+    item.pop("revalidation")
+    with pytest.raises(ValueError, match="cannot be downgraded"):
+        validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new)

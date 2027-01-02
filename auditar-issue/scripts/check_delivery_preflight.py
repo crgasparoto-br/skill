@@ -230,7 +230,7 @@ def main() -> int:
         source=certified_artifact(cert, artifacts_dir, "audit_source_result")
         if remediation is None or source is None:
             errors.append("BLOCK: certified re-audit packet lacks audit remediation/source artifacts")
-        else:
+        elif "postcondition_proof" not in cert:
             run([sys.executable,str(ROOT / "scripts" / "validate_audit_remediation.py"),"--ledger",str(remediation),"--audit-result",str(source),"--head-sha",material_head_sha, *(["--repository", args.source_repository_root, "--base-sha", args.base_sha] if args.source_repository_root else [])],errors)
         remediation_mode=str(cert.get("remediation_mode") or "targeted-remediation")
         if remediation_mode in {"systemic-remediation","mixed-remediation"}:

@@ -312,14 +312,15 @@ def main() -> int:
         if "evidence_provenance" in files:
             handoff_args.extend(["--evidence-provenance", str(files["evidence_provenance"])])
         if args.previous_independent_rejection:
-            run([
-                sys.executable, str(ROOT / "scripts" / "validate_audit_remediation.py"),
-                "--ledger", str(files["audit_remediation"]),
-                "--audit-result", str(files["audit_source_result"]),
-                "--head-sha", args.head_sha, *preparation_args,
-                *(["--repository", args.source_repository_root, "--base-sha", args.base_sha]
-                  if args.source_repository_root and not preparation_args else []),
-            ])
+            if not args.postcondition_proof:
+                run([
+                    sys.executable, str(ROOT / "scripts" / "validate_audit_remediation.py"),
+                    "--ledger", str(files["audit_remediation"]),
+                    "--audit-result", str(files["audit_source_result"]),
+                    "--head-sha", args.head_sha, *preparation_args,
+                    *(["--repository", args.source_repository_root, "--base-sha", args.base_sha]
+                      if args.source_repository_root and not preparation_args else []),
+                ])
             handoff_args.extend([
                 "--previous-independent-rejection",
                 "--remediation-mode",

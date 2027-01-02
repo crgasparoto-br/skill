@@ -127,15 +127,20 @@ registro nao constituem tal rota. A Skill nao executa comandos arbitrarios do
 parecer, nao cria assinatura, nao usa uma flag de registro como nova autoridade
 e nao transforma diagnostico consistente em READY.
 
-O replay legado entre HEADs distintos conserva os bytes brutos do comando
-da fonte e dos dois registros. A fronteira compartilhada recusa SHA historico
-inclusive abreviado, atribuicao de identidade, sintaxe shell ambigua (aspas,
-escapes, expansao, wrappers, redirecionamento ou separadores nao ASCII) e
-comandos divergentes; nao usar normalizacao como prova de equivalencia.
-Recibo de execucao ou atestado nao tipado nao contorna a fronteira.
-Comandos legados simples sem indicio de vinculo mantem o contrato existente;
-a prova canonica de postcondition continua exigida onde aplicavel. A fronteira
-lexica nao demonstra execucao nem interpreta scripts arbitrarios.
+O replay deterministico legado tambem exige procedencia de execucao:
+identidade do material, comando original e novo, exit code e saida devem
+provir de mecanismo autenticado, nao de seu proprio ledger. Comando simples,
+hash, tag, branch, flag, variavel ou helper opaco podem testar outra revisao.
+Por isso nenhuma heuristica lexical concede fechamento; inclusive igualdade
+literal, recibo autocertificado, prova sintetica ou replay manual verde ficam
+BLOCK no validador standalone. Os bytes brutos do comando permanecem preservados.
+O unico caminho de replay atualmente autenticado e a pos-condicao canonica
+ja prevista: preparacao bloqueada, fonte Git ancestral da base confiavel,
+allowlist e reexecucao independente do gate, seguida da verificacao integral
+do ledger no certificado final. A preparacao ou transicao pura de registros
+nao e autoridade. Nao aceitar keys de prova informadas pelo candidato.
+Uma remediacao genuinamente comportamental sem failed_gate deterministico
+mantem seus controles existentes, sem reivindicar replay.
 
 Para habilitar futuramente a variante, especificar e aprovar separadamente um
 executor confiavel: allowlist/adapter definido na base protegida; planejar

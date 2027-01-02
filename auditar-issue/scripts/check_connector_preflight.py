@@ -390,13 +390,6 @@ def main() -> int:
             limitations.append("certificate postcondition proof requires materialized artifacts and trusted Git source")
         else:
             try:
-                from validate_audit_remediation import requires_subject_bound_validation, validate_ledger
-                source_path = args.artifacts_dir / artifacts["audit_source_result"]["name"]
-                report = load_json_artifact(source_path, require_object=True)
-                remediation = load_json_artifact(args.artifacts_dir / artifacts["audit_remediation"]["name"], require_object=True)
-                if requires_subject_bound_validation(report, remediation, material_head):
-                    errors.extend(validate_ledger(remediation, report, hashlib.sha256(source_path.read_bytes()).hexdigest(),
-                                                 material_head, repository=args.source_repository_root, base_sha=base_sha))
                 verify_finalization(cert, args.artifacts_dir, args.source_repository_root,
                                     expected_base=base_sha, require_repository=True)
                 if bootstrap is not None:

@@ -240,7 +240,8 @@ def verify(evidence: Path, event_path: Path, base_ref: str, *,
         selection.check_artifacts(evidence, cert)
     if cert.get("previous_independent_rejection") or "postcondition_proof" in cert:
         from handoff_postcondition import verify_finalization
-        verify_finalization(cert, evidence / ".audit/entregar-issue", expected_base=identity.get("base_sha"))
+        verify_finalization(cert, evidence / ".audit/entregar-issue", root,
+                            expected_base=pr["base"]["sha"], require_repository=True)
     closure = None
     if scoped:
         meta = artifacts["requirement_closure"]
