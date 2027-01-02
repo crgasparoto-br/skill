@@ -28,6 +28,7 @@ import pytest
 
 FIXTURE = Path(__file__).parent / "fixtures" / "operational-submit.html"
 FIXTURE_SHA256 = "d9628488a69f2a430875b3a6edc4dda4cf28a8d64199e462668dc2d041102412"
+FIXTURE_BYTES = 4257
 TAB, ENTER, SPACE = "\ue004", "\ue007", "\ue00d"
 ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf"
 SNAPSHOT = """
@@ -587,7 +588,7 @@ def runner_metadata() -> dict[str, str]:
         return value if re.fullmatch(pattern, value) else "UNKNOWN"
 
     checkout = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=FIXTURE.parent, capture_output=True, text=True,
+        ["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, capture_output=True, text=True,
         check=True, timeout=5,
     ).stdout.strip()
     assert re.fullmatch(r"[a-f0-9]{40}", checkout)
@@ -645,21 +646,47 @@ def evidence_summary(record: dict[str, Any], *, title: str = "#214 AC4 — synth
         stream.write("\n```json\n" + json.dumps(record, ensure_ascii=True, allow_nan=False) + "\n```\n")
 
 
+class BaselineUnavailable(RuntimeError):
+    """A missing or untrusted baseline must never authorize browser comparison."""
+
+
+def admit_visual_baseline(path: Path, record: dict[str, Any]) -> bytes:
+    record["expected_fixture_sha256"] = FIXTURE_SHA256
+    record["fixture_sha256"] = None
+    try:
+        with path.open("rb") as stream:
+            fixture = stream.read(FIXTURE_BYTES + 1)
+    except FileNotFoundError:
+        reason = "MISSING"
+    except OSError:
+        reason = "UNREADABLE"
+    else:
+        if len(fixture) <= FIXTURE_BYTES:
+            record["fixture_sha256"] = hashlib.sha256(fixture).hexdigest()
+        if len(fixture) == FIXTURE_BYTES and record["fixture_sha256"] == FIXTURE_SHA256:
+            record["baseline_status"] = "VERIFIED"
+            return fixture
+        reason = "HASH_OR_SIZE_MISMATCH"
+    record["baseline_status"] = "NOT_VERIFIABLE"
+    record["baseline_reason"] = reason
+    record["result"] = "NOT_VERIFIABLE_BASELINE"
+    raise BaselineUnavailable("NOT_VERIFIABLE_BASELINE: " + reason)
+
+
 def test_real_component_keyboard_loading_and_reduced_motion() -> None:
     hosted = os.environ.get("GITHUB_ACTIONS") == "true"
-    fixture = FIXTURE.read_bytes()
-    fingerprint = hashlib.sha256(fixture).hexdigest()
-    assert fingerprint == FIXTURE_SHA256
-    record: dict[str, Any] = {"fixture_sha256": fingerprint,
+    record: dict[str, Any] = {"fixture_sha256": None,
                               "harness_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                               "scope": "synthetic-computed-css-keyboard-and-chromium-ax",
                               "route": "data:synthetic-operational-submit",
                               "result": "NOT_RUN", "cases": []}
     try:
+        if hosted:
+            record.update(runner_metadata())
+            assert "UNKNOWN" not in (record["run_id"], record["attempt"])
+        fixture = admit_visual_baseline(FIXTURE, record)
         if not hosted:
             pytest.skip("NOT_RUN: browser qualification requires the official hosted event")
-        record.update(runner_metadata())
-        assert "UNKNOWN" not in (record["run_id"], record["attempt"])
         base, applicable = browser_scope(record["checkout"])
         record["scope_base"] = base
         if not applicable:
@@ -695,6 +722,8 @@ def test_real_component_keyboard_loading_and_reduced_motion() -> None:
                     result["verdict"] = "NEGATIVE_DETECTED" if case[0] else "PASS"
                 assert len(record["cases"]) == 13
         record["result"] = "PASS_SYNTHETIC"
+    except BaselineUnavailable as exc:
+        pytest.fail(str(exc))
     except BrowserProtocolError as exc:
         # Capabilities/setup are never mistaken for a failed negative or an affirmative result.
         record["result"] = "NOT_RUN_OR_INCOMPLETE"
@@ -896,17 +925,18 @@ def design_case(driver: Driver, fixture: bytes, record: dict[str, Any]) -> None:
 
 def test_real_visual_depth_before_after() -> None:
     hosted = os.environ.get("GITHUB_ACTIONS") == "true"
-    fixture = FIXTURE.read_bytes()
-    assert hashlib.sha256(fixture).hexdigest() == FIXTURE_SHA256
-    record: dict[str, Any] = {"fixture_sha256": FIXTURE_SHA256,
+    record: dict[str, Any] = {"fixture_sha256": None,
                               "harness_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                               "scope": "synthetic-before-after-visual-depth-and-action-clipping",
+                              "integration": "NOT_EXERCISED_SYNTHETIC_CONTRACT_ONLY",
                               "route": "data:synthetic-operational-submit", "result": "NOT_RUN", "cases": []}
     try:
+        if hosted:
+            record.update(runner_metadata())
+            assert "UNKNOWN" not in (record["run_id"], record["attempt"])
+        fixture = admit_visual_baseline(FIXTURE, record)
         if not hosted:
             pytest.skip("NOT_RUN: browser qualification requires the official hosted event")
-        record.update(runner_metadata())
-        assert "UNKNOWN" not in (record["run_id"], record["attempt"])
         base, applicable = browser_scope(record["checkout"])
         record["scope_base"] = base
         if not applicable:
@@ -928,9 +958,71 @@ def test_real_visual_depth_before_after() -> None:
                 assert [record["browser_version"], record["driver_version"]] == record["launch_versions"]
                 design_case(driver, fixture, record)
         record["result"] = "PASS_SYNTHETIC"
+    except BaselineUnavailable as exc:
+        pytest.fail(str(exc))
     except BrowserProtocolError as exc:
         record["result"] = "NOT_RUN_OR_INCOMPLETE"
         record["capability_error"] = str(exc)
         pytest.fail(str(exc))
     finally:
         evidence_summary(record, title="#215 AC6 / #216 AC1 partial — synthetic before/after, not product homologation")
+
+
+@pytest.mark.parametrize("entrypoint", [
+    test_real_component_keyboard_loading_and_reduced_motion,
+    test_real_visual_depth_before_after,
+])
+@pytest.mark.parametrize("kind,reason", [
+    ("missing", "MISSING"), ("unreadable", "UNREADABLE"),
+    ("changed", "HASH_OR_SIZE_MISMATCH"), ("oversized", "HASH_OR_SIZE_MISMATCH"),
+])
+def test_unverifiable_baseline_emits_bounded_receipt_before_browser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entrypoint: Any, kind: str, reason: str,
+) -> None:
+    # Disposable local fixture and step-summary file only. No actual hosted
+    # identity, browser, product integration or approval is being simulated.
+    path = tmp_path / "baseline.html"
+    if kind == "unreadable":
+        path.mkdir()  # A real directory cannot be read as the baseline file.
+    elif kind == "changed":
+        path.write_bytes(b"x" * FIXTURE_BYTES)
+    elif kind == "oversized":
+        path.write_bytes(b"x" * (FIXTURE_BYTES + 2))
+    summary = tmp_path / "summary"
+    summary.write_text("", encoding="utf-8")
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> Any:
+        pytest.fail("Unverifiable baseline reached browser admission")
+
+    monkeypatch.setitem(globals(), "FIXTURE", path)
+    monkeypatch.setitem(globals(), "runner_metadata", lambda: {
+        "checkout": "synthetic-test", "run_id": "synthetic-test", "attempt": "synthetic-test",
+    })
+    monkeypatch.setitem(globals(), "browser_scope", forbidden)
+    monkeypatch.setitem(globals(), "available_binaries", forbidden)
+    monkeypatch.setitem(globals(), "browser_preflight", forbidden)
+    monkeypatch.setitem(globals(), "browser", forbidden)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    with pytest.raises(pytest.fail.Exception, match=f"^NOT_VERIFIABLE_BASELINE: {reason}$"):
+        entrypoint()
+    text = summary.read_text(encoding="utf-8")
+    receipt = json.loads(text.split("```json\n", 1)[1].split("\n```", 1)[0])
+    assert receipt["result"] == "NOT_VERIFIABLE_BASELINE"
+    assert receipt["baseline_status"] == "NOT_VERIFIABLE" and receipt["baseline_reason"] == reason
+    assert receipt["expected_fixture_sha256"] == FIXTURE_SHA256
+    actual_sha = hashlib.sha256(b"x" * FIXTURE_BYTES).hexdigest() if kind == "changed" else None
+    assert receipt["fixture_sha256"] == actual_sha
+    assert receipt["cases"] == [] and "scope_base" not in receipt and "browser_version" not in receipt
+    assert str(path) not in text and "PASS_SYNTHETIC" not in text
+
+
+def test_exact_baseline_admission_preserves_bytes_without_approval(tmp_path: Path) -> None:
+    fixture = FIXTURE.read_bytes()
+    path = tmp_path / "baseline.html"
+    path.write_bytes(fixture)
+    record: dict[str, Any] = {"result": "NOT_RUN", "cases": []}
+    assert admit_visual_baseline(path, record) == fixture
+    assert record == {"result": "NOT_RUN", "cases": [], "expected_fixture_sha256": FIXTURE_SHA256,
+                      "fixture_sha256": FIXTURE_SHA256, "baseline_status": "VERIFIED"}
