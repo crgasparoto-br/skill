@@ -1239,7 +1239,7 @@ def native_contract_api_fixture(case):
     def get(repo, endpoint):
         assert repo == NATIVE_REPO
         if case == "denied" and endpoint == f"git/trees/{NATIVE_AUDIT}":
-            raise HTTPError("https://api.github.invalid", 404, "denied", None, None)
+            raise HTTPError(endpoint, 404, "denied", None, None)
         return result[endpoint]
 
     return get
