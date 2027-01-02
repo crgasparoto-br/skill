@@ -1183,3 +1183,126 @@ def test_scoped_manifest_reconstruction_resolves_only_selected_delivery(tmp_path
         publisher.revalidate_manifest_grounding(tmp_path, tmp_path, {}, "b" * 40, {}, None, selection=selection)
     assert paths == [legacy, selected]
     assert legacy.read_text(encoding="utf-8") == "historical"
+
+
+NATIVE_REPO = "owner/repo"
+NATIVE_ROOT, NATIVE_DOCS, NATIVE_AUDIT = ("1" * 40, "2" * 40, "3" * 40)
+
+
+def native_contract_api_fixture(case):
+    contract = {
+        "schema_version": 1, "repository": NATIVE_REPO, "base_ref": "develop",
+        "canonical": True, "audit_mode": "native-github",
+        "legacy_handoff_policy": "not-required", "github_native_identity": True,
+        "exact_sha_evidence": True, "independent_review": True, "remote_ci_evidence": True,
+    }
+    if case == "foreign":
+        contract["repository"] = "other/repo"
+    raw = b"{bad JSON" if case == "malformed" else json.dumps(contract).encode()
+    oid = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw, usedforsecurity=False).hexdigest()
+
+    def tree(sha, name, child, mode, kind):
+        return {"sha": sha, "truncated": False,
+                "tree": [{"path": name, "sha": child, "mode": mode, "type": kind}]}
+
+    result = {
+        f"git/commits/{BASE}": {"sha": BASE, "tree": {"sha": NATIVE_ROOT}},
+        f"git/trees/{NATIVE_ROOT}": tree(NATIVE_ROOT, "docs", NATIVE_DOCS, "040000", "tree"),
+        f"git/trees/{NATIVE_DOCS}": tree(NATIVE_DOCS, "audit", NATIVE_AUDIT, "040000", "tree"),
+        f"git/trees/{NATIVE_AUDIT}": tree(NATIVE_AUDIT, "github-native-contract.json", oid, "100644", "blob"),
+        f"git/blobs/{oid}": {"sha": oid, "encoding": "base64",
+                              "content": base64.b64encode(raw).decode(), "size": len(raw)},
+    }
+    if case == "absent":
+        result[f"git/trees/{NATIVE_AUDIT}"]["tree"] = []
+    if case == "truncated":
+        result[f"git/trees/{NATIVE_AUDIT}"]["truncated"] = True
+    if case == "symlink":
+        result[f"git/trees/{NATIVE_AUDIT}"]["tree"][0]["mode"] = "120000"
+    if case == "symlink-parent":
+        result[f"git/trees/{NATIVE_DOCS}"]["tree"][0]["mode"] = "120000"
+    if case == "duplicate":
+        result[f"git/trees/{NATIVE_AUDIT}"]["tree"] *= 2
+    if case == "wrong-tree":
+        result[f"git/trees/{NATIVE_AUDIT}"]["sha"] = "c" * 40
+    if case == "wrong-commit":
+        result[f"git/commits/{BASE}"]["sha"] = "c" * 40
+    if case == "tampered":
+        result[f"git/blobs/{oid}"]["content"] = base64.b64encode(raw.replace(b"owner", b"other")).decode()
+    if case == "wrong-blob":
+        result[f"git/blobs/{oid}"]["sha"] = "c" * 40
+    if case == "bad-size":
+        result[f"git/blobs/{oid}"]["size"] += 1
+    if case == "bad-b64":
+        result[f"git/blobs/{oid}"]["content"] = "!"
+
+    def get(repo, endpoint):
+        assert repo == NATIVE_REPO
+        if case == "denied" and endpoint == f"git/trees/{NATIVE_AUDIT}":
+            raise HTTPError("https://api.github.invalid", 404, "denied", None, None)
+        return result[endpoint]
+
+    return get
+
+
+@pytest.mark.parametrize("case", [
+    "valid", "absent", "truncated", "symlink", "symlink-parent", "duplicate",
+    "wrong-tree", "wrong-commit", "wrong-blob", "tampered", "foreign", "malformed",
+    "bad-size", "bad-b64", "denied",
+])
+def test_native_contract_only_authenticated_regular_blob(monkeypatch, case):
+    monkeypatch.setattr(publisher, "api_get", native_contract_api_fixture(case))
+    if case in {"valid", "absent"}:
+        assert publisher.native_transport_installed(NATIVE_REPO, BASE, "develop") is (case == "valid")
+    else:
+        with pytest.raises((ValueError, OSError)):
+            publisher.native_transport_installed(NATIVE_REPO, BASE, "develop")
+
+
+@pytest.mark.parametrize("case", [
+    "native", "legacy-absent", "legacy-nonoptin", "base-drift", "base-ref-drift",
+    "foreign-base", "foreign-head", "event-head-drift", "permission-denied",
+])
+def test_publish_optin_authenticates_before_artifact_or_write(tmp_path, monkeypatch, case):
+    head = "a" * 40
+    event = {"repository": {"full_name": NATIVE_REPO}, "workflow_run": {
+        "id": 7, "status": "completed", "conclusion": "success", "event": "pull_request",
+        "path": ".github/workflows/handoff-evidence.yml", "head_sha": head,
+        "head_repository": {"full_name": NATIVE_REPO if case != "foreign-head" else "other/repo"},
+        "pull_requests": [{"number": 9, "head": {"sha": "c" * 40 if case == "event-head-drift" else head}, "base": {
+            "ref": "main" if case == "base-ref-drift" else "develop",
+            "sha": "c" * 40 if case == "base-drift" else BASE,
+        }}],
+    }}
+    live = {"state": "open", "head": {"sha": head, "ref": "feat/427", "repo": {"full_name": NATIVE_REPO}},
+            "base": {"ref": "develop", "sha": BASE,
+                     "repo": {"full_name": NATIVE_REPO if case != "foreign-base" else "other/repo"}}}
+    calls = []
+    source = native_contract_api_fixture({"legacy-absent": "absent", "permission-denied": "denied"}.get(case, "valid"))
+
+    def get(repo, endpoint):
+        calls.append(endpoint)
+        assert repo == NATIVE_REPO
+        if endpoint == "pulls/9":
+            return live
+        if endpoint == "actions/runs/7/artifacts?per_page=100":
+            return {"artifacts": []}
+        return source(repo, endpoint)
+
+    monkeypatch.setattr(publisher, "api_get", get)
+    monkeypatch.setattr(publisher, "command", lambda *a, **kw: pytest.fail("no candidate checkout or write"))
+    path = tmp_path / "event.json"
+    path.write_text(json.dumps(event))
+    if case == "native":
+        assert publisher.publish(path, base_ref="develop", skip_native_publication=True) is None
+        assert not any(p.startswith("actions/") for p in calls)
+    elif case in {"legacy-absent", "legacy-nonoptin"}:
+        with pytest.raises(ValueError, match="expected exactly one non-expired"):
+            publisher.publish(path, base_ref="develop", skip_native_publication=case != "legacy-nonoptin")
+        assert calls[-1] == "actions/runs/7/artifacts?per_page=100"
+        if case == "legacy-nonoptin":
+            assert not any(p.startswith("git/") for p in calls)
+    else:
+        with pytest.raises((ValueError, OSError)):
+            publisher.publish(path, base_ref="develop", skip_native_publication=True)
+        assert not any(p.startswith("actions/") for p in calls)
