@@ -561,3 +561,12 @@ def test_legacy_conflicting_historical_publications_are_ambiguous(tmp_path):
     case["source"].write_text(json.dumps(source))
     with pytest.raises(ValueError, match="ambiguous"):
         proof(case, trusted_base_sha=case["base"])
+
+def test_existing_explicit_foreign_subject_compatibility_and_untrusted_derived_marker(tmp_path):
+    foreign = {"subject": {"repository": REPO, "issue_number": 40, "pull_request_number": 99,
+                           "material_head_sha": "a" * 40,
+                           "legacy_provenance": {"publication_sha": "f" * 40}},
+               "escapes": [{"escape_id": "FOREIGN"}]}
+    receipt = proof(fixture_repo(tmp_path, old_root=foreign))
+    assert receipt["foreign_target_paths"] == [".audit/entregar-issue/audit-escape-closure.json"]
+    assert "legacy_foreign_proofs" not in receipt

@@ -102,6 +102,9 @@ def verified_git_ledger(repository: Path, source_sha: str, raw: bytes,
             # A historical subject is a derived read-only view; never rewrite the legacy bytes.
             subject = legacy_global_subject(repository, source_sha, physical, raw, _historical_object(raw), trusted_base_sha)
             data = {**data, "subject": subject}
+        elif isinstance(data, dict) and isinstance(data.get("subject"), dict) and "legacy_provenance" in data["subject"]:
+            # A reserved proof is produced only by the trusted history reader, never by ledger metadata.
+            data = {**data, "subject": {k: v for k, v in data["subject"].items() if k != "legacy_provenance"}}
         if not isinstance(data, dict) or not isinstance(data.get("subject"), dict):
             raise ValueError("previous global ledger lacks subject")
         subject = data["subject"]
@@ -451,7 +454,8 @@ def prove_first_audit_escape(
             if path == issue_path:
                 raise ValueError("prior same-target issue-scoped audit escape exists; snapshot required")
             subject = verified_global_subject(repository, source_sha, raw, trusted_base_sha=trusted_base_sha)
-            if subject.get("pull_request_number") == pull_request_number and subject.get("issue_number") != issue_number:
+            if (subject.get("legacy_provenance") and subject.get("pull_request_number") == pull_request_number
+                    and subject.get("issue_number") != issue_number):
                 raise ValueError("previous global ledger PR conflicts with claimed issue")
             if subject.get("repository") != repository_name:
                 raise ValueError("previous global ledger repository differs from claimed repository")
