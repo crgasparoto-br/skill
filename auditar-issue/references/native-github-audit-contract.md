@@ -97,6 +97,15 @@ local. Isso substitui somente o método de prova no escopo indicado, não o
 parecer independente nem os gates de CI, Ready ou merge. Nenhum outro modo
 recebe essa alternativa.
 
+## Primeira instalação administrativa do contrato nativo
+
+O candidato não seleciona o modo nativo. A revisão administrativa estritamente
+delimitada pode seguir [Primeira instalação administrativa](github-evidence-readonly.md#primeira-instalação-administrativa-do-contrato-nativo)
+quando a regra protegida e a autorização externa forem comprovadas.
+Nenhum gate obrigatório do consumidor é dispensado; se houver exigência de
+certificado, o fluxo certificado permanece. A classificação continua legada
+até a integração e o readback da nova base confiável.
+
 ## Transição formal para a primeira adoção
 
 Antes de usar a transição, confira todos os requisitos de escopo, autoridade

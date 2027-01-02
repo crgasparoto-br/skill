@@ -17,6 +17,10 @@ on:
       required-checks:
         type: string
         default: Collect and certify exact-SHA handoff
+      skip-native-publication:
+        description: Skip result-only publication only for the authenticated native base
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -62,8 +66,16 @@ jobs:
           BASE_REF: ${{ inputs.base-ref }}
           PRODUCER_PATH: ${{ inputs.producer-path }}
           REQUIRED_CHECKS: ${{ inputs.required-checks }}
+          SKIP_NATIVE_PUBLICATION: ${{ inputs.skip-native-publication }}
         run: |
+          set -euo pipefail
+          args=()
+          case "$SKIP_NATIVE_PUBLICATION" in
+            true) args+=(--skip-native-publication) ;;
+            false) ;;
+            *) exit 2 ;;
+          esac
           python .handoff-tooling/entregar-issue/scripts/publish_actions_handoff.py \
             --event "$GITHUB_EVENT_PATH" --base-ref "$BASE_REF" \
             --producer-path "$PRODUCER_PATH" \
-            --required-checks-csv "$REQUIRED_CHECKS"
+            --required-checks-csv "$REQUIRED_CHECKS" "${args[@]}"

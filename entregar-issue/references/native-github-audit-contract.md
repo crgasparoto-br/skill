@@ -69,6 +69,12 @@ A revalidacao remota e o parecer de sessao autentico continuam obrigatorios. Uma
 migracao ainda segue o modo legado enquanto a sua base nao contiver um
 contrato previamente integrado e revisado.
 
+A [primeira instalação administrativa estrita](../../auditar-issue/references/github-evidence-readonly.md#primeira-instalação-administrativa-do-contrato-nativo)
+pode receber revisão administrativa externa sob a autoridade anterior e
+autorização específica. Não seleciona modo nativo, não emite READY de
+entrega e não dispensa gate efetivo do consumidor. Se a instalação exigir
+certificado, preservar integralmente o fluxo certificado.
+
 ## Distincao entre ancestralidade do transporte e proveniencia de sessao
 
 A ancestralidade comum validada por `resolve_trusted_audit_transport.py`

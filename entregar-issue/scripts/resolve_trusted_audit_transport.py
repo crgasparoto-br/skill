@@ -7,6 +7,7 @@ repository and material head. Candidate files are never an authority.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import re
@@ -91,6 +92,55 @@ def validate_native_contract_blob(raw: bytes, object_sha: str,
             ))):
         raise ValueError("trusted native audit contract is incomplete or foreign")
     return source
+
+
+def read_native_contract_api(api_get, repository: str, base_sha: str, base_ref: str) -> bool:
+    """Read a canonical contract from authenticated Git objects, never Contents aliases.
+
+    Access failures propagate. Only absence in a complete immutable tree is absence.
+    """
+    path = native_contract_path(base_ref)
+    if REPOSITORY.fullmatch(repository) is None or SHA.fullmatch(base_sha) is None:
+        raise ValueError("invalid immutable base for native transport routing")
+    commit = api_get(repository, f"git/commits/{base_sha}")
+    tree = commit.get("tree")
+    if (commit.get("sha") != base_sha or not isinstance(tree, dict)
+            or SHA.fullmatch(str(tree.get("sha"))) is None):
+        raise ValueError("trusted base commit identity is invalid")
+    oid = tree["sha"]
+    parts = path.split("/")
+    for index, name in enumerate(parts):
+        payload = api_get(repository, f"git/trees/{oid}")
+        entries = payload.get("tree")
+        if (payload.get("sha") != oid or payload.get("truncated") is not False
+                or not isinstance(entries, list)
+                or not all(isinstance(item, dict) and isinstance(item.get("path"), str) for item in entries)):
+            raise ValueError("trusted native contract tree is invalid or incomplete")
+        matches = [item for item in entries if item["path"] == name]
+        if not matches:
+            if base_ref == "main":
+                raise ValueError("trusted main native audit contract unavailable")
+            return False
+        if len(matches) != 1:
+            raise ValueError("trusted native contract path is ambiguous")
+        entry = matches[0]
+        expected = ("100644", "blob") if index == len(parts) - 1 else ("040000", "tree")
+        if ((entry.get("mode"), entry.get("type")) != expected
+                or SHA.fullmatch(str(entry.get("sha"))) is None):
+            raise ValueError("trusted native contract path is not a regular Git blob")
+        oid = entry["sha"]
+    payload = api_get(repository, f"git/blobs/{oid}")
+    size = payload.get("size")
+    if (payload.get("sha") != oid or payload.get("encoding") != "base64"
+            or not isinstance(payload.get("content"), str)
+            or type(size) is not int or not 0 <= size <= 16384
+            or len(payload["content"]) > 24000):
+        raise ValueError("trusted native contract blob is invalid or oversized")
+    raw = base64.b64decode("".join(payload["content"].split()), validate=True)
+    if len(raw) != size:
+        raise ValueError("trusted native contract blob size differs")
+    validate_native_contract_blob(raw, oid, repository, base_ref)
+    return True
 
 
 def _contract(root: Path, base_sha: str, repository: str, base_ref: str) -> dict | None:

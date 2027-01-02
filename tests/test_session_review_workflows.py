@@ -392,6 +392,33 @@ def test_reusable_privileged_publisher_pins_executed_tooling_and_separates_crede
     privileged_steps = [step for step in steps if "GH_TOKEN" in step.get("env", {})]
     assert len(privileged_steps) == 1
     assert privileged_steps[0]["env"]["GH_TOKEN"] == "${{ github.token }}"
-    assert privileged_steps[0]["run"].startswith(
+    assert config["on"]["workflow_call"]["inputs"]["skip-native-publication"]["type"] == "boolean"
+    assert config["on"]["workflow_call"]["inputs"]["skip-native-publication"]["default"] == "false"
+    assert privileged_steps[0]["env"]["SKIP_NATIVE_PUBLICATION"] == "${{ inputs.skip-native-publication }}"
+    assert any(line.lstrip().startswith(
         "python .handoff-tooling/entregar-issue/scripts/publish_actions_handoff.py "
-    )
+    ) for line in privileged_steps[0]["run"].splitlines())
+
+
+@pytest.mark.parametrize("enabled, expected", [("true", True), ("false", False), ("invalid", None)])
+def test_reusable_publisher_passes_only_explicit_boolean_optin(tmp_path, enabled, expected):
+    cfg = workflow("reusable-publish-handoff.yml")
+    step = next(s for s in cfg["jobs"]["publish"]["steps"] if "GH_TOKEN" in s.get("env", {}))
+    capture = tmp_path / "argv.txt"
+    fake = tmp_path / "python"
+    fake.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$CAPTURE"\n')
+    fake.chmod(0o700)
+    env = {"PATH": str(tmp_path) + ":/usr/bin:/bin", "CAPTURE": str(capture),
+           "GITHUB_EVENT_PATH": "event.json", "BASE_REF": "develop",
+           "PRODUCER_PATH": ".github/workflows/handoff-evidence.yml", "REQUIRED_CHECKS": "check",
+           "SKIP_NATIVE_PUBLICATION": enabled}
+    proc = subprocess.run(["bash", "--noprofile", "--norc", "-c", step["run"]],
+                          env=env, check=False, capture_output=True)
+    if expected is None:
+        assert proc.returncode == 2 and not capture.exists()
+    else:
+        assert proc.returncode == 0
+        args = capture.read_text().splitlines()
+        assert args[:3] == [".handoff-tooling/entregar-issue/scripts/publish_actions_handoff.py",
+                            "--event", "event.json"]
+        assert ("--skip-native-publication" in args) is expected
