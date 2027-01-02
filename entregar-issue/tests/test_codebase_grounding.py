@@ -320,15 +320,46 @@ def test_prospective_effectiveness_policy_cannot_be_activated_by_candidate(candi
 
 
 def test_distinct_oracle_is_not_rejected_by_nominal_similarity(candidate):
-    def change(report):
-        record = report["test_decisions"][0]
-        record["search"]["candidates"] = [{
-            "path": "src/money.py", "case": "unit formatting",
-            "oracle": "format_money decimals", "comparison": "unit does not cover aggregate"
-        }]
-        record["justification"] = "independent integration oracle"
-    result = run(candidate, mutated(candidate, change))
+    repo = candidate["repo"]
+    # Seed a genuine unit test in the base of this disposable Git fixture.
+    # The original candidate commit still introduces its integration test.
+    git(repo, "reset", "--hard", candidate["base"])
+    unit = "tests/test_money.py"
+    write(repo, unit,
+          "import sys\nfrom pathlib import Path\n"
+          "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))\n"
+          "from money import format_money\n\ndef test_format_money():\n"
+          "    assert format_money(1.25) == '1.25'\n")
+    git(repo, "add", "--", unit)
+    git(repo, "commit", "-q", "-m", "existing scalar formatting unit test")
+    base = git(repo, "rev-parse", "HEAD")
+    base_proof = passed_verification(repo, base, unit)
+    assert base_proof["reached_tests"] == [unit]
+
+    git(repo, "cherry-pick", candidate["head"])
+    head = git(repo, "rev-parse", "HEAD")
+    integration = "tests/test_report.py"
+    assert not git(repo, "ls-tree", base, "--", integration)
+    assert not git(repo, "diff", "--name-only", base, head, "--", unit)
+    report = copy.deepcopy(candidate["report"])
+    report.update(base_sha=base, subject_sha=head)
+    record = report["test_decisions"][0]
+    record["verification"] = passed_verification(repo, head, integration)
+    record["search"]["candidates"] = [{
+        "path": unit, "case": "test_format_money",
+        "oracle": "format_money formats a scalar to two decimals",
+        "comparison": "unit formatting does not exercise total over multiple rows",
+    }]
+    record["justification"] = "independent aggregation integration oracle"
+    assert record["decision"] == "new-test-required"
+    scope = {**candidate, "base": base, "head": head}
+    result = run(scope, report)
     assert result.returncode == 0, result.stdout
+
+    record["decision"] = "covered-by-existing"
+    invalid = run(scope, report)
+    assert invalid.returncode == 2, invalid.stdout
+    assert "added test cannot be classified covered-by-existing" in invalid.stdout
 
 
 def test_added_test_cannot_claim_covered_by_existing_without_any_candidate(candidate):
