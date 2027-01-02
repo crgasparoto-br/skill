@@ -652,6 +652,124 @@ class CheckoutBindingTest(unittest.TestCase):
             self.assertEqual(row(original), first)
 
 
+    def test_material_policy_dimensions_are_bound_without_measuring_consumption(self):
+        with TemporaryDirectory() as directory:
+            root = build_root(Path(directory))
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+            paths = (
+                "entregar-issue/contracts/ci-ownership.json",
+                "corrigir-ci/contracts/ci-ownership.json",
+                "entregar-issue/references/controller-execution-efficiency.md",
+                "entregar-issue/references/result-only-pr-recovery.md",
+                "entregar-issue/scripts/validate_result_only_pr_recovery.py",
+            )
+            originals = {path: (SCRIPTS.parents[1] / path).read_bytes() for path in paths}
+            budgets = {"schema_version": 1, "budgets": [
+                {"phase": "flow-cycles", "ownership": "entregar-issue", "unit": "cycles", "limit": 12,
+                 "measure": "UNKNOWN", "source": "referência declarada"},
+            ]}
+
+            def commit(label, overrides):
+                for path, content in originals.items():
+                    destination = root / path
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    value = overrides.get(path, content)
+                    if value is None:
+                        destination.unlink(missing_ok=True)
+                    else:
+                        destination.write_bytes(value)
+                subprocess.run(["git", "add", "."], cwd=root, check=True)
+                subprocess.run(["git", "commit", "--allow-empty", "-qm", label], cwd=root, check=True)
+                return identity(
+                    subject_sha=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
+                    tree_sha=subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=root, text=True).strip(),
+                )
+
+            def report(value):
+                result = baseline.build_report(
+                    root, value, root / "junit.xml", None,
+                    root / "config/context-budget.json", None, budgets=budgets,
+                )
+                self.assertEqual(result["budgets"]["rows"][0]["limit"], 12)
+                self.assertEqual(result["budgets"]["rows"][0]["status"], "UNKNOWN")
+                self.assertEqual(result["budgets"]["rows"][0]["effective_policy"]["status"], "UNKNOWN")
+                return result
+
+            original = commit("recognized declarations", {})
+            first = report(original)
+            rows = first["budgets"]["effective_policy_dimensions"]
+            self.assertEqual([row["maximum"] for row in rows], [1, 1])
+            self.assertNotIn("same_pr_sibling_budget", rows[0])
+            self.assertEqual(rows[1]["same_pr_sibling_budget"], 0)
+            for row in rows:
+                self.assertEqual(row["status"], "declared-policy")
+                self.assertEqual(row["subject_sha"], original["subject_sha"])
+                self.assertEqual(row["tree_sha"], original["tree_sha"])
+                self.assertIsNone(row["configured_limit"])
+                self.assertIsNone(row["consumption"])
+                self.assertEqual(row["authority"], "UNKNOWN")
+                for source in row["sources"]:
+                    blob = subprocess.check_output(
+                        ["git", "rev-parse", f"{original['subject_sha']}:{source['path']}"],
+                        cwd=root, text=True,
+                    ).strip()
+                    self.assertEqual(source["blob"], blob)
+            self.assertIn("filho irmão na mesma PR: 0", "\n".join(baseline.cost_lines(first)))
+            del first["budgets"]["effective_policy_dimensions"]
+            self.assertNotIn("prs-per-invocation", "\n".join(baseline.cost_lines(first)))
+
+            # The report must select the measured material, not silently read these later files.
+            cases = (
+                ("missing copy", {paths[1]: None}, 0),
+                ("whitespace-only copy drift", {paths[1]: originals[paths[1]] + b"\n"}, 0),
+                ("malformed contract", {paths[0]: b"{", paths[1]: b"{"}, 0),
+                ("typed mode drift", dict.fromkeys(paths[:2], originals[paths[0]].replace(
+                    b'"waits_until_terminal": false', b'"waits_until_terminal": 0')), 0),
+                ("ownership drift", dict.fromkeys(paths[:2], originals[paths[0]].replace(
+                    b"single-snapshot-per-material-sha", b"repeat-snapshot")), 0),
+                ("missing guidance", {paths[2]: b""}, 0),
+                ("extra conflicting declaration", {paths[3]: originals[paths[3]] + b"\nreplacement_pr_budget=2\n"}, 1),
+                ("wrong typed budget", {paths[4]: originals[paths[4]].replace(
+                    b"replacement_pr_budget=1,", b"replacement_pr_budget=True,")}, 1),
+                ("wrong branch", {paths[4]: originals[paths[4]].replace(
+                    b'args.pr_state != "open"', b'args.pr_state == "open"')}, 1),
+                ("wrong sibling strategy", {paths[4]: originals[paths[4]].replace(
+                    b"replace-result-only-child-in-original-pr", b"publish-in-original-pr")}, 1),
+            )
+            for label, overrides, unknown_index in cases:
+                with self.subTest(label=label):
+                    current = commit(label, overrides)
+                    actual = report(current)["budgets"]["effective_policy_dimensions"]
+                    self.assertEqual(actual[unknown_index]["status"], "UNKNOWN")
+                    self.assertNotIn("maximum", actual[unknown_index])
+                    self.assertEqual(actual[1 - unknown_index]["status"], "declared-policy")
+                    self.assertEqual(report(original)["budgets"]["effective_policy_dimensions"], rows)
+
+            # Context cost still rejects an invalid UTF-8 reference in the current checkout.
+            # The independent policy reader has to tolerate that same blob in historical material.
+            invalid_bytes = originals[paths[3]] + b"\xff"
+            invalid = commit("invalid UTF-8 historical guidance", {paths[3]: invalid_bytes})
+            self.assertEqual(subprocess.check_output(
+                ["git", "show", f"{invalid['subject_sha']}:{paths[3]}"], cwd=root,
+            ), invalid_bytes)
+            with self.assertRaises(UnicodeDecodeError):
+                report(invalid)
+            restored = commit("restore valid guidance", {})
+            historical = report(invalid)
+            self.assertEqual(historical["binding"]["checkout"]["status"], "stored-record")
+            actual = historical["budgets"]["effective_policy_dimensions"]
+            self.assertEqual(actual[0]["status"], "declared-policy")
+            self.assertEqual(actual[0]["subject_sha"], invalid["subject_sha"])
+            self.assertEqual(actual[1]["status"], "UNKNOWN")
+            self.assertNotIn("maximum", actual[1])
+            self.assertEqual(report(original)["budgets"]["effective_policy_dimensions"], rows)
+            self.assertEqual(
+                [row["maximum"] for row in report(restored)["budgets"]["effective_policy_dimensions"]], [1, 1],
+            )
+
+
 class BaselineCliTest(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = TemporaryDirectory()
