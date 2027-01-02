@@ -802,12 +802,8 @@ def design_variant(fixture: bytes, name: str) -> tuple[str, str]:
     return "data:text/html;base64," + base64.b64encode(candidate).decode("ascii"), expected
 
 
-def design_inventory(driver: Driver, uri: str, width: int, height: int, reduced: bool) -> dict[str, Any]:
-    load_fixture(driver, uri, "", width, height, reduced)
+def capture_design_inventory(driver: Driver) -> dict[str, Any]:
     result = driver.call("POST", "/execute/sync", {"script": DESIGN_INVENTORY, "args": []})
-    assert result["viewport"] == [width, height] and result["reduced"] is reduced
-    assert result["scope"] == "" and result["pending"] == "false"
-    assert result["counts"] == "Aceitos: 0 · Confirmados: 0"
     driver.cdp("Accessibility.enable", {})
     nodes = [node for node in driver.cdp("Accessibility.getFullAXTree", {})["nodes"] if not node["ignored"]]
     root = driver.cdp("DOM.getDocument", {"depth": 0})["root"]["nodeId"]
@@ -825,7 +821,45 @@ def design_inventory(driver: Driver, uri: str, width: int, height: int, reduced:
     return result
 
 
+def design_inventory(driver: Driver, uri: str, width: int, height: int, reduced: bool) -> dict[str, Any]:
+    load_fixture(driver, uri, "", width, height, reduced)
+    result = capture_design_inventory(driver)
+    assert result["viewport"] == [width, height] and result["reduced"] is reduced
+    assert result["scope"] == "" and result["pending"] == "false"
+    assert result["counts"] == "Aceitos: 0 · Confirmados: 0"
+    return result
+
+
+class IncompatibleComparisonError(RuntimeError):
+    """The observed initial states cannot support the synthetic comparison."""
+
+    def __init__(self, fields: list[str]) -> None:
+        self.fields = fields
+        super().__init__("NOT_VERIFIABLE_INCOMPATIBLE_COMPARISON: " + ",".join(fields))
+
+
+def admit_design_comparison(before: dict[str, Any], after: dict[str, Any]) -> None:
+    # This fixture's declared comparison is exclusively the same initial
+    # empty/ready state and normal variant, not an arbitrary replay contract.
+    fields = []
+    for key in ("viewport", "reduced", "scope", "pending", "counts"):
+        a, b = before.get(key), after.get(key)
+        if key == "viewport":
+            valid = all(isinstance(v, list) and len(v) == 2 and
+                        all(type(n) is int and n > 0 for n in v) for v in (a, b))
+        elif key == "reduced":
+            valid = type(a) is bool and type(b) is bool
+        else:
+            expected = {"scope": "", "pending": "false", "counts": "Aceitos: 0 · Confirmados: 0"}[key]
+            valid = a == b == expected
+        if not valid or a != b:
+            fields.append(key)
+    if fields:
+        raise IncompatibleComparisonError(fields)
+
+
 def design_errors(before: dict[str, Any], after: dict[str, Any], depth: str) -> set[str]:
+    admit_design_comparison(before, after)
     assert depth in {"polish", "restyle", "recompose"}
     errors = set()
     if after["identity"] != before["identity"]:
@@ -921,6 +955,52 @@ def design_case(driver: Driver, fixture: bytes, record: dict[str, Any]) -> None:
                 assert after["action_clipped"] and not after["action_visible"], entry
         entry["verdict"] = "NEGATIVE_DETECTED" if expected else "PASS"
     assert len(record["cases"]) == 10
+    compare_observed_contexts(driver, baseline_uri, before, record)
+
+
+def compare_observed_contexts(driver: Driver, uri: str, before: dict[str, Any], record: dict[str, Any]) -> None:
+    # Separate compatibility observations; no changes to existing depth cases.
+    receipt: list[dict[str, Any]] = []
+    record["compatibility"] = receipt
+
+    def context(observed: dict[str, Any]) -> dict[str, Any]:
+        return {key: observed[key] for key in ("viewport", "reduced", "scope", "pending", "counts")}
+
+    def rejected(name: str, after: dict[str, Any], fields: list[str]) -> None:
+        with pytest.raises(IncompatibleComparisonError) as incompatible:
+            design_errors(before, after, "polish")
+        assert incompatible.value.fields == fields
+        receipt.append({"case": name, "fixture_sha256": FIXTURE_SHA256,
+                        "before": context(before), "after": context(after),
+                        "verdict": "NOT_VERIFIABLE_INCOMPATIBLE_COMPARISON", "fields": fields})
+
+    unchanged = design_inventory(driver, uri, 390, 844, True)
+    assert design_errors(before, unchanged, "polish") == set()
+    receipt.append({"case": "unchanged", "fixture_sha256": FIXTURE_SHA256,
+                    "before": context(before), "after": context(unchanged), "verdict": "COMPARABLE"})
+    for name, width, height, reduced, fields in (
+        ("viewport", 390, 845, True, ["viewport"]),
+        ("motion", 390, 844, False, ["reduced"]),
+    ):
+        after = design_inventory(driver, uri, width, height, reduced)
+        # Only context differs: the previous visual comparator would accept this.
+        assert stable_layout(before, after)
+        assert all(before[key] == after[key] for key in ("identity", "controls", "content", "ax_names", "style"))
+        assert after["action_visible"]
+        rejected(name, after, fields)
+
+    design_inventory(driver, uri, 390, 844, True)
+    driver.keys(TAB)
+    focused = driver.snapshot()
+    assert focused["focus"] == "description" and focused["inputFocusVisible"]
+    driver.keys(*"registro ficticio", TAB)
+    assert driver.snapshot()["focus"] == "submit"
+    driver.keys(ENTER)
+    pending = capture_design_inventory(driver)
+    assert pending["pending"] == "true" and pending["counts"] == "Aceitos: 1 · Confirmados: 0"
+    assert pending["content"][3] == "Envio simulado em andamento."
+    rejected("actual-pending", pending, ["pending", "counts"])
+    assert len(receipt) == 4
 
 
 def test_real_visual_depth_before_after() -> None:
@@ -958,6 +1038,10 @@ def test_real_visual_depth_before_after() -> None:
                 assert [record["browser_version"], record["driver_version"]] == record["launch_versions"]
                 design_case(driver, fixture, record)
         record["result"] = "PASS_SYNTHETIC"
+    except IncompatibleComparisonError as exc:
+        record["result"] = "NOT_VERIFIABLE_INCOMPATIBLE_COMPARISON"
+        record["incompatible_fields"] = exc.fields
+        pytest.fail(str(exc))
     except BaselineUnavailableError as exc:
         pytest.fail(str(exc))
     except BrowserProtocolError as exc:
@@ -1026,3 +1110,22 @@ def test_exact_baseline_admission_preserves_bytes_without_approval(tmp_path: Pat
     assert admit_visual_baseline(path, record) == fixture
     assert record == {"result": "NOT_RUN", "cases": [], "expected_fixture_sha256": FIXTURE_SHA256,
                       "fixture_sha256": FIXTURE_SHA256, "baseline_status": "VERIFIED"}
+
+
+def test_design_comparison_admission_rejects_invalid_initial_context() -> None:
+    baseline = {"viewport": [390, 844], "reduced": True, "scope": "",
+                "pending": "false", "counts": "Aceitos: 0 · Confirmados: 0"}
+    admit_design_comparison(baseline, dict(baseline))
+    for key, value in (("viewport", [390, 845]), ("reduced", False), ("scope", "handler"),
+                       ("pending", "true"), ("counts", "Aceitos: 1 · Confirmados: 0")):
+        with pytest.raises(IncompatibleComparisonError) as mismatch:
+            admit_design_comparison(baseline, {**baseline, key: value})
+        assert mismatch.value.fields == [key]
+        absent = {name: item for name, item in baseline.items() if name != key}
+        with pytest.raises(IncompatibleComparisonError) as missing:
+            admit_design_comparison(baseline, absent)
+        assert missing.value.fields == [key]
+    both_pending = {**baseline, "pending": "true"}
+    with pytest.raises(IncompatibleComparisonError) as pending:
+        admit_design_comparison(both_pending, both_pending)
+    assert pending.value.fields == ["pending"]
