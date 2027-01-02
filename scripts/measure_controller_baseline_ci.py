@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.metadata
 import json
 import os
 import platform
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -29,6 +31,18 @@ REPORT = ROOT / "entregar-issue" / "scripts" / "report_controller_baseline.py"
 REFERENCES = ROOT / "entregar-issue" / "references"
 COMMAND = "python -m pytest -q --junitxml=junit.xml"
 COHORT = "ci-baseline-245"
+DIRECT_COHORT = "ci-baseline-245-direct-main"
+DIRECT_OUTPUT = "controller-baseline-direct-main"
+DIRECT_MAX_BYTES = 16 * 1024 * 1024
+DIRECT_FILES = {"baseline.json", "baseline.md", "junit.xml", "baseline-facts.json", "baseline-identity.json"}
+DIRECT_CONFIG = (
+    ".github/workflows/controller-baseline.yml", "scripts/measure_controller_baseline_ci.py",
+    "requirements.lock.txt", "entregar-issue/requirements-dev.lock.txt",
+    "auditar-issue/requirements-dev.lock.txt", "pytest.ini",
+)
+DIRECT_CACHE = "actions-dependency-cache-disabled:pip-no-cache-dir:pytest-cacheprovider-disabled"
+PROFILE_FIELDS = ("comparison_profile_version", "route", "cohort", "command", "environment",
+                  "workload", "cache_policy", "parallelism", "configuration_sources")
 # Nomes de ambiente definidos pelo GitHub com grafia mista (ImageOS/ImageVersion); a constante
 # evita a normalização de lint sem suprimir a regra.
 IMAGE_ENV = "Image" + "OS"
@@ -82,12 +96,21 @@ def event_head_sha() -> str | None:
     return sha if isinstance(sha, str) and len(sha) == 40 else None
 
 
-def run_suite(root: Path) -> tuple[int, float, str]:
+def suite_arguments(root: Path, output: Path | None = None) -> list[str]:
+    if output is None:
+        return ["-m", "pytest", "-q", "--junitxml=junit.xml"]
+    junit = os.path.relpath(output / "junit.xml", root)
+    return ["-m", "pytest", "-q", "-c", "pytest.ini", "-n", "0", "-p", "no:cacheprovider",
+            f"--junitxml={junit}"]
+
+
+def run_suite(root: Path, output: Path | None = None) -> tuple[int, float, str]:
     """Executa a suíte canônica e devolve código, tempo de parede e saída observados."""
     started = time.monotonic()
     result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "--junitxml=junit.xml"],
+        [sys.executable, *suite_arguments(root, output)],
         cwd=root, check=False, capture_output=True, text=True,
+        env=None if output is None else {**os.environ, "PIP_NO_CACHE_DIR": "1"},
     )
     wall = round(time.monotonic() - started, 3)
     output = (result.stdout or "") + (result.stderr or "")
@@ -132,18 +155,26 @@ def base_sha(root: Path, base_ref: str) -> str:
     return resolved
 
 
-def identity(root: Path, wall: float) -> dict:
+def identity(root: Path, wall: float, *, direct: bool = False) -> dict:
     subject = os.environ.get("GITHUB_SHA") or git(root, "rev-parse", "HEAD")
     if subject is None:
         raise SystemExit("measure-controller-baseline: HEAD não resolvido")
     head = event_head_sha()
-    base_ref = os.environ.get("GITHUB_BASE_REF") or "develop"
+    base_ref = "main" if direct else (os.environ.get("GITHUB_BASE_REF") or "develop")
     environment = {
         "runner": "github-hosted" if in_actions() else "local",
         "os": f"{platform.system().lower()}-{platform.machine()}",
         "python": platform.python_version(),
     }
     image = os.environ.get(IMAGE_ENV) or os.environ.get(VERSION_ENV)
+    if direct:
+        image_os, image_version = os.environ.get(IMAGE_ENV), os.environ.get(VERSION_ENV)
+        if (not re.fullmatch(r"ubuntu-?[0-9]{2}(?:\.[0-9]{2})?", image_os or "")
+                or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", image_version or "")):
+            raise SystemExit("direct-main: identidade efetiva da imagem do runner inválida")
+        if environment["os"] != "linux-x86_64" or not re.fullmatch(r"3\.12\.[0-9]+", environment["python"]):
+            raise SystemExit("direct-main: ambiente efetivo do runner inválido")
+        image = f"{image_os}/{image_version}"
     if image:
         environment["image"] = image
     tree = git(root, "rev-parse", "HEAD^{tree}")
@@ -160,11 +191,11 @@ def identity(root: Path, wall: float) -> dict:
     return {
         "schema_version": 1,
         "repository": os.environ.get("GITHUB_REPOSITORY") or "local/repository",
-        "cohort": COHORT,
+        "cohort": DIRECT_COHORT if direct else COHORT,
         "subject_sha": subject,
         "tree_sha": tree,
         "base_ref": base_ref,
-        "base_sha": base_sha(root, base_ref),
+        "base_sha": subject if direct else base_sha(root, base_ref),
         "command": COMMAND,
         "environment": environment,
         "provenance": "observed",
@@ -177,6 +208,121 @@ def identity(root: Path, wall: float) -> dict:
     }
 
 
+def canonical_digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def direct_profile(root: Path) -> dict:
+    sources = {path: hashlib.sha256((root / path).read_bytes()).hexdigest() for path in DIRECT_CONFIG}
+    versions: dict[str, str] = {}
+    for distribution in importlib.metadata.distributions():
+        name, version = distribution.metadata["Name"], distribution.version
+        if not name or not version:
+            raise SystemExit("direct-main: inventário de versões incompleto")
+        key = re.sub(r"[-_.]+", "-", name).lower()
+        if key in versions:
+            raise SystemExit("direct-main: inventário de distribuição ambíguo")
+        versions[key] = version
+    if not versions:
+        raise SystemExit("direct-main: inventário de versões vazio")
+    return {
+        "comparison_profile_version": 1,
+        "route": "direct-main",
+        "workload": {
+            "entrypoint": "measure-controller-baseline-serial",
+            "covered_operations": ["full-pytest-serial"],
+            "params": {"versions_sha256": canonical_digest(versions),
+                       "configuration_sha256": canonical_digest(sources)},
+        },
+        "cache_policy": DIRECT_CACHE,
+        "parallelism": 1,
+        "configuration_sources": sources,
+    }
+
+
+def verify_direct_event(expected: str, repository: str) -> None:
+    path = os.environ.get("GITHUB_EVENT_PATH")
+    if not path:
+        raise SystemExit("direct-main: evento original ausente")
+    try:
+        with Path(path).open("rb") as stream:
+            raw = stream.read(1024 * 1024 + 1)
+        event = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit("direct-main: evento original inválido") from exc
+    if len(raw) > 1024 * 1024 or not isinstance(event, dict):
+        raise SystemExit("direct-main: evento original inválido")
+    inputs, repo = event.get("inputs"), event.get("repository")
+    if (event.get("ref") not in ("main", "refs/heads/main")
+            or not isinstance(repo, dict) or repo.get("full_name") != repository
+            or not isinstance(inputs, dict) or inputs.get("expected_sha") != expected
+            or (inputs.get("direct_main") is not True and inputs.get("direct_main") != "true")
+            or event.get("pull_request") is not None):
+        raise SystemExit("direct-main: evento original diverge da autorização")
+
+
+def direct_preflight(root: Path) -> tuple[dict, Path]:
+    expected = os.environ.get("CONTROLLER_BASELINE_EXPECTED_SHA", "")
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    guards = {
+        "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_REF": "refs/heads/main", "RUNNER_ENVIRONMENT": "github-hosted",
+        "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64",
+        "GITHUB_WORKFLOW_REF": f"{repository}/.github/workflows/controller-baseline.yml@refs/heads/main",
+        "GITHUB_WORKFLOW_SHA": expected, "GITHUB_SHA": expected,
+    }
+    if repository != "crgasparoto-br/skill" or not re.fullmatch(r"[0-9a-f]{40}", expected):
+        raise SystemExit("direct-main: repositório/SHA esperado inválido")
+    if any(os.environ.get(key) != value for key, value in guards.items()):
+        raise SystemExit("direct-main: evento/ref/runner/workflow/material diverge")
+    if positive_env("GITHUB_RUN_ATTEMPT") != 1:
+        raise SystemExit("direct-main: somente primeira tentativa")
+    positive_env("GITHUB_RUN_ID")
+    verify_direct_event(expected, repository)
+    if any(os.environ.get(key) for key in ("GITHUB_BASE_REF", "GITHUB_HEAD_REF", "PYTEST_ADDOPTS",
+                                          "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", "PYTHONPATH", "PYTHONHOME")):
+        raise SystemExit("direct-main: contexto/override de suíte incompatível")
+    if git(root, "rev-parse", "HEAD") != expected or git(root, "rev-parse", "refs/remotes/origin/main") != expected:
+        raise SystemExit("direct-main: checkout main não coincide com SHA esperado")
+    if git(root, "status", "--porcelain", "--untracked-files=all") != "":
+        raise SystemExit("direct-main: checkout inicial não está limpo")
+    if os.environ.get("GITHUB_JOB") != "measure" or os.environ.get("GITHUB_WORKFLOW") != "Measure controller baseline":
+        raise SystemExit("direct-main: job de medição diverge")
+    data = identity(root, 0.0, direct=True)
+    if data["head_sha"] is not None or not re.fullmatch(r"[0-9a-f]{40}", data["tree_sha"]):
+        raise SystemExit("direct-main: identidade da árvore ou evento incompatível")
+    data.update(direct_profile(root))
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    if not runner_temp:
+        raise SystemExit("direct-main: RUNNER_TEMP ausente")
+    output = Path(runner_temp).resolve(strict=True) / DIRECT_OUTPUT
+    if output.is_relative_to(root) or output.exists() or output.is_symlink():
+        raise SystemExit("direct-main: diretório de saída não é novo e isolado")
+    output.mkdir(mode=0o700)
+    data["command"] = shlex.join(["python", *suite_arguments(root, output)])
+    return data, output
+
+
+def verify_direct_postflight(root: Path, data: dict) -> None:
+    keys = ("comparison_profile_version", "route", "workload", "cache_policy", "parallelism", "configuration_sources")
+    if (git(root, "rev-parse", "HEAD") != data["subject_sha"]
+            or git(root, "rev-parse", "HEAD^{tree}") != data["tree_sha"]
+            or git(root, "status", "--porcelain", "--untracked-files=no") != ""
+            or direct_profile(root) != {key: data[key] for key in keys}):
+        raise SystemExit("direct-main: material/configuração/versões mudaram durante a suíte")
+
+
+def verify_direct_outputs(output: Path) -> None:
+    entries = list(output.iterdir())
+    if output.is_symlink() or {path.name for path in entries} != DIRECT_FILES or any(
+        path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1 or path.stat().st_size <= 0
+        for path in entries
+    ):
+        raise SystemExit("direct-main: conjunto de saídas nativas inválido")
+    if sum(path.stat().st_size for path in entries) > DIRECT_MAX_BYTES:
+        raise SystemExit("direct-main: saídas nativas excedem limite")
+
+
 def facts(root: Path, data: dict, exit_code: int, output: str) -> dict:
     junit = root / "junit.xml"
     if not junit.is_file():
@@ -186,13 +332,15 @@ def facts(root: Path, data: dict, exit_code: int, output: str) -> dict:
         "subject_sha": data["subject_sha"],
         "tree_sha": data["tree_sha"],
         "junit_sha256": hashlib.sha256(junit.read_bytes()).hexdigest(),
-        "command": COMMAND,
+        "command": data["command"],
         "exit_code": exit_code,
         "pytest_seconds": data["wall_seconds"],
         "counts": counts,
     }
     if "subtests" in counts:
         payload["subtests"] = counts["subtests"]
+    if data.get("route") == "direct-main":
+        payload["comparison_profile_sha256"] = canonical_digest({key: data[key] for key in PROFILE_FIELDS})
     if data["workflow"] is not None:
         payload["run_id"] = data["workflow"]["run_id"]
         payload["attempt"] = data["workflow"]["attempt"]
@@ -208,31 +356,52 @@ def main() -> int:
     if in_actions():
         positive_env("GITHUB_RUN_ID")
         positive_env("GITHUB_RUN_ATTEMPT")
-    exit_code, wall, output = run_suite(root)
-    data = identity(root, wall)
-    embed_subject(root / "junit.xml", data["subject_sha"], data["tree_sha"], data["workflow"])
-    (root / "baseline-identity.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    (root / "baseline-facts.json").write_text(json.dumps(facts(root, data, exit_code, output), indent=2) + "\n", encoding="utf-8")
+    mode = os.environ.get("CONTROLLER_BASELINE_DIRECT_MAIN", "false")
+    if mode not in ("true", "false"):
+        raise SystemExit("direct-main: modo inválido")
+    if mode == "true":
+        data, destination = direct_preflight(root)
+        exit_code, wall, output = run_suite(root, destination)
+        verify_direct_postflight(root, data)
+        data["wall_seconds"] = wall
+        if exit_code != 0:
+            return exit_code
+    else:
+        destination = root
+        exit_code, wall, output = run_suite(root)
+        data = identity(root, wall)
+    junit = destination / "junit.xml"
+    if mode == "true" and (destination.is_symlink() or {path.name for path in destination.iterdir()} != {"junit.xml"}
+                           or junit.is_symlink() or not junit.is_file() or junit.stat().st_nlink != 1):
+        raise SystemExit("direct-main: JUnit nativo ausente ou saída não isolada")
+    embed_subject(junit, data["subject_sha"], data["tree_sha"], data["workflow"])
+    (destination / "baseline-identity.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    (destination / "baseline-facts.json").write_text(
+        json.dumps(facts(destination, data, exit_code, output), indent=2) + "\n", encoding="utf-8",
+    )
     if exit_code != 0:
         print(f"measure-controller-baseline: suíte terminou com código {exit_code}; baseline não é publicada", file=sys.stderr)
         return exit_code
     command = [
         sys.executable, str(REPORT), "--root", str(root),
-        "--identity", str(root / "baseline-identity.json"), "--junit", str(root / "junit.xml"),
-        "--facts", str(root / "baseline-facts.json"),
+        "--identity", str(destination / "baseline-identity.json"), "--junit", str(destination / "junit.xml"),
+        "--facts", str(destination / "baseline-facts.json"),
         "--workflow-map", str(REFERENCES / "controller-baseline-workflow-map.json"),
         "--flows", str(REFERENCES / "controller-baseline-flows.json"),
-        "--g0", str(REFERENCES / "controller-baseline-g0.json"),
+        *(["--g0", str(REFERENCES / "controller-baseline-g0.json")] if mode == "false" else []),
         "--history", str(REFERENCES / "controller-baseline-history.json"),
         "--controls", str(REFERENCES / "controller-baseline-controls.json"),
         "--budgets", str(REFERENCES / "controller-baseline-budgets.json"),
         "--hotspots", str(REFERENCES / "controller-baseline-hotspots.json"),
-        "--cohorts", str(REFERENCES / "controller-baseline-cohorts.json"),
+        *(["--cohorts", str(REFERENCES / "controller-baseline-cohorts.json")] if mode == "false" else []),
         "--reconciliation", str(REFERENCES / "controller-baseline-reconciliation.json"),
-        "--cohort", COHORT, "--out", str(root / "baseline.json"),
-        "--diagnosis", str(root / "baseline.md"),
+        "--cohort", data["cohort"], "--out", str(destination / "baseline.json"),
+        "--diagnosis", str(destination / "baseline.md"),
     ]
-    return subprocess.run(command, check=False).returncode
+    result = subprocess.run(command, check=False).returncode
+    if mode == "true" and result == 0:
+        verify_direct_outputs(destination)
+    return result
 
 
 if __name__ == "__main__":

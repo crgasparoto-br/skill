@@ -152,6 +152,95 @@ def validate_wall(wall: Any, field: str = "identity: wall_seconds") -> None:
         raise ValueError(f"{field} deve ser número finito não negativo quando declarado")
 
 
+DIRECT_CONFIG = {
+    ".github/workflows/controller-baseline.yml", "scripts/measure_controller_baseline_ci.py",
+    "requirements.lock.txt", "entregar-issue/requirements-dev.lock.txt",
+    "auditar-issue/requirements-dev.lock.txt", "pytest.ini",
+}
+DIRECT_PROFILE_FIELDS = ("comparison_profile_version", "route", "cohort", "command", "environment",
+                         "workload", "cache_policy", "parallelism", "configuration_sources")
+DIRECT_CACHE = "actions-dependency-cache-disabled:pip-no-cache-dir:pytest-cacheprovider-disabled"
+HEX_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def profile_digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def direct_profile_digest(identity: dict[str, Any]) -> str:
+    return profile_digest({key: identity[key] for key in DIRECT_PROFILE_FIELDS})
+
+
+def validate_direct_workload(identity: dict[str, Any]) -> None:
+    sources = identity["configuration_sources"]
+    workload = identity["workload"]
+    if (not isinstance(sources, dict) or set(sources) != DIRECT_CONFIG
+            or not all(isinstance(digest, str) and HEX_SHA256.fullmatch(digest) for digest in sources.values())
+            or not isinstance(workload, dict) or set(workload) != {"entrypoint", "covered_operations", "params"}
+            or workload["entrypoint"] != "measure-controller-baseline-serial"
+            or workload["covered_operations"] != ["full-pytest-serial"]):
+        raise ValueError("identity: fontes/workload direct-main incompatíveis")
+    params = workload["params"]
+    if (not isinstance(params, dict) or set(params) != {"versions_sha256", "configuration_sha256"}
+            or not all(isinstance(digest, str) and HEX_SHA256.fullmatch(digest) for digest in params.values())
+            or params["configuration_sha256"] != profile_digest(sources)):
+        raise ValueError("identity: digests do perfil direct-main incompatíveis")
+
+
+def validate_observed_direct_environment(identity: dict[str, Any]) -> None:
+    if identity["provenance"] != "observed":
+        return
+    environment = identity["environment"]
+    if (environment["os"] != "linux-x86_64" or not isinstance(environment["python"], str)
+            or not re.fullmatch(r"3\.12\.[0-9]+", environment["python"])
+            or not isinstance(environment["image"], str)
+            or not re.fullmatch(r"ubuntu-?[0-9]{2}(?:\.[0-9]{2})?/[0-9]+(?:\.[0-9]+)+", environment["image"])):
+        raise ValueError("identity: ambiente efetivo direct-main não observado ou inválido")
+
+
+def validate_direct_main_profile(identity: dict[str, Any]) -> None:
+    new_fields = {"comparison_profile_version", "route", "workload", "cache_policy", "parallelism", "configuration_sources"}
+    if not new_fields.intersection(identity):
+        return
+    if (not new_fields.issubset(identity) or identity["route"] != "direct-main"
+            or not positive_int(identity["schema_version"]) or identity["schema_version"] != 1
+            or not positive_int(identity["comparison_profile_version"]) or identity["comparison_profile_version"] != 1
+            or identity["base_ref"] != "main" or identity["base_sha"] != identity["subject_sha"]
+            or identity.get("head_sha") is not None or identity.get("merge_preview_sha") is not None
+            or identity["cohort"] != "ci-baseline-245-direct-main"):
+        raise ValueError("identity: perfil direct-main incompatível")
+    environment, workflow = identity["environment"], identity.get("workflow") or {}
+    if (set(environment) != {"runner", "os", "python", "image"}
+            or environment.get("runner") != "github-hosted" or not non_empty(environment.get("image"))
+            or not positive_int(workflow.get("attempt")) or workflow["attempt"] != 1 or workflow.get("job") != "measure"
+            or workflow.get("name") != "Measure controller baseline"):
+        raise ValueError("identity: runner/job/attempt direct-main incompatível")
+    if not positive_int(identity["parallelism"]) or identity["parallelism"] != 1 or identity["cache_policy"] != DIRECT_CACHE:
+        raise ValueError("identity: serial/cache direct-main incompatível")
+    validate_observed_direct_environment(identity)
+    validate_direct_workload(identity)
+    prefix = "python -m pytest -q -c pytest.ini -n 0 -p no:cacheprovider --junitxml="
+    output = identity["command"].removeprefix(prefix)
+    if (not identity["command"].startswith(prefix)
+            or not re.fullmatch(r"[A-Za-z0-9_./-]+/controller-baseline-direct-main/junit\.xml", output)):
+        raise ValueError("identity: comando serial direct-main incompatível")
+
+
+def validate_direct_configuration(root: Path, identity: dict[str, Any]) -> None:
+    if identity.get("route") != "direct-main":
+        return
+    for path, expected in identity["configuration_sources"].items():
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(root), "show", f"{identity['subject_sha']}:{path}"],
+                check=True, capture_output=True, timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError("identity: fonte de configuração direct-main indisponível") from exc
+        if hashlib.sha256(result.stdout).hexdigest() != expected:
+            raise ValueError("identity: fonte de configuração direct-main diverge do material")
+
+
 def validate_identity(identity: dict[str, Any]) -> dict[str, Any]:
     """Rejeita identidade incompleta ou de forma inválida, sem completar lacunas."""
     if identity.get("schema_version") != 1:
@@ -183,6 +272,7 @@ def validate_identity(identity: dict[str, Any]) -> dict[str, Any]:
     validate_workflow(environment, identity.get("workflow"))
     validate_artifact(identity.get("artifact"))
     validate_wall(identity.get("wall_seconds"))
+    validate_direct_main_profile(identity)
     return identity
 
 
@@ -679,6 +769,12 @@ def validate_facts(facts: dict[str, Any], identity: dict[str, Any], junit_digest
     if facts.get("tree_sha") is not None and facts["tree_sha"] != identity["tree_sha"]:
         raise ValueError("facts-identity-mismatch: tree_sha difere da identidade")
     validate_wall(facts.get("pytest_seconds"), "facts-identity-mismatch: pytest_seconds")
+    if identity.get("route") == "direct-main" and (
+        facts.get("comparison_profile_sha256") != direct_profile_digest(identity)
+        or facts.get("tree_sha") != identity["tree_sha"] or facts.get("command") != identity["command"]
+        or facts.get("pytest_seconds") != identity.get("wall_seconds")
+    ):
+        raise ValueError("facts-identity-mismatch: perfil direct-main diverge")
     return facts
 
 
@@ -1788,6 +1884,7 @@ def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path 
     environment = environment_binding(identity)
     digest, suite, passed_ids, facts_data, comparison, artifact_binding = suite_binding(junit, identity, facts, artifact)
     checkout = checkout_binding(root, identity)
+    validate_direct_configuration(root, identity)
     if checkout["status"] == "unavailable" and identity["provenance"] == "observed":
         # Amostra observada sem repositório Git não prova o material lido; fail-closed.
         raise ValueError("checkout-unavailable: amostra observada exige checkout Git para provar o material")

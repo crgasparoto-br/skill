@@ -29,6 +29,7 @@ from report_controller_baseline import (
     validate_facts,
     validate_identity,
     validate_junit_material,
+    wall_comparison,
 )
 
 REPO = "crgasparoto-br/skill"
@@ -93,7 +94,7 @@ def validate_run_metadata(run: dict, subject: str) -> int:
     return repository["id"]
 
 
-def validate_measure_job(payload: object, requested: int, attempt: int, subject: str) -> None:
+def validate_measure_job(payload: object, requested: int, attempt: int, subject: str) -> int:
     matches = [item for item in complete_collection(payload, "jobs") if item.get("name") == JOB_NAME]
     if len(matches) != 1:
         raise ValueError("job de medição não é único")
@@ -104,6 +105,7 @@ def validate_measure_job(payload: object, requested: int, attempt: int, subject:
         raise ValueError("job de medição pertence a outro attempt/material")
     if (job.get("status"), job.get("conclusion")) != ("completed", "success"):
         raise ValueError("job de medição não terminou com sucesso")
+    return job["id"]
 
 
 def select_artifact(payload: object, requested: int, attempt: int, subject: str, repository_id: int) -> dict:
@@ -168,6 +170,30 @@ def read_original_zip(path: Path, artifact: dict) -> dict[str, bytes]:
     return result
 
 
+def validate_direct_report(original: dict[str, bytes], identity: dict, suite: dict, facts: dict) -> None:
+    if sum(map(len, original.values())) > 16 * 1024 * 1024:
+        raise ValueError("direct-main: conteúdo do artefato excede o limite")
+    report = strict_object(original["baseline.json"], "baseline")
+    if report.get("schema_version") != 1 or report.get("report") != "controller-baseline" or report.get("identity") != identity:
+        raise ValueError("direct-main: relatório/identidade divergem do original")
+    binding = report.get("binding") or {}
+    checkout = binding.get("checkout") or {}
+    if (checkout.get("status") != "verified" or checkout.get("head") != identity["subject_sha"]
+            or checkout.get("tree") != identity["tree_sha"]
+            or binding.get("junit_sha256") != digest(original["junit.xml"])
+            or binding.get("facts") != "validated"):
+        raise ValueError("direct-main: vínculo do relatório ao material/JUnit/fatos diverge")
+    declared = report.get("suite") or {}
+    for field in ("cases", "counts", "sum_case_seconds", "cases_without_time"):
+        if declared.get(field) != suite[field]:
+            raise ValueError(f"direct-main: relatório diverge do JUnit em {field}")
+    if (identity.get("wall_seconds") != facts.get("pytest_seconds")
+            or report.get("wall_comparison") != wall_comparison(
+                identity.get("wall_seconds"), suite["sum_case_seconds"], cases_without_time=suite["cases_without_time"],
+            )):
+        raise ValueError("direct-main: tempo de parede diverge dos fatos/JUnit")
+
+
 def validate_download(directory: Path, original: dict[str, bytes], identity: dict, identity_raw: bytes) -> dict:
     if original["baseline-identity.json"] != identity_raw:
         raise ValueError("identidade lida difere do membro original")
@@ -182,6 +208,8 @@ def validate_download(directory: Path, original: dict[str, bytes], identity: dic
         raise ValueError("facts: tree/comando diverge da identidade")
     suite = parse_junit(original["junit.xml"])
     validate_junit_material(suite, identity)
+    if identity.get("route") == "direct-main":
+        validate_direct_report(original, identity, suite, facts)
     return {name: digest(original[name]) for name in FILES}
 
 
@@ -200,9 +228,14 @@ def acquire(args: argparse.Namespace) -> tuple[dict, dict]:
     validate_run_identity(args.run, args.attempt, run, identity)
     subject = identity["subject_sha"]
     repository_id = validate_run_metadata(run, subject)
-    validate_measure_job(gh_api(attempt_path + "/jobs?per_page=100"), args.run, args.attempt, subject)
+    direct = identity.get("route") == "direct-main"
+    if direct and (run.get("head_branch") != "main" or args.attempt != 1):
+        raise ValueError("direct-main: ref/attempt da API diverge")
+    job_id = validate_measure_job(gh_api(attempt_path + "/jobs?per_page=100"), args.run, args.attempt, subject)
     artifact = select_artifact(gh_api(f"actions/runs/{args.run}/artifacts?per_page=100"),
                                args.run, args.attempt, subject, repository_id)
+    if direct and artifact["size_in_bytes"] > 16 * 1024 * 1024 + 65536:
+        raise ValueError("direct-main: ZIP excede limite de armazenamento")
     original = read_original_zip(Path(args.zip), artifact)
     files = validate_download(directory, original, identity, identity_raw)
     record = {
@@ -214,6 +247,9 @@ def acquire(args: argparse.Namespace) -> tuple[dict, dict]:
         "artifact": {"id": artifact["id"], "digest": artifact["digest"], "size_in_bytes": artifact["size_in_bytes"]},
         "files": files,
     }
+    if direct:
+        record["job_id"] = job_id
+        record["route"] = "direct-main"
     identity["artifact"] = {"id": artifact["id"], "digest": artifact["digest"]}
     return identity, record
 

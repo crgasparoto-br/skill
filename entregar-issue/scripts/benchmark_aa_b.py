@@ -20,8 +20,9 @@ import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from benchmark_aa_b_plan import NOT_APPLICABLE, SOURCES, validate_plan
+from benchmark_aa_b_plan import EVIDENCE, NOT_APPLICABLE, SOURCES, validate_plan
 from benchmark_aa_b_stats import classify, is_number, noise_estimate, relative_delta, summarize
+from report_controller_baseline import DIGEST, positive_int, validate_identity
 
 MAX_INPUT = 64 * 1024 * 1024
 SAMPLE_KEYS = ("aa", "baseline", "candidate")
@@ -191,6 +192,129 @@ def evidence_errors(items: dict[str, str], root: Path | None) -> list[str]:
     return errors
 
 
+def read_baseline_reference(source: object, root: Path | None) -> tuple[dict[str, Any], str]:
+    match = EVIDENCE.fullmatch(source) if isinstance(source, str) else None
+    if match is None or root is None:
+        raise ValueError("direct-main: referência exige arquivo local e SHA-256")
+    relative, expected = match.group("path"), match.group("digest")
+    if relative.startswith("/") or ".." in PurePosixPath(relative).parts:
+        raise ValueError("direct-main: caminho de referência inválido")
+    target = root / relative
+    if target.is_symlink() or not target.resolve().is_relative_to(root.resolve()) or not target.is_file():
+        raise ValueError("direct-main: referência não é arquivo regular confinado")
+    with target.open("rb") as stream:
+        raw = stream.read(16 * 1024 * 1024 + 1)
+    if len(raw) > 16 * 1024 * 1024 or hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError("direct-main: bytes/digest da referência divergem")
+    value = json.loads(raw.decode("utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError("direct-main: referência exige objeto JSON")
+    return value, "sha256:" + expected
+
+
+def reference_arm_matches(identity: dict[str, Any], arm: dict[str, Any]) -> bool:
+    keys = ("cohort", "repository", "subject_sha", "tree_sha", "provenance",
+            "command", "workload", "route", "cache_policy", "parallelism")
+    environment = identity["environment"]
+    return (arm.get("status") == "declared" and all(identity.get(key) == arm.get(key) for key in keys)
+            and environment["runner"] == arm.get("runner")
+            and {key: environment.get(key) for key in ("os", "python", "image")} == arm.get("environment"))
+
+
+def reference_metric_value(report: dict[str, Any], metric: dict[str, Any]) -> int | float:
+    suite, wall = report["suite"], report["wall_comparison"]
+    metric_id, denominator = metric["id"], metric["denominator"]
+    if metric["source"] != "suite" or metric["unit"] != "seconds":
+        raise ValueError("direct-main: fonte/unidade não corresponde à baseline serial")
+    if (metric_id, denominator) == ("suite.wall_seconds", "one full pytest run"):
+        value = wall.get("wall_seconds")
+        if (wall.get("status") not in ("serial", "parallel-or-overlap")
+                or value != report["identity"].get("wall_seconds")
+                or wall.get("sum_case_seconds") != suite.get("sum_case_seconds")):
+            raise ValueError("direct-main: tempo de parede diverge da identidade")
+    elif (metric_id, denominator) == ("suite.sum_case_seconds", "sum of case seconds in one full pytest run"):
+        value = suite.get("sum_case_seconds")
+        missing = suite.get("cases_without_time")
+        if not isinstance(missing, int) or isinstance(missing, bool) or missing != 0 or not positive_int(suite.get("cases")):
+            raise ValueError("direct-main: soma de casos sem denominador completo")
+    else:
+        raise ValueError("direct-main: métrica/denominador não suportado pela referência")
+    if not is_number(value) or value < 0:
+        raise ValueError("direct-main: métrica da referência indisponível")
+    return value
+
+
+def validate_reference_receipt(record: dict[str, Any], report: dict[str, Any], digest: str) -> None:
+    identity = report["identity"]
+    artifact, files = record.get("artifact"), record.get("files")
+    workflow = identity["workflow"]
+    attempt_path = f"actions/runs/{workflow['run_id']}/attempts/{workflow['attempt']}"
+    expected_source = f"gh api {attempt_path}, {attempt_path}/jobs e actions/runs/{workflow['run_id']}/artifacts"
+    if record.get("source") != expected_source:
+        raise ValueError("direct-main: fonte canônica do recibo de aquisição diverge")
+    expected_files = {"baseline.json", "baseline.md", "junit.xml", "baseline-facts.json", "baseline-identity.json"}
+    if (set(record) != {"schema_version", "source", "run_id", "attempt", "head_sha", "artifact", "files", "job_id", "route"}
+            or not positive_int(record.get("schema_version")) or record["schema_version"] != 1
+            or record.get("route") != "direct-main" or not positive_int(record.get("job_id"))
+            or not positive_int(record.get("run_id")) or record["run_id"] != workflow["run_id"]
+            or not positive_int(record.get("attempt")) or record["attempt"] != workflow["attempt"]
+            or record.get("head_sha") != identity["subject_sha"]
+            or not isinstance(artifact, dict) or set(artifact) != {"id", "digest", "size_in_bytes"}
+            or not positive_int(artifact.get("id"))
+            or not positive_int(artifact.get("size_in_bytes")) or artifact["size_in_bytes"] > 16 * 1024 * 1024 + 65536
+            or not DIGEST.fullmatch(str(artifact.get("digest", "")))
+            or not isinstance(files, dict) or set(files) != expected_files
+            or not all(isinstance(value, str) and DIGEST.fullmatch(value) for value in files.values())
+            or files["baseline.json"] != digest or files["junit.xml"] != report["binding"]["junit_sha256"]):
+        raise ValueError("direct-main: recibo de aquisição diverge da referência original")
+
+
+def bind_direct_reference(metric: dict[str, Any], arm: dict[str, Any], claim: str,
+                          root: Path | None) -> dict[str, Any]:
+    reference = metric["baseline_reference"]
+    report, digest = read_baseline_reference(reference["source"], root)
+    if report.get("report") != "controller-baseline" or not positive_int(report.get("schema_version")) or report["schema_version"] != 1:
+        raise ValueError("direct-main: referência não é relatório baseline v1")
+    identity = validate_identity(report["identity"])
+    if (identity.get("route") != "direct-main" or identity.get("artifact") is not None
+            or not reference_arm_matches(identity, arm) or metric["provenance"] != identity["provenance"]):
+        raise ValueError("direct-main: identidade/workload da referência difere do braço")
+    binding = report["binding"]
+    checkout = binding["checkout"]
+    if (checkout.get("status") != "verified" or checkout.get("head") != identity["subject_sha"]
+            or checkout.get("tree") != identity["tree_sha"] or binding.get("facts") != "validated"
+            or not DIGEST.fullmatch(str(binding.get("junit_sha256", "")))):
+        raise ValueError("direct-main: referência sem vínculo material/JUnit/fatos")
+    if reference_metric_value(report, metric) != reference["value"]:
+        raise ValueError("direct-main: valor declarado diverge da referência")
+    if identity["provenance"] == "observed":
+        if set(reference) != {"source", "value", "artifact_record"}:
+            raise ValueError("direct-main: referência observada exige recibo original")
+        receipt, receipt_digest = read_baseline_reference(reference["artifact_record"], root)
+        validate_reference_receipt(receipt, report, digest)
+    else:
+        if claim != "fixture-validation" or set(reference) != {"source", "value"}:
+            raise ValueError("direct-main: fixture não é referência de execução real")
+        receipt_digest = None
+    return {"metric": metric["id"], "source_sha256": digest, "receipt_sha256": receipt_digest,
+            "subject_sha": identity["subject_sha"], "tree_sha": identity["tree_sha"],
+            "provenance": identity["provenance"], "scope": "reference-only-not-sample",
+            "status": "source-compatible-declaration"}
+
+
+def bind_direct_references(plan: dict[str, Any], arm: dict[str, Any],
+                           root: Path | None, errors: list[str]) -> list[dict[str, Any]]:
+    rows = []
+    for metric in plan["metrics"]:
+        if metric.get("baseline_reference") is None:
+            continue
+        try:
+            rows.append(bind_direct_reference(metric, arm, plan["claim"], root))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
+            errors.append(f"{metric['id']}: referência direct-main inválida ({exc})")
+    return rows
+
+
 def verdict_of(metrics: list[dict[str, Any]], quality_errors: list[str]) -> str:
     if quality_errors or any(item["classification"] in REJECTED for item in metrics):
         return "rejected"
@@ -226,12 +350,16 @@ def comparability(baseline: dict[str, Any], candidate: dict[str, Any], pending: 
 
 def direct_main_evidence_ok(
     report: dict[str, Any], promotion: dict[str, Any], root: Path | None, pending: bool,
+    plan: dict[str, Any], baseline: dict[str, Any],
 ) -> bool:
     route_errors = evidence_errors({"promotion.evidence": promotion["evidence"]}, root)
     if root is None and report["claim"] == "real-execution" and not pending:
         route_errors.append("direct-main: evidencia de aplicabilidade exige leitura do arquivo")
     report["quality_errors"].extend(route_errors)
-    return not report["quality_errors"]
+    references = bind_direct_references(plan, baseline, root, report["errors"])
+    if references:
+        report["baseline_reference_bindings"] = references
+    return not report["quality_errors"] and not report["errors"]
 
 
 def evaluate(plan: Any, source: str | None = None, root: Path | None = None) -> dict[str, Any]:
@@ -265,7 +393,7 @@ def evaluate(plan: Any, source: str | None = None, root: Path | None = None) -> 
     report["baseline"] = {key: baseline.get(key) for key in ("cohort", "subject_sha", "tree_sha", "status", "provenance", "runner")}
     report["candidate"] = {key: candidate.get(key) for key in ("cohort", "subject_sha", "tree_sha", "status", "provenance", "runner")}
     report["promotion"] = promotion
-    if direct_main and not direct_main_evidence_ok(report, promotion, root, pending):
+    if direct_main and not direct_main_evidence_ok(report, promotion, root, pending, plan, baseline):
         return report
     report["comparability"] = comparability(baseline, candidate, pending)
     report["decision"] = {
