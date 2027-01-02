@@ -453,6 +453,116 @@ class BenchmarkPlanValidationTest(unittest.TestCase):
         self.assertTrue(any("end-to-end" in error for error in errors_of(plan)))
 
 
+def direct_main_plan() -> dict:
+    plan = base_plan()
+    plan.update({"schema_version": 2, "route": "direct-main", "claim": "fixture-validation"})
+    for arm_value in (plan["baseline"], plan["candidate"]):
+        arm_value.update({"route": "direct-main", "provenance": "fixture"})
+        arm_value["workload"]["params"] = {"versions_sha256": "1" * 64, "configuration_sha256": "2" * 64}
+    for item in plan["metrics"]:
+        item["provenance"] = "fixture"
+    plan["metrics"][1].update({"route_scope": "direct-main", "denominator": "direct-main: one resumed delivery"})
+    plan["metrics"].append({
+        "id": "promotion.seconds", "source": "promotion", "unit": "seconds",
+        "direction": "lower-is-better", "primary": False, "denominator": "not-applicable: pure promotion",
+        "aggregation": "component", "provenance": "fixture", "applicability": "not-applicable",
+    })
+    plan["promotion"] = {
+        "status": "not-applicable", "repository": plan["baseline"]["repository"],
+        "reason": "direct-main fixture", "evidence": "evidence/route.txt#sha256:" + "e" * 64,
+    }
+    for checkpoint, cohort in (("G5", "post-g5"), ("main-promotion", "main-promotion")):
+        plan["checkpoints"].append({
+            "id": checkpoint, "cohort": cohort, "status": "not-applicable", "reason": "no promotion",
+        })
+    return plan
+
+
+class DirectMainBenchmarkTest(unittest.TestCase):
+    def test_not_applicable_is_not_unknown_zero_or_gain(self) -> None:
+        plan = direct_main_plan()
+        report = bench.evaluate(plan)
+        self.assertEqual(report["schema_version"], 2)
+        self.assertEqual(report["verdict"], "inconclusive")
+        self.assertFalse(report["gain_claimed"])
+        self.assertEqual(report["unknowns"], ["suite.wall_seconds", "workflow.resume.seconds"])
+        self.assertEqual(report["metrics"][-1]["classification"], "not-applicable")
+        self.assertNotIn("delta", report["metrics"][-1])
+        self.assertNotIn("samples", report["metrics"][-1])
+        self.assertIn("N/A", bench.render_markdown(report))
+        plan["candidate"] = {"status": "pending", "route": "direct-main", "repository": "example/repo", "reason": "not frozen"}
+        self.assertEqual(bench.evaluate(plan)["metrics"][-1]["classification"], "not-applicable")
+
+    def test_fixture_comparison_preserves_quality_and_no_real_gain(self) -> None:
+        plan = direct_main_plan()
+        attach(plan["metrics"][0], GAIN)
+        report = bench.evaluate(plan)
+        self.assertEqual(report["metrics"][0]["classification"], "improvement")
+        self.assertFalse(report["gain_claimed"])
+        plan["quality"]["controls_preserved"] = False
+        self.assertEqual(bench.evaluate(plan)["verdict"], "rejected")
+
+    def test_incompatible_route_or_versions_rejected(self) -> None:
+        for field, value in (("route", "promotion"), ("repository", "other/repo")):
+            with self.subTest(field=field):
+                plan = direct_main_plan()
+                plan["candidate"][field] = value
+                self.assertTrue(errors_of(plan))
+        for key in ("versions_sha256", "configuration_sha256"):
+            with self.subTest(key=key):
+                plan = direct_main_plan()
+                plan["candidate"]["workload"]["params"][key] = "3" * 64
+                self.assertTrue(errors_of(plan))
+
+    def test_promotion_only_not_applicable_and_never_sampled(self) -> None:
+        for field, value in (("primary", True), ("baseline_reference", {"value": 0, "source": "fixture"}),
+                             ("baseline", group(A, [0] * 6)), ("delta", 0)):
+            with self.subTest(field=field):
+                plan = direct_main_plan()
+                plan["metrics"][-1][field] = value
+                self.assertTrue(errors_of(plan))
+        plan = direct_main_plan()
+        plan["metrics"][0]["applicability"] = "not-applicable"
+        self.assertTrue(errors_of(plan))
+        plan = direct_main_plan()
+        plan["interventions"].append({"id": "G5", "checkpoint": "G5", "cohort": "G5", "attribution": "combined"})
+        self.assertTrue(errors_of(plan))
+
+    def test_nonapplicable_promotion_cannot_replace_failure_scenario(self) -> None:
+        plan = direct_main_plan()
+        del plan["metrics"][1]
+        plan["metrics"][-1]["scenario"] = "resume"
+        errors = errors_of(plan)
+        self.assertTrue(any("cenario de falha ou retomada" in error for error in errors))
+        self.assertTrue(any("promotion.seconds" in error for error in errors))
+
+    def test_promotion_cohort_cannot_be_reintroduced_by_alias(self) -> None:
+        for cohort in ("post-g5", "main-promotion"):
+            with self.subTest(cohort=cohort):
+                plan = direct_main_plan()
+                plan["checkpoints"].append({"id": "alias", "cohort": cohort, "status": "measured"})
+                plan["interventions"].append({
+                    "id": "alias", "checkpoint": "alias", "cohort": cohort, "attribution": "isolated",
+                })
+                errors = errors_of(plan)
+                self.assertTrue(any("coorte historica de promocao reservada" in error for error in errors))
+                self.assertTrue(any("promocao/G5 nao podem contribuir" in error for error in errors))
+        plan = direct_main_plan()
+        plan["checkpoints"][-2]["cohort"] = "ordinary"
+        self.assertTrue(any("promocao/G5 exige" in error for error in errors_of(plan)))
+
+    def test_v1_cannot_opt_into_not_applicable_and_old_denominator_refused(self) -> None:
+        plan = direct_main_plan()
+        plan["schema_version"] = 1
+        self.assertTrue(errors_of(plan))
+        plan = direct_main_plan()
+        plan["metrics"][1]["denominator"] = "one resumed workflow in the develop-to-main cycle"
+        self.assertTrue(errors_of(plan))
+        plan = direct_main_plan()
+        del plan["promotion"]["evidence"]
+        self.assertTrue(errors_of(plan))
+
+
 class BenchmarkCliTest(unittest.TestCase):
     def run_cli(self, plan: object, *, evidence: bool = True, tamper: str | None = None) -> subprocess.CompletedProcess[str]:
         directory = TemporaryDirectory()
@@ -478,6 +588,23 @@ class BenchmarkCliTest(unittest.TestCase):
              "--out", str(base / "report.json"), "--markdown", str(base / "report.md")],
             capture_output=True, text=True, check=False,
         )
+
+    def test_direct_main_cli_requires_route_evidence_even_pending(self) -> None:
+        plan = direct_main_plan()
+        self.assertEqual(self.run_cli(copy.deepcopy(plan)).returncode, 3)
+        self.assertEqual(self.run_cli(copy.deepcopy(plan), tamper="junit_evidence").returncode, 2)
+        plan["quality"] = {"status": "pending", "reason": "no frozen material"}
+        self.assertEqual(self.run_cli(copy.deepcopy(plan)).returncode, 3)
+        self.assertEqual(self.run_cli(copy.deepcopy(plan), evidence=False).returncode, 2)
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        route = root / "evidence" / "route.txt"
+        route.parent.mkdir()
+        route.write_text("unmatched route proof", encoding="utf-8")
+        report = bench.evaluate(plan, "plan.json", root)
+        self.assertEqual(report["verdict"], "rejected")
+        self.assertTrue(any("promotion.evidence" in error and "digest" in error for error in report["quality_errors"]))
 
     def test_cli_exit_codes_follow_verdict(self) -> None:
         self.assertEqual(self.run_cli(base_plan(GAIN)).returncode, 0)

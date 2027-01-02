@@ -235,3 +235,5 @@ Bloquear freeze/handoff quando ocorrer qualquer um destes casos:
 - benchmark que pula entrypoint/wrapper produtivo sem declarar e provar cada ponte;
 - operacao produtiva marcada em `omitted_operation_ids` ou fora de `covered_operation_ids + bridged_operation_ids`;
 - controle adversarial generico, tautologico ou sem resultado reproduzivel.
+
+Na rota prospectiva V2 direct-main (#248 v8, #327/PR #337), use `benchmark-aa-b-plan-v2.json`; G5/promocao pura N/A sem amostra/ganho. A disposicao da rota exige arquivo/digest, identidade do repositorio e auditoria independente; comparar somente mesma rota/coorte, versoes/configuracao, controles e denominadores equivalentes. Qualidade/gates atuais continuam obrigatorios. V1/G0 e resultados historicos imutaveis; falta de amostra aplicavel UNKNOWN. N/A nao fecha #245 nem prova economia.
