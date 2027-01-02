@@ -294,10 +294,23 @@ def semantic_identity(identity: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def declared_work_item_start(context: dict[str, Any]) -> str | None:
+    start = context.get('work_item_start_sha')
+    if start is None:
+        return None
+    if not isinstance(start, str) or len(start) != 40 or any(char not in '0123456789abcdef' for char in start):
+        raise ValueError('context work_item_start_sha must be a lowercase 40-hex SHA or null')
+    return start
+
+
 def fingerprint_context(context: dict[str, Any]) -> dict[str, str]:
     """The context fingerprints used by the planner and read-only inspection."""
+    identity = semantic_identity(context['identity'])
+    start = declared_work_item_start(context)
+    if start is not None:
+        identity['work_item_start_sha'] = start
     return {
-        'identity': digest(semantic_identity(context['identity'])),
+        'identity': digest(identity),
         'sources': digest(context['source_manifest']),
         'baseline': digest(context['baseline']),
         'workflows': digest(context['workflow_inventory']),
@@ -307,16 +320,33 @@ def fingerprint_context(context: dict[str, Any]) -> dict[str, str]:
 
 
 def preflight_stage_inputs(context: dict[str, Any], fingerprints: dict[str, str]) -> list[Any]:
-    return [
+    inputs = [
         context['contract_version'], context['controller_context_id'],
         context['repository'], context['repository_path'], context['issue'],
         context['base_ref'], context['branch'], context.get('pull_request'),
         fingerprints['permissions'], fingerprints['policy'],
     ]
+    start = declared_work_item_start(context)
+    if start is not None:
+        inputs.append({'work_item_start_sha': start})
+    return inputs
 
 
 def stage_input_fingerprint(name: str, inputs: Any) -> str:
     return digest({'stage': name, 'inputs': inputs})
+
+
+def previous_scope_matches(
+    previous: dict[str, Any] | None, context: dict[str, Any], fingerprints: dict[str, str],
+) -> bool:
+    if previous is None:
+        return False
+    declared = previous['stages'].get('preflight', {}).get('input_fingerprint')
+    # Scope belongs to the same target/start, not to its permissions or workflow policy.
+    scope_fingerprints = fingerprints | {
+        key: previous['context_fingerprints'][key] for key in ('permissions', 'policy')
+    }
+    return declared == stage_input_fingerprint('preflight', preflight_stage_inputs(context, scope_fingerprints))
 
 
 def stage_fingerprint(name: str, input_fingerprint: str, dependency_fingerprints: dict[str, str]) -> str:
@@ -495,9 +525,6 @@ def validate_inspection_context(context: dict[str, Any], plan: dict[str, Any]) -
         validate_execution_plan(plan)
     except TypeError as exc:
         raise ValueError('invalid execution plan declaration') from exc
-    work_item_start_sha = context.get('work_item_start_sha')
-    if work_item_start_sha is not None and not isinstance(work_item_start_sha, str):
-        raise ValueError('context work_item_start_sha must be a string or null')
     for field in ('contract_version', 'controller_context_id', 'controller_revision', 'controller_cycle'):
         if plan[field] != context[field]:
             raise ValueError(f'plan/context {field} mismatch')
@@ -682,8 +709,8 @@ def project_inspection_stage(
             'work_item_start_sha': context.get('work_item_start_sha'),
             **semantic_identity(context['identity']),
         },
-        # This top-level context field is not part of the historic v2 hashes.
-        'work_item_start_sha_binding': 'UNKNOWN',
+        # A matching local declaration is not authenticated history or remote authority.
+        'work_item_start_sha_binding': 'LOCAL_DECLARED' if declared_work_item_start(context) is not None else 'UNKNOWN',
         'stage': stage,
         'stage_declaration': {
             key: stages[stage][key] for key in (
@@ -787,7 +814,7 @@ def main() -> int:
             raise ValueError('previous plan conflicts with the same revision of the controller context')
     if args.scope_paths:
         implementation_scope = read_changed_files(Path(args.scope_paths).resolve())
-    elif previous:
+    elif previous_scope_matches(previous, context, context_fingerprints):
         prior_scope: list[str] = []
         for item in previous.get('internal_plan', []):
             if isinstance(item, dict) and item.get('stage') == 'implementation':

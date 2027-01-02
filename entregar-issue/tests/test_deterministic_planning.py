@@ -753,7 +753,7 @@ class PlanningTests(unittest.TestCase):
 
 
 
-    def test_stage_view_does_not_claim_work_item_start_sha_binding(self):
+    def test_stage_view_binds_only_local_work_item_start_declaration(self):
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)
             context = self.init_context(temp)
@@ -764,23 +764,163 @@ class PlanningTests(unittest.TestCase):
             changed = temp / "changed.json"
             changed.write_text(json.dumps(["src/current.py"]))
             path = temp / "plan.json"
-            self.run_plan(context, changed, path)
-            first = self.read_stage_view(context, path, "implementation")
-            self.assertEqual(first["identity"]["work_item_start_sha"], "b" * 40)
-            self.assertEqual(first["work_item_start_sha_binding"], "UNKNOWN")
-            self.assertFalse(first["authorization"])
-            # The historic plan hashes do not bind this top-level field.
-            # Same-head changed start must not become an authenticated fact.
+            first_plan = self.run_plan(context, changed, path)
+            view = self.read_stage_view(context, path, "implementation")
+            self.assertEqual(view["identity"]["work_item_start_sha"], "b" * 40)
+            self.assertEqual(view["work_item_start_sha_binding"], "LOCAL_DECLARED")
+            self.assertEqual(view["plan_provenance"], "UNKNOWN")
+            self.assertEqual(view["next_action"], "UNKNOWN")
+            self.assertFalse(view["authorization"])
+
             state["work_item_start_sha"] = "c" * 40
             context.write_text(json.dumps(state))
-            second = self.read_stage_view(context, path, "implementation")
-            self.assertEqual(second["identity"]["head_sha"], first["identity"]["head_sha"])
-            self.assertEqual(second["context_fingerprints"], first["context_fingerprints"])
-            self.assertEqual(second["identity"]["work_item_start_sha"], "c" * 40)
-            self.assertEqual(second["work_item_start_sha_binding"], "UNKNOWN")
-            self.assertEqual(second["plan_provenance"], "UNKNOWN")
-            self.assertEqual(second["next_action"], "UNKNOWN")
-            self.assertFalse(second["authorization"])
+            self.assert_stage_view_rejected(context, path, "implementation", "material fingerprints mismatch")
+            with self.assertRaisesRegex(ValueError, "previous plan.*same revision"):
+                self.run_plan(context, changed, temp / "rejected.json", "--previous-plan", str(path))
+            self.assertFalse((temp / "rejected.json").exists())
+
+            state["controller_revision"] += 1
+            context.write_text(json.dumps(state))
+            changed.write_text(json.dumps(["src/new.py"]))
+            second_path = temp / "second.json"
+            second = self.run_plan(context, changed, second_path, "--previous-plan", str(path))
+            self.assertEqual(second["invalidated_stages"], first_plan["execution_order"])
+            self.assertEqual(second["reusable_stages"], [])
+            implementation = next(item for item in second["internal_plan"] if item["stage"] == "implementation")
+            self.assertEqual(implementation["paths"], ["src/new.py"])
+            view = self.read_stage_view(context, second_path, "implementation")
+            self.assertEqual(view["identity"]["head_sha"], "a" * 40)
+            self.assertEqual(view["identity"]["work_item_start_sha"], "c" * 40)
+            self.assertEqual(view["work_item_start_sha_binding"], "LOCAL_DECLARED")
+            self.assertFalse(view["authorization"])
+            state["identity"]["observed_at"] = "2026-08-05T12:30:00Z"
+            context.write_text(json.dumps(state))
+            same = self.run_plan(context, changed, temp / "same.json", "--previous-plan", str(second_path))
+            self.assertEqual(same["reusable_stages"], second["execution_order"])
+            self.assertEqual(same["invalidated_stages"], [])
+
+            state["controller_revision"] += 1
+            state["branch"] = "different-target"
+            context.write_text(json.dumps(state))
+            changed.write_text(json.dumps(["src/other_target.py"]))
+            retargeted = self.run_plan(context, changed, temp / "retargeted.json", "--previous-plan", str(second_path))
+            self.assertEqual(retargeted["invalidated_stages"], same["execution_order"])
+            implementation = next(item for item in retargeted["internal_plan"] if item["stage"] == "implementation")
+            self.assertEqual(implementation["paths"], ["src/other_target.py"])
+
+    def test_unknown_work_item_start_does_not_infer_head(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            context = self.init_context(temp)
+            state = json.loads(context.read_text())
+            state["identity"]["head_sha"] = "a" * 40
+            state.pop("work_item_start_sha", None)
+            context.write_text(json.dumps(state))
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/initial.py"]))
+            unknown_path = temp / "unknown.json"
+            unknown = self.run_plan(context, changed, unknown_path)
+            view = self.read_stage_view(context, unknown_path, "implementation")
+            self.assertIsNone(view["identity"]["work_item_start_sha"])
+            self.assertEqual(view["work_item_start_sha_binding"], "UNKNOWN")
+            state["work_item_start_sha"] = None
+            context.write_text(json.dumps(state))
+            same = self.run_plan(context, changed, temp / "null.json", "--previous-plan", str(unknown_path))
+            self.assertEqual(same["reusable_stages"], unknown["execution_order"])
+
+            state["controller_revision"] += 1
+            state["work_item_start_sha"] = "b" * 40
+            context.write_text(json.dumps(state))
+            known_path = temp / "known.json"
+            known = self.run_plan(context, changed, known_path, "--previous-plan", str(unknown_path))
+            self.assertEqual(known["invalidated_stages"], unknown["execution_order"])
+            state["controller_revision"] += 1
+            state["work_item_start_sha"] = None
+            context.write_text(json.dumps(state))
+            again = self.run_plan(context, changed, temp / "again.json", "--previous-plan", str(known_path))
+            self.assertEqual(again["invalidated_stages"], known["execution_order"])
+
+    def test_historic_known_but_unbound_plan_must_be_replanned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            context = self.init_context(temp)
+            state = json.loads(context.read_text())
+            state["work_item_start_sha"] = "b" * 40
+            context.write_text(json.dumps(state))
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/previous.py"]))
+            legacy_path = temp / "legacy.json"
+            current_fingerprints = PLANNER.fingerprint_context
+            current_preflight = PLANNER.preflight_stage_inputs
+
+            def legacy_fingerprints(payload):
+                return current_fingerprints({**payload, "work_item_start_sha": None})
+
+            def legacy_preflight(payload, fingerprints):
+                return current_preflight({**payload, "work_item_start_sha": None}, fingerprints)
+
+            with patch.object(PLANNER, "fingerprint_context", side_effect=legacy_fingerprints), patch.object(
+                PLANNER, "preflight_stage_inputs", side_effect=legacy_preflight
+            ):
+                legacy = self.run_plan(context, changed, legacy_path)
+            self.assert_stage_view_rejected(context, legacy_path, "implementation", "material fingerprints mismatch")
+            state["controller_revision"] += 1
+            context.write_text(json.dumps(state))
+            changed.write_text(json.dumps(["src/new.py"]))
+            current = self.run_plan(context, changed, temp / "current.json", "--previous-plan", str(legacy_path))
+            self.assertEqual(current["invalidated_stages"], legacy["execution_order"])
+            implementation = next(item for item in current["internal_plan"] if item["stage"] == "implementation")
+            self.assertEqual(implementation["paths"], ["src/new.py"])
+
+    def test_policy_or_permission_change_invalidates_not_discards_planned_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            context = self.init_context(temp)
+            state = json.loads(context.read_text())
+            state["work_item_start_sha"] = "b" * 40
+            context.write_text(json.dumps(state))
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/a.py"]))
+            scope = temp / "scope.json"
+            scope.write_text(json.dumps(["src/a.py", "src/b.py"]))
+            previous = temp / "prior.json"
+            first = self.run_plan(context, changed, previous, "--scope-paths", str(scope))
+            for group, key, value in (
+                ("workflow_policy", "workflow_change_authorized", True),
+                ("permissions", "may_write_code", False),
+            ):
+                with self.subTest(field=key):
+                    state["controller_revision"] += 1
+                    state[group][key] = value
+                    context.write_text(json.dumps(state))
+                    path = temp / f"{key}.json"
+                    plan = self.run_plan(context, changed, path, "--previous-plan", str(previous))
+                    self.assertEqual(plan["invalidated_stages"], first["execution_order"])
+                    self.assertEqual(plan["reusable_stages"], [])
+                    work = next(item for item in plan["internal_plan"] if item["stage"] == "implementation")
+                    self.assertEqual(work["paths"], ["src/a.py", "src/b.py"])
+                    view = self.read_stage_view(context, path, "implementation")
+                    self.assertFalse(view["authorization"])
+                    self.assertEqual(view["plan_provenance"], "UNKNOWN")
+                    self.assertEqual(view["work_item_start_sha_binding"], "LOCAL_DECLARED")
+                    previous = path
+
+    def test_malformed_work_item_start_cannot_supply_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            context = self.init_context(temp)
+            state = json.loads(context.read_text())
+            changed = temp / "changed.json"
+            changed.write_text(json.dumps(["src/current.py"]))
+            for value in ("short", "A" * 40, "g" * 40, 17):
+                with self.subTest(value=value):
+                    state["work_item_start_sha"] = value
+                    context.write_text(json.dumps(state))
+                    out = temp / "plan.json"
+                    with self.assertRaisesRegex(ValueError, "work_item_start_sha"):
+                        self.run_plan(context, changed, out)
+                    self.assertFalse(out.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
