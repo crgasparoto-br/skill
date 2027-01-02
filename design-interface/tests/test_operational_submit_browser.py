@@ -646,7 +646,7 @@ def evidence_summary(record: dict[str, Any], *, title: str = "#214 AC4 — synth
         stream.write("\n```json\n" + json.dumps(record, ensure_ascii=True, allow_nan=False) + "\n```\n")
 
 
-class BaselineUnavailable(RuntimeError):
+class BaselineUnavailableError(RuntimeError):
     """A missing or untrusted baseline must never authorize browser comparison."""
 
 
@@ -670,7 +670,7 @@ def admit_visual_baseline(path: Path, record: dict[str, Any]) -> bytes:
     record["baseline_status"] = "NOT_VERIFIABLE"
     record["baseline_reason"] = reason
     record["result"] = "NOT_VERIFIABLE_BASELINE"
-    raise BaselineUnavailable("NOT_VERIFIABLE_BASELINE: " + reason)
+    raise BaselineUnavailableError("NOT_VERIFIABLE_BASELINE: " + reason)
 
 
 def test_real_component_keyboard_loading_and_reduced_motion() -> None:
@@ -722,7 +722,7 @@ def test_real_component_keyboard_loading_and_reduced_motion() -> None:
                     result["verdict"] = "NEGATIVE_DETECTED" if case[0] else "PASS"
                 assert len(record["cases"]) == 13
         record["result"] = "PASS_SYNTHETIC"
-    except BaselineUnavailable as exc:
+    except BaselineUnavailableError as exc:
         pytest.fail(str(exc))
     except BrowserProtocolError as exc:
         # Capabilities/setup are never mistaken for a failed negative or an affirmative result.
@@ -958,7 +958,7 @@ def test_real_visual_depth_before_after() -> None:
                 assert [record["browser_version"], record["driver_version"]] == record["launch_versions"]
                 design_case(driver, fixture, record)
         record["result"] = "PASS_SYNTHETIC"
-    except BaselineUnavailable as exc:
+    except BaselineUnavailableError as exc:
         pytest.fail(str(exc))
     except BrowserProtocolError as exc:
         record["result"] = "NOT_RUN_OR_INCOMPLETE"
