@@ -120,7 +120,8 @@ Nenhum requisito segue ao gate final com superficie material conhecida sem contr
 
 **Remediacao eficiente**
 
-7. Antes de parecer interno favoravel, repetir o gate final completo no SHA final. Para `failed_gate.deterministic=true`, executar o **mesmo comando** de `failed_gate.command`, sem substituir por teste ou lint parcial. Registrar replay, SHA, exit code zero e evidencia real em `audit-remediation.json`; seu validador deve passar antes do handoff. Se o gate consumir a propria certificacao, aplicar `references/certificate-postconditions.md`: preparacao nao publicavel, replay factual e fechamento final estrito; nos demais casos, replay antes do freeze.
+7. Antes do parecer interno, repetir o gate final completo no SHA final. Para `failed_gate.deterministic=true`, repetir `failed_gate.command`, sem teste/lint substituto. Registrar SHA, exit 0 e evidencia real em `audit-remediation.json`; validar antes do handoff. SHA literal: [vinculacao estrita](learning-generalization.md#replay-deterministico-vinculado-ao-checkout). Gate que consome a certificacao: `references/certificate-postconditions.md` (preparacao nao publicavel, replay factual, fechamento estrito); outros, antes do freeze.
+
 7.1. Quando checkout local executavel estiver disponivel, alinhar o gate final deterministico com a sequencia dos checks obrigatorios do workflow corrente para os arquivos/superficies afetados (por exemplo formatacao -> lint -> typecheck -> testes -> build quando declarados). Um passo anterior vermelho significa que passos posteriores estao `not-reached`, nunca verdes por inferencia. Em `connector-only`, nao inventar paridade local: exigir evidencia remota existente para o gate especifico antes de marcar o finding como fixed.
 
 ## Gatilhos e invariantes do control plane

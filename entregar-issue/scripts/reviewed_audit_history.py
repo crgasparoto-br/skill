@@ -122,7 +122,7 @@ def authenticate_previous_snapshot(root: Path, *, audited_sha: str, material_sha
 
 def resolve_reviewed_escape_history(root: Path, source: Path, hashes: dict,
                                     target: dict, derived_rejection: Path | None = None,
-                                    trusted_auditors: Path | None = None) -> dict:
+                                    trusted_auditors: Path | None = None, *, trusted_base_sha: str | None = None) -> dict:
     """Use only canonical Git facts to choose first-escape vs historical snapshot."""
     report = json.loads(committed_report_bytes(root, source, AUDIT_SOURCE, hashes, target["head_sha"]))
     args = {"audited_sha": report.get("head_sha"), "material_sha": target["head_sha"],
@@ -137,4 +137,4 @@ def resolve_reviewed_escape_history(root: Path, source: Path, hashes: dict,
     path = source / PREVIOUS_ESCAPE
     if path.exists() or path.is_symlink():
         raise ValueError("previous reviewed escape snapshot is present but not declared")
-    return prove_first_audit_escape(root, **args)
+    return prove_first_audit_escape(root, trusted_base_sha=trusted_base_sha, **args)

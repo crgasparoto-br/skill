@@ -281,6 +281,22 @@
                   },
                   "evidence_sha256": {
                     "$ref": "#/$defs/sha256"
+                  },
+                  "identity_binding": {
+                    "type": "object",
+                    "required": ["kind", "role", "variable", "immutable_inputs"],
+                    "properties": {
+                      "kind": {"const": "environment-assignment"},
+                      "role": {"const": "checkout-head"},
+                      "variable": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*_HEAD_SHA$"},
+                      "immutable_inputs": {
+                        "type": "object",
+                        "minProperties": 1,
+                        "maxProperties": 128,
+                        "additionalProperties": {"$ref": "#/$defs/sha256"}
+                      }
+                    },
+                    "additionalProperties": false
                   }
                 },
                 "additionalProperties": true

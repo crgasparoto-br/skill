@@ -354,6 +354,7 @@ def main() -> int:
             escape_cmd.extend([
                 "--require-previous", "--first-escape-audited-sha", str(bootstrap.get("reference_sha")),
                 "--first-escape-repository", str(args.material_parent_repository),
+                "--base-sha", args.base_sha,
                 "--first-escape-audit-result", str(artifact_path("audit_source_result")),
                 "--target-repository", args.repository,
                 "--target-issue-number", str(expected_issue_number),
@@ -408,6 +409,7 @@ def main() -> int:
             readiness.extend([
                 "--first-escape-audited-sha", str(bootstrap.get("reference_sha")),
                 "--first-escape-repository", str(args.material_parent_repository),
+                "--base-sha", args.base_sha,
                 "--first-escape-audit-result", str(artifact_path("audit_source_result")),
                 *rejection_cli_args(cert, artifacts_dir),
             ])

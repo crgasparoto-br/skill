@@ -455,6 +455,7 @@ def produce(root: Path, out: Path, event: Path, base_ref: str, *,
         root, source, hashes, target,
         derived_rejection=staged_view if staged_view.is_file() else None,
         trusted_auditors=staged_registry if staged_registry.is_file() else None,
+        trusted_base_sha=base,
     ) if manifest["audit_history"] == "previous-rejection" else None)
     if history and history["status"] == "absent-proved-on-target":
         if (audit / PREVIOUS_ESCAPE).exists() or (audit / PREVIOUS_ESCAPE).is_symlink():

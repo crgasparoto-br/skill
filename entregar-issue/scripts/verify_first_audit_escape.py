@@ -5,6 +5,7 @@ trusted connector checkout. A JSON absence claim is not a substitute for Git.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -17,6 +18,8 @@ from audit_artifact_io import load_json_artifact, read_logical_bytes
 from git_tree_snapshot import git_run, material_parent_blob
 
 ROOT_LEDGER = ".audit/entregar-issue/audit-escape-closure.json"
+ROOT_CERTIFICATE = ".audit/entregar-issue/handoff-ready.json"
+ROOT_SPECIFICATION = ".audit/entregar-issue/specification-snapshot.json"
 
 def diagnose_audit_source(
     report: dict,
@@ -70,8 +73,9 @@ def diagnose_audit_source(
 
 
 def verified_git_ledger(repository: Path, source_sha: str, raw: bytes,
-                        ledger_path: str = ROOT_LEDGER) -> tuple[bytes, dict]:
+                        ledger_path: str = ROOT_LEDGER, *, trusted_base_sha: str | None = None) -> tuple[bytes, dict]:
     """Read canonical logical bytes from authenticated Git, including every shard."""
+    physical = raw
     try:
         data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
@@ -94,6 +98,10 @@ def verified_git_ledger(repository: Path, source_sha: str, raw: bytes,
                     output.write_bytes(blob)
                 raw, _ = read_logical_bytes(target)
                 data = json.loads(raw.decode("utf-8"))
+        if isinstance(data, dict) and "subject" not in data and trusted_base_sha and ledger_path == ROOT_LEDGER:
+            # A historical subject is a derived read-only view; never rewrite the legacy bytes.
+            subject = legacy_global_subject(repository, source_sha, physical, raw, _historical_object(raw), trusted_base_sha)
+            data = {**data, "subject": subject}
         if not isinstance(data, dict) or not isinstance(data.get("subject"), dict):
             raise ValueError("previous global ledger lacks subject")
         subject = data["subject"]
@@ -111,8 +119,127 @@ def verified_git_ledger(repository: Path, source_sha: str, raw: bytes,
         raise ValueError("previous global ledger cannot be validated") from exc
 
 
-def verified_global_subject(repository: Path, source_sha: str, raw: bytes) -> dict:
-    return verified_git_ledger(repository, source_sha, raw)[1]["subject"]
+def _unique_object(pairs: list[tuple]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate historical JSON field")
+        result[key] = value
+    return result
+
+
+def _historical_object(raw: bytes) -> dict:
+    value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+    if not isinstance(value, dict):
+        raise ValueError("historical evidence is not an object")
+    return value
+
+
+def _exact_descriptor(descriptor: dict, name: str, physical: bytes, logical: bytes) -> bool:
+    return (isinstance(descriptor, dict) and descriptor.get("name") == name
+            and descriptor.get("sha256") == hashlib.sha256(physical).hexdigest()
+            and descriptor.get("logical_sha256") == hashlib.sha256(logical).hexdigest()
+            and descriptor.get("logical_size") == len(logical))
+
+
+def _verified_historical_child(repo: Path, commit: str, cert: dict, old: dict) -> str:
+    identity = cert.get("identity") or {}
+    material = identity.get("material_head_sha")
+    if (cert.get("schema_version") != 2 or cert.get("status") != "ready"
+            or cert.get("phase") not in (None, "final") or cert.get("release_authority") is False
+            or not isinstance(material, str) or not re.fullmatch(r"[0-9a-f]{40}", material)
+            or identity.get("head_sha") != material or old.get("head_sha") != material
+            or (cert.get("scope") or {}).get("material_head_sha") != material
+            or git_run(repo, "rev-list", "--parents", "-n", "1", commit).decode().split() != [commit, material]):
+        raise ValueError("historical ledger certificate is not bound to its material result child")
+    policy = cert.get("certificate_commit_policy") or {}
+    allowed = policy.get("allowed_paths")
+    changed = set(git_run(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z",
+                          material, commit).decode().rstrip("\0").split("\0"))
+    if (policy.get("mode") != "result-only-child" or not isinstance(allowed, list)
+            or any(not isinstance(path, str) or not path.startswith(".audit/entregar-issue/") for path in allowed)
+            or not {ROOT_CERTIFICATE, ROOT_LEDGER} <= changed or not changed <= set(allowed)):
+        raise ValueError("historical ledger certificate is not an exact result-only publication")
+    return material
+
+
+def _candidate_historical_subject(repo: Path, commit: str, cert: dict, physical: bytes,
+                                  logical: bytes, old: dict) -> dict | None:
+    """Only an exact historical result child in the trusted base can establish a legacy identity."""
+    artifact = (cert.get("artifacts") or {}).get("audit_escape_closure")
+    if not isinstance(artifact, dict) or artifact.get("logical_sha256") != hashlib.sha256(logical).hexdigest():
+        return None
+    if not _exact_descriptor(artifact, Path(ROOT_LEDGER).name, physical, logical):
+        raise ValueError("historical ledger certificate descriptor mismatch")
+    if material_parent_blob(repo, commit, ROOT_LEDGER) != physical:
+        raise ValueError("historical certificate ledger bytes differ")
+    material = _verified_historical_child(repo, commit, cert, old)
+    subject = cert.get("subject") or {}
+    specification = material_parent_blob(repo, commit, ROOT_SPECIFICATION)
+    if specification is None or not _exact_descriptor(
+            (cert.get("artifacts") or {}).get("specification_snapshot"),
+            Path(ROOT_SPECIFICATION).name, specification, specification):
+        raise ValueError("historical ledger specification descriptor mismatch")
+    spec = _historical_object(specification)
+    if (spec.get("repository") != subject.get("repository") or spec.get("issue") != subject.get("issue_number")
+            or subject.get("work_item_kind") != "issue" or subject.get("work_item_number") != subject.get("issue_number")
+            or subject.get("pull_request") != subject.get("pull_request_number")):
+        raise ValueError("historical ledger certificate and specification subject disagree")
+    # Sharded legacy provenance is not supported until all physical descriptors can be independently bound.
+    if physical != logical:
+        raise ValueError("legacy sharded ledger requires complete historical shard provenance")
+    return {key: subject.get(key) for key in ("repository", "issue_number", "pull_request_number")} | {
+        "material_head_sha": material, "legacy_provenance": {
+            "publication_sha": commit, "ledger_sha256": hashlib.sha256(logical).hexdigest(),
+            "specification_sha256": hashlib.sha256(specification).hexdigest(),
+        }}
+
+
+def legacy_global_subject(repo: Path, source_sha: str, physical: bytes, logical: bytes,
+                          old: dict, trusted_base_sha: str) -> dict:
+    """Recover only from a previously published exact certificate on the independently supplied base."""
+    if (not re.fullmatch(r"[0-9a-f]{40}", trusted_base_sha)
+            or git_run(repo, "rev-parse", "--is-shallow-repository").strip() != b"false"):
+        raise ValueError("legacy ledger subject requires complete Git history and trusted base")
+    entries = old.get("escapes")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("legacy ledger must preserve actual entries")
+    ids = [entry.get("escape_id") if isinstance(entry, dict) else None for entry in entries]
+    if any(not isinstance(item, str) or not item for item in ids) or len(set(ids)) != len(ids):
+        raise ValueError("legacy ledger contains missing or duplicate escape IDs")
+    git_run(repo, "cat-file", "-e", trusted_base_sha + "^{commit}")
+    if material_parent_blob(repo, source_sha, ROOT_LEDGER) != physical:
+        raise ValueError("legacy ledger differs from historical Git blob")
+    # The trusted base, not the rejected/corrected candidate or its report, selects evidence.
+    commits = git_run(repo, "log", "--full-history", "--format=%H", trusted_base_sha,
+                      "--", ROOT_CERTIFICATE).decode("ascii").splitlines()
+    if len(commits) > 2000:
+        raise ValueError("legacy ledger certificate history exceeds proof budget")
+    found = []
+    for commit in commits:
+        raw = material_parent_blob(repo, commit, ROOT_CERTIFICATE)
+        if raw is None:
+            continue
+        cert = _historical_object(raw)
+        # A merge may carry a previously published certificate unchanged. Only the
+        # original publication (certificate changed vs its sole parent) is evidence.
+        parents = git_run(repo, "rev-list", "--parents", "-n", "1", commit).decode().split()[1:]
+        if any(material_parent_blob(repo, parent, ROOT_CERTIFICATE) == raw for parent in parents):
+            continue
+        subject = _candidate_historical_subject(repo, commit, cert, physical, logical, old)
+        if subject is not None:
+            subject["legacy_provenance"]["certificate_sha256"] = hashlib.sha256(raw).hexdigest()
+            subject["legacy_provenance"]["trusted_base_sha"] = trusted_base_sha
+            found.append(subject)
+    if not found:
+        raise ValueError("previous global ledger lacks subject and exact trusted historical publication")
+    if len(found) != 1:
+        raise ValueError("legacy ledger historical publication is ambiguous")
+    return found[0]
+
+
+def verified_global_subject(repository: Path, source_sha: str, raw: bytes, *, trusted_base_sha: str | None = None) -> dict:
+    return verified_git_ledger(repository, source_sha, raw, trusted_base_sha=trusted_base_sha)[1]["subject"]
 
 
 def ledger_history(repository: Path, material_sha: str, path: str):
@@ -132,18 +259,26 @@ def ledger_history(repository: Path, material_sha: str, path: str):
 
 def ensure_no_historical_ledger(
     repository: Path, material_sha: str, issue_path: str,
-    repository_name: str, issue_number: int,
-) -> None:
+    repository_name: str, issue_number: int, *, trusted_base_sha: str | None = None,
+    pull_request_number: int | None = None,
+) -> list[dict]:
     """Reject ledger creation/deletion anywhere in the reachable target history."""
+    proofs = []
     for path in (issue_path, ROOT_LEDGER):
         for commit_sha, raw in ledger_history(repository, material_sha, path):
             if path == issue_path:
                 raise ValueError("historical same-target audit escape exists; snapshot required")
-            subject = verified_global_subject(repository, commit_sha, raw)
+            subject = verified_global_subject(repository, commit_sha, raw, trusted_base_sha=trusted_base_sha)
             if subject.get("repository") != repository_name:
                 raise ValueError("historical ledger repository differs from trusted target")
             if subject.get("issue_number") == issue_number:
                 raise ValueError("historical same-target global ledger exists; snapshot required")
+            if subject.get("legacy_provenance"):
+                if subject.get("pull_request_number") == pull_request_number:
+                    raise ValueError("historical legacy ledger PR conflicts with claimed issue")
+                if subject not in proofs:
+                    proofs.append(subject)
+    return proofs
 
 
 def load_derived_rejection(path: str | None) -> dict | None:
@@ -283,7 +418,7 @@ def prove_first_audit_escape(
     repository: Path, *, audited_sha: str, material_sha: str,
     repository_name: str, issue_number: int, pull_request_number: int | None,
     audit_result: Path, derived_rejection: dict | None = None,
-    trusted_auditors: dict | None = None,
+    trusted_auditors: dict | None = None, trusted_base_sha: str | None = None,
 ) -> dict:
     """Reject unknown provenance, malformed foreign history, or erased same-target history."""
     record = verify_rejection_anchor(
@@ -292,10 +427,19 @@ def prove_first_audit_escape(
         pull_request_number=pull_request_number, audit_result=audit_result,
         derived_rejection=derived_rejection, trusted_auditors=trusted_auditors,
     )
+    if trusted_base_sha:
+        if not re.fullmatch(r"[0-9a-f]{40}", trusted_base_sha):
+            raise ValueError("legacy ledger trusted base must be an exact SHA")
+        try:
+            git_run(repository, "merge-base", "--is-ancestor", trusted_base_sha, audited_sha)
+        except subprocess.CalledProcessError:
+            # The explicit-subject route remains unchanged; legacy recovery is unavailable.
+            trusted_base_sha = None
     # The names are derived from the canonical subject, never from caller input.
     issue_path = f".audit/entregar-issue/issue-{issue_number}/audit-escape-closure.json"
     absent: set[str] = set()
     foreign: set[str] = set()
+    legacy_proofs: list[dict] = []
     for source_sha in (audited_sha, material_sha):
         for path in (issue_path, ROOT_LEDGER):
             raw = material_parent_blob(repository, source_sha, path)
@@ -304,15 +448,23 @@ def prove_first_audit_escape(
                 continue
             if path == issue_path:
                 raise ValueError("prior same-target issue-scoped audit escape exists; snapshot required")
-            subject = verified_global_subject(repository, source_sha, raw)
+            subject = verified_global_subject(repository, source_sha, raw, trusted_base_sha=trusted_base_sha)
+            if subject.get("pull_request_number") == pull_request_number and subject.get("issue_number") != issue_number:
+                raise ValueError("previous global ledger PR conflicts with claimed issue")
             if subject.get("repository") != repository_name:
                 raise ValueError("previous global ledger repository differs from claimed repository")
             if subject.get("issue_number") == issue_number:
                 raise ValueError("previous same-target global ledger exists; snapshot required")
             foreign.add(path)
+            if subject.get("legacy_provenance") and subject not in legacy_proofs:
+                legacy_proofs.append(subject)
 
     # A prior ledger cannot be hidden by deleting it before either endpoint.
-    ensure_no_historical_ledger(repository, material_sha, issue_path, repository_name, issue_number)
+    historical = ensure_no_historical_ledger(repository, material_sha, issue_path, repository_name, issue_number,
+                                              trusted_base_sha=trusted_base_sha, pull_request_number=pull_request_number)
+    for subject in historical:
+        if subject not in legacy_proofs:
+            legacy_proofs.append(subject)
 
     receipt = {
         "status": "absent-proved-on-target",
@@ -324,6 +476,8 @@ def prove_first_audit_escape(
         "absent_paths": sorted(absent),
         "foreign_target_paths": sorted(foreign),
     }
+    if legacy_proofs:
+        receipt["legacy_foreign_proofs"] = sorted(legacy_proofs, key=lambda evidence: evidence["legacy_provenance"]["publication_sha"])
     if derived_rejection is not None:
         receipt["rejection"] = rejection_receipt(record)
     return receipt

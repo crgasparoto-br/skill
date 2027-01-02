@@ -1,5 +1,22 @@
 # Generalizacao de aprendizado operacional
 
+## Quando ler este arquivo
+
+Ler ao classificar uma rejeicao, fechar learning event ou provar replay deterministico.
+
+## Índice
+
+- [Objetivo](#objetivo)
+- [Separacao obrigatoria](#separacao-obrigatoria)
+- [Learning event em toda rejeicao](#learning-event-em-toda-rejeicao)
+- [Continuidade da mesma rejeicao](#continuidade-da-mesma-rejeicao)
+- [Promocao de aprendizado sistemico](#promocao-de-aprendizado-sistemico)
+- [Genericidade obrigatoria](#genericidade-obrigatoria)
+- [Fechamento](#fechamento)
+- [Procedimento por fase](#procedimento-por-fase)
+- [Gatilhos e invariantes do control plane](#gatilhos-e-invariantes-do-control-plane)
+- [Replay deterministico vinculado ao checkout](#replay-deterministico-vinculado-ao-checkout)
+
 ## Objetivo
 
 Transformar uma rejeicao concreta em defesa reutilizavel sem acoplar a Skill a repositorio, produto, issue, PR, branch, SHA, framework ou caminho especifico.
@@ -79,3 +96,28 @@ O validador aplica cinco regras bloqueantes sobre asset permanente: teste numera
 **Remediacao**
 
 8. Se uma auditoria independente encontrou finding bloqueante em candidato antes aprovado internamente, classificar primeiro `targeted-remediation|systemic-remediation`. Para targeted, fechar exatamente o caso literal e superficies diretamente impactadas; para systemic, fechar a **classe do escape** com casos irmaos, teste preventivo, controle adversarial reutilizavel e fortalecimento de prevencao + deteccao. Nao promover um defeito local a sistemico apenas porque houve audit escape.
+
+
+## Replay deterministico vinculado ao checkout
+
+Para um gate cujo comando literal vincula o HEAD rejeitado ao checkout, existe
+uma unica variante estrita: `subject-bound-command-replay`. O parecer adverso
+original precisa declarar `failed_gate.identity_binding` com
+`kind=environment-assignment`, `role=checkout-head`, a variavel
+`*_HEAD_SHA` e um mapa nao vazio `immutable_inputs` (paths Git de oraculos,
+fixtures ou contrato imutavel e seus SHA-256). O comando original e seus bytes
+de log adverso permanecem intocados. O executor reexecuta o mesmo comando,
+substituindo exclusivamente o unico valor SHA da atribuicao inicial declarada;
+nao ha suporte a shell composto, escapes, argumentos alternativos ou
+substituicao global de SHA. O validador exige historia Git completa, base
+autenticada, ancestralidade rejeitado→material, e os mesmos blobs dos inputs.
+
+Registrar `execution_receipt` em `revalidation` com os SHA-256 dos comandos
+original e reexecutado, digest do parecer, rejection/finding, repositorio,
+issue/PR, base, HEAD auditado e executado, mapa de inputs, exit 0 e log bruto
+com digest calculado, incluindo cabecalho factual CHECKOUT_HEAD_SHA e COMMAND_SHA256
+seguido da saida capturada. Um log stale, de outro alvo ou alterado nao fecha o gate.
+O recibo e evidencia material estruturada, nao assinatura nem aprovacao; a
+auditoria independente reexecuta o gate e verifica o papel da variavel e dos
+oraculos. A Skill nao executa um comando externo arbitrario ao validar JSON.
+Sem declaracao do auditor ou sem Git/input verificavel, manter bloqueio.

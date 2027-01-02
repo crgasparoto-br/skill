@@ -317,6 +317,8 @@ def main() -> int:
                 "--ledger", str(files["audit_remediation"]),
                 "--audit-result", str(files["audit_source_result"]),
                 "--head-sha", args.head_sha, *preparation_args,
+                *(["--repository", args.source_repository_root, "--base-sha", args.base_sha]
+                  if args.source_repository_root and not preparation_args else []),
             ])
             handoff_args.extend([
                 "--previous-independent-rejection",
@@ -330,6 +332,7 @@ def main() -> int:
                     "--first-escape-audited-sha", args.first_escape_audited_sha,
                     "--first-escape-repository", str(Path(args.source_repository_root).resolve()),
                     "--first-escape-audit-result", str(files["audit_source_result"]),
+                    "--base-sha", args.base_sha,
                     *argument_flags(args.derived_rejection, args.trusted_auditors),
                 ])
         if systemic_reaudit:

@@ -268,6 +268,7 @@ def main() -> int:
                 audit_result=args.first_escape_audit_result,
                 derived_rejection=load_derived_rejection(str(args.derived_rejection) if args.derived_rejection else None),
                 trusted_auditors=load_trusted_auditors(str(args.trusted_auditors) if args.trusted_auditors else None),
+                trusted_base_sha=args.base_sha,
             )
         except Exception as exc:
             errors.append(f"first-escape Git absence proof failed: {exc}")
@@ -299,6 +300,8 @@ def main() -> int:
                         "--first-escape-repository", str(args.first_escape_repository),
                         "--first-escape-audit-result", str(args.first_escape_audit_result),
                     ])
+                    if args.base_sha and not phase_arguments:
+                        escape_args.extend(["--base-sha", args.base_sha])
                     if args.derived_rejection:
                         escape_args.extend(["--derived-rejection", str(args.derived_rejection)])
                     if args.trusted_auditors:

@@ -424,3 +424,137 @@ def test_anchor_reports_target_mismatch_frontier_for_divergent_identity(tmp_path
     case["source"].write_text(json.dumps(report), encoding="utf-8")
     with pytest.raises(ValueError, match=r"audit-source values do not match the expected target or rejection; frontier=target-mismatch"):
         proof(case)
+
+
+def legacy_publication(tmp_path: Path, *, issue=40, pr=80, repo_name=REPO,
+                       corruption=None, candidate_only=False):
+    """Synthetic historical result child, independently anchored in a pre-candidate base."""
+    import hashlib
+
+    case = fixture_repo(tmp_path)
+    repo = case["repo"]
+    start = case["material"]
+    root = repo / ".audit/entregar-issue"
+    old = {"schema_version": 1, "contract_version": "2026-08-20.3",
+           "head_sha": start, "escapes": [{"escape_id": "LEGACY-001"}]}
+    old_raw = json.dumps(old).encode()
+    spec = {"schema_version": 1, "repository": repo_name, "issue": issue}
+    spec_raw = json.dumps(spec).encode()
+
+    def desc(name, data):
+        h = hashlib.sha256(data).hexdigest()
+        return {"name": name, "sha256": h, "logical_sha256": h, "logical_size": len(data)}
+
+    root.mkdir(parents=True, exist_ok=True)
+    ledger, cert, snapshot = (root / name for name in ("audit-escape-closure.json", "handoff-ready.json",
+                                                        "specification-snapshot.json"))
+    ledger.write_bytes(old_raw)
+    snapshot.write_bytes(spec_raw)
+    value = {"schema_version": 2, "status": "ready",
+             "identity": {"head_sha": start, "material_head_sha": start},
+             "subject": {"repository": repo_name, "issue_number": issue, "pull_request_number": pr,
+                         "work_item_kind": "issue", "work_item_number": issue, "pull_request": pr},
+             "scope": {"material_head_sha": start},
+             "certificate_commit_policy": {"mode": "result-only-child",
+                 "allowed_paths": [str(path.relative_to(repo)) for path in (ledger, cert, snapshot)]},
+             "artifacts": {"audit_escape_closure": desc(ledger.name, old_raw),
+                           "specification_snapshot": desc(snapshot.name, spec_raw)}}
+    if corruption == "descriptor":
+        value["artifacts"]["audit_escape_closure"]["sha256"] = "0" * 64
+    elif corruption == "spec":
+        value["subject"]["issue_number"] = issue + 1
+    elif corruption == "material":
+        value["identity"]["material_head_sha"] = "1" * 40
+    elif corruption == "unpublished":
+        value["status"] = "prepared"
+    elif corruption == "bytes":
+        ledger.write_bytes(old_raw + b"\n")
+    elif corruption == "non-result":
+        (repo / "source.txt").write_text("material change")
+    cert.write_text(json.dumps(value))
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "historical result publication")
+    historical = git(repo, "rev-parse", "HEAD")
+    case["audited"] = commit(repo, "new-target-audited")
+    case["material"] = commit(repo, "new-target-fixed")
+    source = json.loads(case["source"].read_text())
+    source["identity"]["head_sha"] = source["head_sha"] = case["audited"]
+    case["source"].write_text(json.dumps(source))
+    case["base"] = start if candidate_only else historical
+    case["legacy_raw"] = ledger.read_bytes()
+    case["ledger"] = ledger
+    return case
+
+
+def test_legacy_foreign_ledger_proved_on_trusted_base_without_changing_bytes(tmp_path):
+    case = legacy_publication(tmp_path)
+    receipt = proof(case, trusted_base_sha=case["base"])
+    assert receipt["foreign_target_paths"] == [".audit/entregar-issue/audit-escape-closure.json"]
+    assert case["ledger"].read_bytes() == case["legacy_raw"]
+    assert "subject" not in json.loads(case["legacy_raw"])
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"issue": 42}, {"pr": 99}, {"repo_name": "foreign/repo"},
+    {"corruption": "descriptor"}, {"corruption": "spec"}, {"corruption": "material"},
+    {"corruption": "unpublished"}, {"corruption": "bytes"}, {"corruption": "non-result"},
+    {"candidate_only": True},
+])
+def test_legacy_origin_missing_conflicting_or_candidate_only_blocks(tmp_path, kwargs):
+    case = legacy_publication(tmp_path, **kwargs)
+    with pytest.raises((ValueError, subprocess.CalledProcessError)):
+        proof(case, trusted_base_sha=case["base"])
+
+
+def test_legacy_ledger_without_independent_trusted_base_remains_blocked(tmp_path):
+    case = legacy_publication(tmp_path)
+    with pytest.raises(ValueError, match="lacks subject"):
+        proof(case)
+
+
+def test_legacy_history_shallow_never_establishes_absence(tmp_path):
+    case = legacy_publication(tmp_path)
+    (case["repo"] / ".git/shallow").write_text(case["base"] + "\n")
+    with pytest.raises(ValueError, match="complete Git history"):
+        proof(case, trusted_base_sha=case["base"])
+
+
+def test_legacy_same_target_deleted_still_blocks(tmp_path):
+    case = legacy_publication(tmp_path, issue=42)
+    case["ledger"].unlink()
+    case["material"] = commit(case["repo"], "erased ledger")
+    with pytest.raises(ValueError, match="snapshot required"):
+        proof(case, trusted_base_sha=case["base"])
+
+
+def test_legacy_conflicting_historical_publications_are_ambiguous(tmp_path):
+    import hashlib
+
+    case = legacy_publication(tmp_path)
+    repo, root = case["repo"], case["ledger"].parent
+    first = case["base"]
+    first_certificate = json.loads((root / "handoff-ready.json").read_bytes())
+    old_raw = case["legacy_raw"]
+    parent = first_certificate["identity"]["material_head_sha"]
+    git(repo, "checkout", "-qb", "alternate-history", parent)
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "audit-escape-closure.json").write_bytes(old_raw)
+    spec = json.dumps({"schema_version": 1, "repository": REPO, "issue": 41}).encode()
+    (root / "specification-snapshot.json").write_bytes(spec)
+    first_certificate["subject"].update(issue_number=41, work_item_number=41, pull_request=81, pull_request_number=81)
+    digest = hashlib.sha256(spec).hexdigest()
+    first_certificate["artifacts"]["specification_snapshot"].update(sha256=digest, logical_sha256=digest, logical_size=len(spec))
+    (root / "handoff-ready.json").write_text(json.dumps(first_certificate))
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "conflicting result publication")
+    alternate = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "--detach", first)
+    git(repo, "merge", "-s", "ours", "--no-ff", "-m", "both historical publications", alternate)
+    case["base"] = git(repo, "rev-parse", "HEAD")
+    case["audited"] = commit(repo, "new rejected")
+    case["material"] = commit(repo, "new corrected")
+    source = json.loads(case["source"].read_text())
+    source["head_sha"] = source["identity"]["head_sha"] = case["audited"]
+    case["source"].write_text(json.dumps(source))
+    with pytest.raises(ValueError, match="ambiguous"):
+        proof(case, trusted_base_sha=case["base"])

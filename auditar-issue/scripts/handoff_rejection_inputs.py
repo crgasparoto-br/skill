@@ -90,7 +90,7 @@ def prove_first_escape(args: argparse.Namespace, *, issue_number: int | None,
         repository_name=args.repository, issue_number=issue_number,
         pull_request_number=pull_request_number,
         audit_result=Path(args.audit_source_result) if args.audit_source_result else None,
-        derived_rejection=view, trusted_auditors=registry,
+        derived_rejection=view, trusted_auditors=registry, trusted_base_sha=args.base_sha,
     )
 
 

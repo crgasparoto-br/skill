@@ -459,12 +459,25 @@ def main() -> int:
                 material_sha=material_head, repository_name=subject.get("repository"),
                 issue_number=subject.get("issue_number"),
                 pull_request_number=subject.get("pull_request_number"), audit_result=report,
-                derived_rejection=view, trusted_auditors=registry,
+                derived_rejection=view, trusted_auditors=registry, trusted_base_sha=args.base_sha,
             )
             if bootstrap != actual:
                 raise ValueError("first-escape proof differs from exact audited Git facts")
         except Exception as exc:
             errors.append(f"certificate first-escape bootstrap: {exc}")
+
+    if not errors and cert.get("previous_independent_rejection"):
+        try:
+            from validate_audit_remediation import requires_subject_bound_validation, validate_ledger
+            source_path = artifact_paths["audit_source_result"]
+            source_report = load_json_artifact(source_path, require_object=True)
+            remediation = load_json_artifact(artifact_paths["audit_remediation"], require_object=True)
+            if requires_subject_bound_validation(source_report, remediation, material_head):
+                errors.extend(validate_ledger(remediation, source_report, hashlib.sha256(source_path.read_bytes()).hexdigest(),
+                                             material_head, repository=Path(args.source_repository_root) if args.source_repository_root else None,
+                                             base_sha=args.base_sha))
+        except Exception as exc:
+            errors.append(f"certificate subject-bound replay: {exc}")
 
     if not errors and (cert.get("previous_independent_rejection") or "postcondition_proof" in cert):
         try:

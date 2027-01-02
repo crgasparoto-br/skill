@@ -7,7 +7,15 @@ Evitar gastar uma auditoria independente ampla apenas para descobrir que a remed
 
 ## Fast path: finding anterior ainda aberto
 
-Antes de qualquer preflight pesado, verificar se a tentativa corrente realmente fechou o finding anterior. Quando o finding anterior for uma falha de gate deterministico, comparar `audit-remediation.json` com `failed_gate.command` do resultado anterior e exigir `closure_kind=deterministic-gate-replay`, o mesmo comando, `subject_sha` do novo material head, `exit_code=0` e evidencia hasheada.
+Antes de qualquer preflight pesado, verificar se a tentativa corrente realmente fechou o finding anterior. Quando o finding anterior for uma falha de gate deterministico, comparar `audit-remediation.json` com `failed_gate.command` do resultado anterior e exigir `closure_kind=deterministic-gate-replay`, o mesmo comando, `subject_sha` do novo material head, `exit_code=0` e evidencia hasheada. O unico desvio literal reconhecido
+e `subject-bound-command-replay`, quando o parecer adverso declara
+explicitamente a atribuicao ambiental de identidade de checkout e os inputs
+imutaveis; o validador canonico compara comandos brutos, Git/base, blobs e
+recibo de execucao. Reexecutar efetivamente o mesmo gate com o novo SHA e
+verificar oraculos e fixtures no contexto auditor, sem promover recibo ou
+envelope sem assinatura a prova de independencia. Ver
+[fluxo de implementacao](../../entregar-issue/references/learning-generalization.md#replay-deterministico-vinculado-ao-checkout).
+
 
 Se essa prova estiver ausente, divergente ou o mesmo gate oficial continuar vermelho, encerrar em `blocker-bounded` como `remediation-incomplete`/`same-finding-still-open` sem consumir matriz de ataques, saturacao, browser ou suites caras nao relacionadas. Reutilizar o `rejection_id` e o finding ID anteriores; uma continuacao do mesmo finding nao cria uma nova rejeicao nem um novo evento de aprendizado. Gerar novo `rejection_id` somente quando houver finding materialmente novo ou quando a causa/fingerprint anterior tiver sido realmente fechada antes do novo finding.
 
