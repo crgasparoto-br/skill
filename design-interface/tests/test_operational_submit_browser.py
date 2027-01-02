@@ -18,6 +18,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -201,11 +202,52 @@ def launch_flags(home: Path) -> list[str]:
             f"--user-data-dir={home / 'profile'}"]
 
 
+def singleton_path_fits(home: Path) -> bool:
+    # Worst of Chromium's branded/unbranded temp-name templates plus the
+    # actual singleton filename, including separator bytes. Linux needs NUL.
+    suffix = b"/org.chromium.Chromium.XXXXXX/SingletonSocket"
+    return len(os.fsencode(home)) + len(suffix) < 108
+
+
+def private_browser_home(home: Path) -> None:
+    home.mkdir(mode=0o700)
+    info = home.stat()
+    assert not home.is_symlink() and info.st_uid == os.geteuid() and info.st_mode & 0o777 == 0o700
+    assert singleton_path_fits(home), "Browser temporary path too long"
+
+
+def direct_launch_receipt(returncode: int | None, sentinel_present: bool, timed_out: bool,
+                          stderr_sample: bytes, truncated: bool) -> dict[str, Any]:
+    # Observation categories only. No raw stderr, paths, URL, environment,
+    # arbitrary exception strings or output is included in the receipt.
+    sample = stderr_sample.lower()
+    patterns = {
+        "SOCKET_PATH_TOO_LONG": (b"socket path too long",),
+        "SANDBOX_UNAVAILABLE": (b"no usable sandbox", b"setuid sandbox helper binary was found"),
+        "NAMESPACE_PERMISSION": (b"failed to move to new namespace",),
+        "LOADER_DEPENDENCY": (b"error while loading shared libraries",),
+        "PERMISSION_DENIED": (b"permission denied", b"operation not permitted"),
+        "PROFILE_SINGLETON": (b"failed to create a processsingleton", b"singleton lock held",
+                              b"failed to create socket directory"),
+    }
+    found = [category for category, needles in patterns.items() if any(needle in sample for needle in needles)]
+    if not found:
+        found = ["UNCLASSIFIED" if sample else "NO_STDERR_OBSERVED"]
+    return {
+        "exit_code": returncode if returncode is not None and returncode >= 0 else None,
+        "signal": -returncode if returncode is not None and returncode < 0 else None,
+        "sentinel_present": sentinel_present,
+        "timed_out": timed_out,
+        "stderr_categories": found,
+        "stderr_sample_truncated": truncated,
+    }
+
+
 def browser_preflight(tmp_path: Path, binaries: tuple[str, str], record: dict[str, Any]) -> None:
     if os.geteuid() == 0:
         raise BrowserProtocolError("PREFLIGHT: root browser refused")
     home = tmp_path / "preflight"
-    home.mkdir(mode=0o700)
+    private_browser_home(home)
     env = clean_environment(home)
     versions = []
     for executable in binaries:
@@ -223,19 +265,42 @@ def browser_preflight(tmp_path: Path, binaries: tuple[str, str], record: dict[st
     if versions[0].split(".")[:3] != versions[1].split(".")[:3]:
         raise BrowserProtocolError("PREFLIGHT: browser/driver build differs")
     sentinel = "AC4_SYNTHETIC_BROWSER_PREFLIGHT"
-    process = subprocess.Popen(
-        [binaries[0], *launch_flags(home), "--dump-dom", f"data:text/html,<p>{sentinel}</p>"],
-        cwd=home, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
-    )
-    try:
+    # Chrome 159's Unix-domain singleton socket must fit sun_path[108].
+    # Keep a private short TMPDIR; never change sandbox or host policy.
+    record["direct_tmpdir_bytes"] = len(os.fsencode(home))
+    with tempfile.TemporaryFile(mode="w+b", dir=home) as stderr:
         try:
-            output, _ = process.communicate(timeout=20)
-        except subprocess.TimeoutExpired:
-            raise BrowserProtocolError("PREFLIGHT: direct launch timeout") from None
-        if process.returncode != 0 or f"<p>{sentinel}</p>".encode() not in output:
-            raise BrowserProtocolError("PREFLIGHT: direct launch failed")
-    finally:
-        cleanup_driver(process)
+            process = subprocess.Popen(
+                [binaries[0], *launch_flags(home), "--dump-dom", f"data:text/html,<p>{sentinel}</p>"],
+                cwd=home, env=env, stdout=subprocess.PIPE, stderr=stderr, start_new_session=True,
+            )
+        except OSError:
+            record["direct_launch"] = "LAUNCHER_OS_ERROR"
+            raise BrowserProtocolError("PREFLIGHT: direct launcher unavailable") from None
+        output = b""
+        timed_out = False
+        try:
+            try:
+                output, _ = process.communicate(timeout=20)
+            except subprocess.TimeoutExpired as exc:
+                timed_out = True
+                output = exc.stdout or b""
+        finally:
+            observed_returncode = process.returncode
+            try:
+                cleanup_driver(process)
+            finally:
+                stderr.seek(0)
+                sample = stderr.read(65537)
+                record["direct_launch_receipt"] = direct_launch_receipt(
+                    observed_returncode, f"<p>{sentinel}</p>".encode() in output,
+                    timed_out, sample[:65536], len(sample) > 65536,
+                )
+        diagnostic = json.dumps(record["direct_launch_receipt"], sort_keys=True, separators=(",", ":"))
+        if timed_out:
+            raise BrowserProtocolError("PREFLIGHT: direct launch timeout; " + diagnostic)
+        if observed_returncode != 0 or not record["direct_launch_receipt"]["sentinel_present"]:
+            raise BrowserProtocolError("PREFLIGHT: direct launch failed; " + diagnostic)
     record["direct_launch"] = "PASS"
 
 
@@ -243,7 +308,7 @@ def browser_preflight(tmp_path: Path, binaries: tuple[str, str], record: dict[st
 def browser(tmp_path: Path, binaries: tuple[str, str]):
     chrome, executable = binaries
     home = tmp_path / "home"
-    home.mkdir(mode=0o700)
+    private_browser_home(home)
     environment = clean_environment(home)
     driver = Driver(local_port())
     # ChromeDriver's default listener accepts local connections only.
@@ -572,7 +637,7 @@ def evidence_summary(record: dict[str, Any]) -> None:
         stream.write("\n```json\n" + json.dumps(record, ensure_ascii=True, allow_nan=False) + "\n```\n")
 
 
-def test_real_component_keyboard_loading_and_reduced_motion(tmp_path: Path) -> None:
+def test_real_component_keyboard_loading_and_reduced_motion() -> None:
     hosted = os.environ.get("GITHUB_ACTIONS") == "true"
     fixture = FIXTURE.read_bytes()
     fingerprint = hashlib.sha256(fixture).hexdigest()
@@ -595,24 +660,32 @@ def test_real_component_keyboard_loading_and_reduced_motion(tmp_path: Path) -> N
         binaries = available_binaries()
         if not binaries:
             raise BrowserProtocolError("PREFLIGHT: Chrome or ChromeDriver unavailable")
-        browser_preflight(tmp_path, binaries, record)
-        with browser(tmp_path, binaries) as (driver, caps):
-            record["result"] = "INCOMPLETE_OR_FAILED"
-            record["browser_version"] = safe_version(caps.get("browserVersion"))
-            record["driver_version"] = safe_version(caps.get("chrome", {}).get("chromedriverVersion"))
-            assert [record["browser_version"], record["driver_version"]] == record["launch_versions"]
-            uri = "data:text/html;base64," + base64.b64encode(fixture).decode("ascii")
-            cases = [("", width, height, reduced) for width, height in ((1440, 900), (1366, 768), (390, 844))
-                     for reduced in (False, True)]
-            cases.extend((variant, 390, 844, variant == "motion") for variant in
-                         ("focus", "contrast", "layout", "motion", "handler", "duplicate", "premature"))
-            for case in cases:
-                result = inspect_case(driver, uri, *case)
-                result["verdict"] = "MISMATCH"
-                record["cases"].append(result)
-                assert_discriminator(result, case[0])
-                result["verdict"] = "NEGATIVE_DETECTED" if case[0] else "PASS"
-            assert len(record["cases"]) == 13
+        # pytest's nested TMPDIR was too long for Chromium's singleton socket.
+        # mkdtemp creates mode 0700; keep both browser profiles under this
+        # distinct short root and remove it after bounded process cleanup.
+        with tempfile.TemporaryDirectory(prefix="skill-ac4-", dir="/tmp") as directory:
+            tmp_path = Path(directory)
+            info = tmp_path.stat()
+            assert not tmp_path.is_symlink() and info.st_uid == os.geteuid() and info.st_mode & 0o777 == 0o700
+            assert len(os.fsencode(tmp_path)) <= 48, "Short private browser root unavailable"
+            browser_preflight(tmp_path, binaries, record)
+            with browser(tmp_path, binaries) as (driver, caps):
+                record["result"] = "INCOMPLETE_OR_FAILED"
+                record["browser_version"] = safe_version(caps.get("browserVersion"))
+                record["driver_version"] = safe_version(caps.get("chrome", {}).get("chromedriverVersion"))
+                assert [record["browser_version"], record["driver_version"]] == record["launch_versions"]
+                uri = "data:text/html;base64," + base64.b64encode(fixture).decode("ascii")
+                cases = [("", width, height, reduced) for width, height in ((1440, 900), (1366, 768), (390, 844))
+                         for reduced in (False, True)]
+                cases.extend((variant, 390, 844, variant == "motion") for variant in
+                             ("focus", "contrast", "layout", "motion", "handler", "duplicate", "premature"))
+                for case in cases:
+                    result = inspect_case(driver, uri, *case)
+                    result["verdict"] = "MISMATCH"
+                    record["cases"].append(result)
+                    assert_discriminator(result, case[0])
+                    result["verdict"] = "NEGATIVE_DETECTED" if case[0] else "PASS"
+                assert len(record["cases"]) == 13
         record["result"] = "PASS_SYNTHETIC"
     except BrowserProtocolError as exc:
         # Capabilities/setup are never mistaken for a failed negative or an affirmative result.
