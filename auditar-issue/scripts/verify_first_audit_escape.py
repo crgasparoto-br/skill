@@ -143,10 +143,12 @@ def _exact_descriptor(descriptor: dict, name: str, physical: bytes, logical: byt
 
 
 def _verified_historical_child(repo: Path, commit: str, cert: dict, old: dict) -> str:
+    from handoff_postcondition import require_final_phase
+
+    require_final_phase(cert)
     identity = cert.get("identity") or {}
     material = identity.get("material_head_sha")
     if (cert.get("schema_version") != 2 or cert.get("status") != "ready"
-            or cert.get("phase") not in (None, "final") or cert.get("release_authority") is False
             or not isinstance(material, str) or not re.fullmatch(r"[0-9a-f]{40}", material)
             or identity.get("head_sha") != material or old.get("head_sha") != material
             or (cert.get("scope") or {}).get("material_head_sha") != material

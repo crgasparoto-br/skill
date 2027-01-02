@@ -467,6 +467,9 @@ def legacy_publication(tmp_path: Path, *, issue=40, pr=80, repo_name=REPO,
         value["identity"]["material_head_sha"] = "1" * 40
     elif corruption == "unpublished":
         value["status"] = "prepared"
+    elif corruption == "prepared-marker":
+        # A status string must not grant final authority to a preparation.
+        value["prepared_artifacts"] = {}
     elif corruption == "bytes":
         ledger.write_bytes(old_raw + b"\n")
     elif corruption == "non-result":
@@ -497,7 +500,7 @@ def test_legacy_foreign_ledger_proved_on_trusted_base_without_changing_bytes(tmp
 @pytest.mark.parametrize("kwargs", [
     {"issue": 42}, {"pr": 99}, {"repo_name": "foreign/repo"},
     {"corruption": "descriptor"}, {"corruption": "spec"}, {"corruption": "material"},
-    {"corruption": "unpublished"}, {"corruption": "bytes"}, {"corruption": "non-result"},
+    {"corruption": "unpublished"}, {"corruption": "prepared-marker"}, {"corruption": "bytes"}, {"corruption": "non-result"},
     {"candidate_only": True},
 ])
 def test_legacy_origin_missing_conflicting_or_candidate_only_blocks(tmp_path, kwargs):
