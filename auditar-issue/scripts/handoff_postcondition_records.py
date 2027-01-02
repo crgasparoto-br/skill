@@ -189,11 +189,11 @@ def pending_escape_errors(closure: dict, plan: dict) -> list[str]:
 
 def validate_preparation_records(
     *, ledger: dict, escape_closure: dict | None, plan: dict, audit_report: dict,
-    audit_report_sha256: str, head_sha: str,
+    audit_report_sha256: str, head_sha: str, repository: Path | None = None, base_sha: str | None = None,
 ) -> None:
     from validate_audit_remediation import validate_ledger
 
-    errors = validate_ledger(ledger, audit_report, audit_report_sha256, head_sha, plan=plan)
+    errors = validate_ledger(ledger, audit_report, audit_report_sha256, head_sha, plan=plan, repository=repository, base_sha=base_sha)
     if escape_closure is not None:
         from validate_audit_escape_lineage import validate_entry
 
@@ -217,7 +217,7 @@ def validated_preparation_plan(
     validate_preparation_records(
         ledger=load_json_artifact(ledger_path, require_object=True), escape_closure=escape_closure,
         plan=plan, audit_report=load_json_artifact(audit_result, require_object=True),
-        audit_report_sha256=hashlib.sha256(audit_result.read_bytes()).hexdigest(), head_sha=head_sha,
+        audit_report_sha256=hashlib.sha256(audit_result.read_bytes()).hexdigest(), head_sha=head_sha, repository=repository, base_sha=base_sha,
     )
     return plan
 
@@ -324,7 +324,7 @@ def finalize_records(
     validate_preparation_records(
         ledger=ledger, escape_closure=escape_closure, plan=plan,
         audit_report=load_json_artifact(audit_result, require_object=True),
-        audit_report_sha256=hashlib.sha256(audit_result.read_bytes()).hexdigest(), head_sha=head_sha,
+        audit_report_sha256=hashlib.sha256(audit_result.read_bytes()).hexdigest(), head_sha=head_sha, repository=repository, base_sha=expected_base,
     )
     prepared, _ = read_object(preparation)
     artifacts = prepared.get("prepared_artifacts") or {}

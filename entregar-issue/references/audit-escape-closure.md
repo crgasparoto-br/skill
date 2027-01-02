@@ -72,6 +72,32 @@ estar no snapshot; um ledger fabricado apos a rejeicao nao e fonte historica.
 Os modos sao mutuamente exclusivos; nenhuma ausencia pode ser inferida de JSON
 fornecido pelo produtor.
 
+#### Ledger global legado sem subject
+
+A ausencia de `subject` nao prova outro alvo. A recuperacao e permitida apenas
+quando o caller fornece o SHA da base PR autenticada, anterior ao commit
+auditado, e o Git completo demonstra uma publicacao historica inequívoca no
+alcance dessa base: filho direto result-only do SHA material registrado no
+ledger, certificado final com digest fisico/logico e tamanho exatos do ledger,
+snapshot da especificacao autenticado no mesmo filho e identidade
+repositorio/issue/PR consistente. Exigir base historica Git existente e
+ancestral do material, merge preview existente com pais ordenados base/material
+e arvore igual ao material, inicio de escopo ancestral, paths/digest do delta
+exatos; tipos de identidade e politica result-only validados. Campo de fase
+presente deve ser final; autoridade presente deve ser boolean true literal,
+nunca inteiro ou null. A falta de objeto historico (inclusive preview) bloqueia,
+mesmo com historia atual completa. O leitor registra SHA de publicacao,
+base/preview historicos, digests e base confiavel em `legacy_foreign_proofs`;
+nao reescreve ledger nem converte certificado historico em parecer independente.
+
+Metadados introduzidos apenas pelo candidato, prova ausente/ambigua, sujeito
+inconsistente, mesma issue/PR, conflitos ou Git incompleto continuam bloqueando.
+A busca percorre a historia da base e do material, inclusive ledgers apagados.
+Ledgers legados particionados sem prova completa de todos os shards continuam
+bloqueados; a rota de subject explicito preexistente nao muda. A base deve vir
+do alvo remoto autenticado, nunca do certificado que se pretende aprovar.
+
+
 ### Rota canonica autenticada e representacao derivada
 
 O envelope legado continua aceito como antes. A rota canonica autenticada usa o

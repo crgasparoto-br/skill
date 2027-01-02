@@ -7,7 +7,25 @@ Evitar gastar uma auditoria independente ampla apenas para descobrir que a remed
 
 ## Fast path: finding anterior ainda aberto
 
-Antes de qualquer preflight pesado, verificar se a tentativa corrente realmente fechou o finding anterior. Quando o finding anterior for uma falha de gate deterministico, comparar `audit-remediation.json` com `failed_gate.command` do resultado anterior e exigir `closure_kind=deterministic-gate-replay`, o mesmo comando, `subject_sha` do novo material head, `exit_code=0` e evidencia hasheada.
+Antes de qualquer preflight pesado, verificar se a tentativa corrente realmente fechou o finding anterior. Quando o finding anterior for uma falha de gate deterministico, comparar `audit-remediation.json` com `failed_gate.command` do resultado anterior e exigir `closure_kind=deterministic-gate-replay`, o mesmo comando, `subject_sha` do novo material head, `exit_code=0` e evidencia hasheada. O formato
+`subject-bound-command-replay` permite apenas diagnosticar a declaracao
+de identidade de checkout, comandos, Git/base, blobs e recibo. O contrato
+vigente nao fornece executor/atestado autenticado desse gate: o fechamento
+fica BLOCK mesmo se o recibo ou replay manual forem verdes. Nao aceitar
+chave/registro do candidato nem executar comando arbitrario de JSON.
+Todo failed_gate deterministico, inclusive legado, exige execucao autenticada
+no material exato. Igualdade de texto, comando aparentemente simples, tag,
+branch, helper opaco ou recibo autodeclarado nao estabelecem procedencia.
+O validador standalone recusa fechamento de replay; somente a pos-condicao
+canonica existente pode chegar a verificacao final apos reexecucao Git-backed
+independente do gate reconhecido. Sem essa prova, nao declarar READY.
+Rejeitar chaves JSON duplicadas antes de classificar fonte/ledger, inclusive
+em manifestos e shards autenticados por hash. Ausencia da flag de rejeicao
+nao elimina fonte, ledger, manifesto ou historico Git positivo; a contradicao
+bloqueia. Ausencia de ledger Git nao prova que nunca houve parecer externo.
+Ver
+[fluxo de implementacao](../../entregar-issue/references/learning-generalization.md#replay-deterministico-vinculado-ao-checkout).
+
 
 Se essa prova estiver ausente, divergente ou o mesmo gate oficial continuar vermelho, encerrar em `blocker-bounded` como `remediation-incomplete`/`same-finding-still-open` sem consumir matriz de ataques, saturacao, browser ou suites caras nao relacionadas. Reutilizar o `rejection_id` e o finding ID anteriores; uma continuacao do mesmo finding nao cria uma nova rejeicao nem um novo evento de aprendizado. Gerar novo `rejection_id` somente quando houver finding materialmente novo ou quando a causa/fingerprint anterior tiver sido realmente fechada antes do novo finding.
 

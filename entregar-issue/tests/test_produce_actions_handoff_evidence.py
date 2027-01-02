@@ -838,3 +838,24 @@ def test_reviewed_rejection_unknown_commit_is_not_absence(tmp_path):
     with pytest.raises(subprocess.CalledProcessError):
         producer.produce(root, out, event, "develop")
     assert not (out / "certification-inputs.json").exists()
+
+
+@pytest.mark.parametrize("history_variant", ["hash", "file", "duplicate-manifest"])
+def test_reviewed_no_rejection_claim_cannot_hide_positive_evidence(tmp_path, history_variant):
+    from audit_artifact_io import strict_json_loads
+    from handoff_rejection_inputs import check_reviewed_history_claim
+
+    manifest = {"audit_history": "verified-no-rejection", "repository": "owner/repo",
+                "issue_number": 42, "artifact_sha256": {}}
+    check_reviewed_history_claim(manifest, tmp_path)
+    if history_variant == "hash":
+        manifest["artifact_sha256"]["audit-source-result.json"] = "a" * 64
+    elif history_variant == "file":
+        (tmp_path / "audit-source-result.json").write_text(json.dumps({
+            "rejection_id": "fixture-rejection", "identity": {"repository": "owner/repo", "issue_number": 42}}))
+    else:
+        with pytest.raises(ValueError, match="duplicate JSON object key"):
+            strict_json_loads('{"audit_history":"previous-rejection","audit_history":"verified-no-rejection"}')
+        return
+    with pytest.raises(ValueError, match="rejection history"):
+        check_reviewed_history_claim(manifest, tmp_path)

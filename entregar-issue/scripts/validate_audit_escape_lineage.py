@@ -79,7 +79,7 @@ def validate_previous_source(args: argparse.Namespace, errors: list[str],
                 pull_request_number=args.target_pull_request_number,
                 audit_result=args.first_escape_audit_result,
                 derived_rejection=derived_rejection,
-                trusted_auditors=trusted_auditors,
+                trusted_auditors=trusted_auditors, trusted_base_sha=args.base_sha,
             )
         except Exception as exc:
             errors.append(f"first-escape Git absence proof failed: {exc}")

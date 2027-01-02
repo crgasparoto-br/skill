@@ -1,11 +1,11 @@
 """Select reviewed rejection inputs without manufacturing historical evidence."""
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 from typing import TYPE_CHECKING
 
+from audit_artifact_io import strict_json_loads
 from git_tree_snapshot import git_run, material_parent_blob
 from reviewed_phase_decision import digest
 from verify_first_audit_escape import (
@@ -43,13 +43,13 @@ def committed_report_bytes(root: Path, source: Path, name: str, hashes: dict, he
     relative = (source / name).relative_to(root).as_posix()
     if material_parent_blob(root, head, relative) != raw:
         raise ValueError(f"historical report differs from exact material Git blob: {name}")
-    if not isinstance(json.loads(raw.decode("utf-8")), dict):
+    if not isinstance(strict_json_loads(raw.decode("utf-8")), dict):
         raise ValueError(f"historical report must be a JSON object: {name}")
     return raw
 
 
 def verified_source(root: Path, source: Path, name: str, hashes: dict) -> dict:
-    data = json.loads(verified_source_bytes(source, name, hashes).decode("utf-8"))
+    data = strict_json_loads(verified_source_bytes(source, name, hashes).decode("utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"evidence must be a JSON object: {name}")
     return data
@@ -77,11 +77,11 @@ def authenticate_previous_snapshot(root: Path, *, audited_sha: str, material_sha
                             derived_rejection=derived_rejection, trusted_auditors=trusted_auditors)
     expected = {"repository": repository_name, "issue_number": issue_number,
                 "pull_request_number": pull_request_number}
-    ledger = json.loads(snapshot.decode("utf-8"))
+    ledger = strict_json_loads(snapshot.decode("utf-8"))
     subject = ledger.get("subject") if isinstance(ledger, dict) else None
     if not isinstance(subject, dict) or any(subject.get(key) != value for key, value in expected.items()):
         raise ValueError("previous reviewed escape snapshot belongs to a different target")
-    report = json.loads(audit_result.read_bytes())
+    report = strict_json_loads(audit_result.read_bytes())
     published = report["identity"].get("published_handoff_head_sha", audited_sha)
     if published != audited_sha:
         if not isinstance(published, str) or not re.fullmatch(r"[0-9a-f]{40}", published):
@@ -122,9 +122,9 @@ def authenticate_previous_snapshot(root: Path, *, audited_sha: str, material_sha
 
 def resolve_reviewed_escape_history(root: Path, source: Path, hashes: dict,
                                     target: dict, derived_rejection: Path | None = None,
-                                    trusted_auditors: Path | None = None) -> dict:
+                                    trusted_auditors: Path | None = None, *, trusted_base_sha: str | None = None) -> dict:
     """Use only canonical Git facts to choose first-escape vs historical snapshot."""
-    report = json.loads(committed_report_bytes(root, source, AUDIT_SOURCE, hashes, target["head_sha"]))
+    report = strict_json_loads(committed_report_bytes(root, source, AUDIT_SOURCE, hashes, target["head_sha"]))
     args = {"audited_sha": report.get("head_sha"), "material_sha": target["head_sha"],
             "repository_name": target["repository"], "issue_number": target["issue_number"],
             "pull_request_number": target["pull_request_number"],
@@ -137,4 +137,4 @@ def resolve_reviewed_escape_history(root: Path, source: Path, hashes: dict,
     path = source / PREVIOUS_ESCAPE
     if path.exists() or path.is_symlink():
         raise ValueError("previous reviewed escape snapshot is present but not declared")
-    return prove_first_audit_escape(root, **args)
+    return prove_first_audit_escape(root, trusted_base_sha=trusted_base_sha, **args)

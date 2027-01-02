@@ -96,9 +96,21 @@ def test_connector_preflight_requires_postcondition_after_independent_rejection(
 def test_connector_postcondition_requires_materialized_proof_not_semantic_booleans(tmp_path):
     cert, manifest = make(tmp_path)
     data = json.loads(cert.read_text())
+    data["previous_independent_rejection"] = True
+    data["remediation_mode"] = "targeted-remediation"
+    data["artifacts"]["audit_remediation"] = {"name": "audit-remediation.json", "sha256": "8" * 64}
+    data["artifacts"]["audit_source_result"] = {"name": "audit-source-result.json", "sha256": "9" * 64}
+    for name in ("audit-remediation.json", "audit-source-result.json"):
+        data["certificate_commit_policy"]["allowed_paths"].append(f".audit/entregar-issue/{name}")
     data["postcondition_proof"] = {"name": "postcondition/proof.json", "sha256": "f" * 64}
     cert.write_text(json.dumps(data))
     claims = json.loads(manifest.read_text())
+    claims["candidate_changed_paths"] = data["certificate_commit_policy"]["allowed_paths"]
+    claims["artifacts"]["audit_remediation"] = artifact(
+        ".audit/entregar-issue/audit-remediation.json",
+        {"candidate_head_sha": MATERIAL, "resolution_policy": "all-actionable-items", "all_actionable_items_closed": True})
+    claims["artifacts"]["audit_source_result"] = artifact(
+        ".audit/entregar-issue/audit-source-result.json", {"rejection_id": "audit-rejection:required-proof"})
     claims["postcondition"] = {"passed": True, "replay_exit_code": 0}
     manifest.write_text(json.dumps(claims))
     result = run(cert, manifest)
@@ -422,3 +434,30 @@ def test_connector_preflight_classifies_foreign_same_base_blob_as_not_produced()
         assert "REASON: handoff-not-produced" in proc.stdout
         assert "RECOVERY: handoff-only" in proc.stdout
         assert "fresh-handoff-required" not in proc.stdout
+
+
+@pytest.mark.parametrize("surface", ["certificate", "manifest", "allowed-path", "changed-path", "duplicate-certificate", "duplicate-manifest"])
+def test_connector_cannot_ignore_known_rejection_or_ambiguous_json(tmp_path, surface):
+    cert, manifest = make(tmp_path)
+    c = json.loads(cert.read_text())
+    m = json.loads(manifest.read_text())
+    c["previous_independent_rejection"] = False
+    descriptor = {"name": "audit-source-result.json", "sha256": "9" * 64}
+    if surface == "certificate":
+        c["artifacts"]["audit_source_result"] = descriptor
+    elif surface == "manifest":
+        m["artifacts"]["audit_source_result"] = descriptor
+    elif surface == "allowed-path":
+        c["certificate_commit_policy"]["allowed_paths"].append(".audit/entregar-issue/audit-source-result.json")
+    elif surface == "changed-path":
+        m["candidate_changed_paths"].append(".audit/entregar-issue/audit-source-result.json")
+    cert.write_text(json.dumps(c))
+    manifest.write_text(json.dumps(m))
+    if surface == "duplicate-certificate":
+        cert.write_text(json.dumps(c).replace('"previous_independent_rejection": false',
+                        '"previous_independent_rejection": true,"previous_independent_rejection": false'))
+    elif surface == "duplicate-manifest":
+        manifest.write_text('{"artifacts":{"audit_source_result":{}},' + json.dumps(m)[1:])
+    result = run(cert, manifest)
+    assert result.returncode == 2
+    assert "rejection history" in result.stdout or "duplicate JSON object key" in result.stdout

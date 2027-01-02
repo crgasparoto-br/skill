@@ -230,8 +230,8 @@ def main() -> int:
         source=certified_artifact(cert, artifacts_dir, "audit_source_result")
         if remediation is None or source is None:
             errors.append("BLOCK: certified re-audit packet lacks audit remediation/source artifacts")
-        else:
-            run([sys.executable,str(ROOT / "scripts" / "validate_audit_remediation.py"),"--ledger",str(remediation),"--audit-result",str(source),"--head-sha",material_head_sha],errors)
+        elif "postcondition_proof" not in cert:
+            run([sys.executable,str(ROOT / "scripts" / "validate_audit_remediation.py"),"--ledger",str(remediation),"--audit-result",str(source),"--head-sha",material_head_sha, *(["--repository", args.source_repository_root, "--base-sha", args.base_sha] if args.source_repository_root else [])],errors)
         remediation_mode=str(cert.get("remediation_mode") or "targeted-remediation")
         if remediation_mode in {"systemic-remediation","mixed-remediation"}:
             if profile != "critical": errors.append("BLOCK: systemic audit remediation requires critical evidence profile")
@@ -254,6 +254,7 @@ def main() -> int:
                     reaudit_args.extend([
                         "--first-escape-audited-sha", bootstrap["reference_sha"],
                         "--first-escape-repository", args.source_repository_root,
+                        "--base-sha", args.base_sha,
                         "--first-escape-audit-result", str(source),
                         "--target-repository", subject["repository"],
                         "--target-issue-number", str(subject["issue_number"]),

@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 from audit_artifact_io import load_json_artifact
+from git_tree_snapshot import git_run, material_parent_blob
 from handoff_postcondition_records import pending_ledger_errors, phase_plan, planned_items, preparation_ledger_schema
 from jsonschema import Draft202012Validator
 
@@ -35,23 +36,31 @@ def normalize_command(value: object) -> str:
 
 def failed_gate(item: dict) -> dict | None:
     value = item.get("failed_gate")
+    if value is None:
+        return None
     if not isinstance(value, dict) or value.get("deterministic") is not True:
-        return None
+        raise ValueError("malformed failed_gate cannot be downgraded to behavioral remediation")
     command = normalize_command(value.get("command"))
-    if not command:
-        return None
-    return {
+    result = {
         "name": str(value.get("name") or "deterministic-gate"),
         "command": command,
+        "raw_command": value.get("command"),
         "subject_sha": str(value.get("subject_sha") or ""),
-        "exit_code": value.get("observed_exit_code"),
+        "exit_code": value.get("observed_exit_code", value.get("exit_code")),
         "evidence_sha256": str(value.get("evidence_sha256") or ""),
     }
+    if "identity_binding" in value:
+        result.update(identity_binding=value["identity_binding"], raw_log=value.get("raw_log"))
+    return result
 
 
 def normalize_source(report: dict) -> tuple[str, str, list[dict]]:
     rejection = str(report.get("rejection_id") or "").strip()
-    audited_head = str(report.get("head_sha") or (report.get("identity") or {}).get("head_sha") or "").strip()
+    identity_head = (report.get("identity") or {}).get("head_sha")
+    top_head = report.get("head_sha")
+    audited_head = str(top_head or identity_head or "").strip()
+    if top_head is not None and identity_head is not None and top_head != identity_head:
+        audited_head = ""  # A contradictory source cannot establish a historical checkout.
     items: list[dict] = []
     for finding in report.get("findings") or []:
         if not isinstance(finding, dict):
@@ -86,7 +95,159 @@ def normalize_source(report: dict) -> tuple[str, str, list[dict]]:
     return rejection, audited_head, items
 
 
-def validate_gate_replay(item: dict, expected_gate: dict, head_sha: str, label: str, errors: list[str], *, preparation: bool = False) -> None:
+
+def requires_subject_bound_validation(report: dict, ledger: dict, head: str) -> bool:
+    """A deterministic gate always requires provenance, regardless of command spelling."""
+    return (any(row.get("failed_gate") is not None for row in normalize_source(report)[2])
+            or any(isinstance(item, dict) and item.get("closure_kind") == "deterministic-gate-replay"
+                   for item in ledger.get("items") or []))
+
+
+def _command_digest(command: str) -> str:
+    return hashlib.sha256(command.encode("utf-8")).hexdigest()
+
+
+def bound_command(expected_gate: dict, candidate: str) -> str:
+    """A declared checkout identity may replace exactly one leading environment assignment.
+
+    Shell syntax, arbitrary arguments, quoted/escaped whitespace and extra SHA
+    occurrences are deliberately unsupported. The source audit, not the candidate,
+    identifies the variable's role; nothing is inferred from its name alone.
+    """
+    binding = expected_gate.get("identity_binding")
+    original = expected_gate.get("raw_command")
+    old = expected_gate.get("subject_sha")
+    if (not isinstance(binding, dict) or set(binding) != {"kind", "role", "variable", "immutable_inputs"}
+            or binding["kind"] != "environment-assignment" or binding["role"] != "checkout-head"
+            or not isinstance(binding["immutable_inputs"], dict) or not binding["immutable_inputs"]
+            or not isinstance(binding["variable"], str)
+            or not re.fullmatch(r"[A-Z][A-Z0-9_]*_HEAD_SHA", binding["variable"])
+            or not isinstance(original, str) or not re.fullmatch(r"[A-Za-z0-9_./:=+,@-]+(?: [A-Za-z0-9_./:=+,@-]+)+", original)
+            or not isinstance(old, str) or not re.fullmatch(r"[0-9a-f]{40}", old)
+            or not re.fullmatch(r"[0-9a-f]{40}", candidate) or old == candidate):
+        raise ValueError("unsupported or missing explicit checkout-head command binding")
+    name = binding["variable"]
+    tokens = original.split(" ")
+    assignments = []
+    for token in tokens:
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*=.+", token):
+            break
+        assignments.append(token)
+    slot = name + "=" + old
+    if (assignments.count(slot) != 1 or sum(token.startswith(name + "=") for token in tokens) != 1
+            or original.count(old) != 1 or candidate in original or len(assignments) == len(tokens)):
+        raise ValueError("checkout identity must occupy exactly one leading environment assignment")
+    return " ".join(name + "=" + candidate if token == slot else token for token in tokens)
+
+
+def _verify_immutable_inputs(expected: dict, repository: Path, old: str, head: str) -> dict:
+    fixed_inputs = expected["identity_binding"]["immutable_inputs"]
+    if len(fixed_inputs) > 128:
+        raise ValueError("bound replay immutable input inventory exceeds proof budget")
+    for path, digest in fixed_inputs.items():
+        if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+            raise ValueError("bound replay immutable input requires exact SHA-256")
+        for sha in (old, head):
+            raw = material_parent_blob(repository, sha, path)
+            if raw is None or hashlib.sha256(raw).hexdigest() != digest:
+                raise ValueError("bound replay immutable oracle/fixture input differs")
+    return fixed_inputs
+
+
+def _verify_bound_identity(expected: dict, head: str, report: dict | None,
+                           repository: Path | None, base_sha: str | None) -> tuple[dict, dict]:
+    old = expected["subject_sha"]
+    identity = (report or {}).get("identity") or {}
+    if (repository is None or not isinstance(base_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", base_sha)
+            or (report or {}).get("status") != "rejected" or (report or {}).get("head_sha") != old
+            or identity.get("head_sha") != old or identity.get("base_sha") != base_sha
+            or git_run(repository, "rev-parse", "--is-shallow-repository").strip() != b"false"):
+        raise ValueError("subject-bound replay requires rejected audit identity and complete trusted Git/base")
+    for sha in (old, head, base_sha):
+        git_run(repository, "cat-file", "-e", sha + "^{commit}")
+    git_run(repository, "merge-base", "--is-ancestor", old, head)
+    git_run(repository, "merge-base", "--is-ancestor", base_sha, old)
+    fixed_inputs = _verify_immutable_inputs(expected, repository, old, head)
+    if (not isinstance(identity.get("repository"), str)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", identity["repository"])
+            or type(identity.get("issue_number")) is not int or identity["issue_number"] <= 0
+            or type(identity.get("pull_request_number")) is not int or identity["pull_request_number"] <= 0):
+        raise ValueError("subject-bound replay requires canonical repository/issue/PR identity")
+    return identity, fixed_inputs
+
+
+def validate_bound_replay(item: dict, expected: dict, head: str, report: dict | None,
+                          report_sha256: str | None, repository: Path | None, base_sha: str | None) -> None:
+    original, replay = item["original_failed_gate"], item["revalidation"]
+    command = bound_command(expected, head)
+    old = expected["subject_sha"]
+    identity, fixed_inputs = _verify_bound_identity(expected, head, report, repository, base_sha)
+    if (original.get("command") != expected["raw_command"] or original.get("subject_sha") != old
+            or replay.get("command") != command or replay.get("equivalence") != "subject-bound-command-replay"
+            or replay.get("subject_sha") != head):
+        raise ValueError("bound replay differs from exact source command or material identity")
+    old_log = expected.get("raw_log")
+    receipt = replay.get("execution_receipt")
+    if (not isinstance(old_log, str) or not old_log
+            or _command_digest(old_log) != expected.get("evidence_sha256")
+            or type(expected.get("exit_code")) is not int or expected["exit_code"] == 0
+            or not isinstance(receipt, dict)):
+        raise ValueError("bound replay requires original failed raw evidence and execution receipt")
+    raw_log = receipt.get("raw_log")
+    header = f"CHECKOUT_HEAD_SHA={head}\nCOMMAND_SHA256={_command_digest(command)}\n"
+    if (not isinstance(raw_log, str) or not raw_log.startswith(header)
+            or len(raw_log) <= len(header) or len(raw_log.encode("utf-8")) > 65536):
+        raise ValueError("bound replay requires bounded raw execution log with exact checkout and command header")
+    expected_receipt = {
+        "schema_version": 1, "rejection_id": report.get("rejection_id"),
+        "source_kind": item.get("source_kind"), "source_id": item.get("source_id"),
+        "repository": identity["repository"], "issue_number": identity["issue_number"],
+        "pull_request_number": identity["pull_request_number"],
+        "audit_report_sha256": report_sha256, "base_sha": base_sha, "immutable_inputs": fixed_inputs,
+        "audited_head_sha": old, "executed_head_sha": head,
+        "original_command_sha256": _command_digest(expected["raw_command"]),
+        "replay_command_sha256": _command_digest(command),
+        "exit_code": 0, "raw_log": raw_log, "raw_log_sha256": _command_digest(raw_log),
+    }
+    if (receipt != expected_receipt or type(receipt.get("exit_code")) is not int
+            or replay.get("evidence_sha256") != expected_receipt["raw_log_sha256"]
+            or expected_receipt["raw_log_sha256"] == expected.get("evidence_sha256")):
+        raise ValueError("bound replay execution receipt is stale, unrelated or differs from raw evidence")
+    # These checks establish structural consistency, not execution. No generic
+    # gate executor/attestation trust anchor is admitted by the current contract.
+    # Neither candidate-supplied signatures/registries nor a green receipt can
+    # grant authority. Keep the rejection open until a trusted mechanism exists.
+    raise ValueError("subject-bound replay requires authenticated execution; no trusted executor or attestation route is defined")
+
+
+def _validate_replay_command(item: dict, expected_gate: dict, head_sha: str, label: str, errors: list[str],
+                             *, preparation: bool, report: dict | None, report_sha256: str | None,
+                             repository: Path | None, base_sha: str | None) -> None:
+    replay = item["revalidation"]
+    expected_command = expected_gate["command"]
+    if "identity_binding" in expected_gate or replay.get("equivalence") == "subject-bound-command-replay":
+        if preparation:
+            errors.append(f"{label} subject-bound commands are not certificate postcondition preparations")
+        else:
+            try:
+                validate_bound_replay(item, expected_gate, head_sha, report, report_sha256, repository, base_sha)
+            except Exception as exc:
+                errors.append(f"{label} subject-bound replay blocked: {exc}")
+    else:
+        if replay.get("command") != expected_gate.get("raw_command") or normalize_command(replay.get("command")) != expected_command:
+            errors.append(f"{label} must replay the exact failed gate command")
+        if replay.get("equivalence") != "exact-command-replay":
+            errors.append(f"{label} gate replay equivalence must be exact-command-replay")
+        audited = normalize_source(report or {})[1]
+        if not re.fullmatch(r"[0-9a-f]{40}", audited) or expected_gate.get("subject_sha") != audited:
+            errors.append(f"{label} historical failed gate lacks exact audited identity")
+        if "execution_receipt" in replay or "execution_attestation" in replay:
+            errors.append(f"{label} untyped receipt or attestation cannot grant execution authority")
+
+
+def validate_gate_replay(item: dict, expected_gate: dict, head_sha: str, label: str, errors: list[str], *, preparation: bool = False,
+                         report: dict | None = None, report_sha256: str | None = None,
+                         repository: Path | None = None, base_sha: str | None = None) -> None:
     if item.get("closure_kind") != "deterministic-gate-replay":
         errors.append(f"{label} deterministic failed gate requires closure_kind=deterministic-gate-replay")
         return
@@ -103,12 +264,10 @@ def validate_gate_replay(item: dict, expected_gate: dict, head_sha: str, label: 
         errors.append(f"{label} original failed gate name differs from audit result")
     if expected_gate.get("subject_sha") and original.get("subject_sha") != expected_gate["subject_sha"]:
         errors.append(f"{label} original failed gate subject differs from audit result")
-    if normalize_command(original.get("command")) != expected_command:
+    if original.get("command") != expected_gate.get("raw_command") or normalize_command(original.get("command")) != expected_command:
         errors.append(f"{label} original failed gate command differs from audit result")
-    if normalize_command(replay.get("command")) != expected_command:
-        errors.append(f"{label} must replay the exact failed gate command")
-    if replay.get("equivalence") != "exact-command-replay":
-        errors.append(f"{label} gate replay equivalence must be exact-command-replay")
+    _validate_replay_command(item, expected_gate, head_sha, label, errors, preparation=preparation,
+                             report=report, report_sha256=report_sha256, repository=repository, base_sha=base_sha)
     if replay.get("subject_sha") != head_sha:
         errors.append(f"{label} gate replay subject_sha differs from candidate")
     if preparation:
@@ -173,8 +332,12 @@ def ledger_index(ledger: dict, errors: list[str]) -> dict[tuple[str, str], dict]
     return seen
 
 
-def validate_actionable_items(expected: list[dict], seen: dict, selected: dict, head_sha: str, errors: list[str]) -> None:
+def validate_actionable_items(expected: list[dict], seen: dict, selected: dict, head_sha: str, errors: list[str],
+                              *, report: dict, report_sha256: str, repository: Path | None, base_sha: str | None,
+                              required_execution: set[tuple[str, str]]) -> None:
     expected_keys = {(item["source_kind"], item["source_id"]): item for item in expected}
+    if len(expected_keys) != len(expected):
+        errors.append("duplicate actionable audit source items")
     missing = sorted(f"{key[0]}:{key[1]}" for key in expected_keys if key not in seen)
     if missing:
         errors.append("actionable audit items missing from remediation ledger: " + ", ".join(missing))
@@ -196,22 +359,45 @@ def validate_actionable_items(expected: list[dict], seen: dict, selected: dict, 
         if not item.get("validations"):
             errors.append(f"{label} lacks closure validations")
         if exp.get("failed_gate"):
-            validate_gate_replay(item, exp["failed_gate"], head_sha, label, errors, preparation=key in selected)
+            validate_gate_replay(item, exp["failed_gate"], head_sha, label, errors, preparation=key in selected,
+                                 report=report, report_sha256=report_sha256, repository=repository, base_sha=base_sha)
+            if key not in selected:
+                required_execution.add(key)
+        elif item.get("closure_kind") == "deterministic-gate-replay":
+            errors.append(f"{label} deterministic replay lacks its original failed gate")
+    if any(item.get("closure_kind") == "deterministic-gate-replay"
+           for key, item in seen.items() if key not in expected_keys):
+        errors.append("deterministic replay ledger contains items absent from the original actionable audit")
     if selected and not set(selected).issubset(expected_keys):
         errors.append("preparation postconditions are absent from the original actionable audit items")
 
 
-def validate_ledger(ledger: dict, report: dict, report_sha256: str, head_sha: str, *, plan: dict | None = None) -> list[str]:
+def _validate_ledger(ledger: dict, report: dict, report_sha256: str, head_sha: str, *, plan: dict | None = None,
+                     repository: Path | None = None, base_sha: str | None = None) -> tuple[list[str], frozenset[tuple[str, str]]]:
+    """Structural diagnostics plus all still-required executions; accepts no proof keys."""
     errors: list[str] = []
+    required_execution: set[tuple[str, str]] = set()
     selected = planned_items(plan) if plan is not None else {}
     validate_ledger_identity(ledger, report, report_sha256, head_sha, plan, errors)
     expected = normalize_source(report)[2]
-    validate_actionable_items(expected, ledger_index(ledger, errors), selected, head_sha, errors)
+    validate_actionable_items(expected, ledger_index(ledger, errors), selected, head_sha, errors,
+                              report=report, report_sha256=report_sha256, repository=repository, base_sha=base_sha,
+                              required_execution=required_execution)
     expected_systemic = any(item["remediation_mode"] == "systemic-remediation" for item in expected)
     expected_targeted = any(item["remediation_mode"] == "targeted-remediation" for item in expected)
     expected_mode = "mixed-remediation" if expected_systemic and expected_targeted else ("systemic-remediation" if expected_systemic else "targeted-remediation")
     if expected and ledger.get("remediation_mode") != expected_mode:
         errors.append(f"audit remediation mode must be {expected_mode}")
+    return errors, frozenset(required_execution)
+
+
+def validate_ledger(ledger: dict, report: dict, report_sha256: str, head_sha: str, *, plan: dict | None = None,
+                    repository: Path | None = None, base_sha: str | None = None) -> list[str]:
+    """Standalone validation never authenticates candidate-declared gate execution."""
+    errors, required = _validate_ledger(
+        ledger, report, report_sha256, head_sha, plan=plan, repository=repository, base_sha=base_sha)
+    errors.extend(f"{kind} {identifier} requires explicit source identity binding and authenticated execution; "
+                  "no trusted execution proof for this deterministic gate" for kind, identifier in sorted(required))
     return errors
 
 
@@ -230,7 +416,7 @@ def main() -> int:
         ledger = load(Path(args.ledger))
         report = load(report_path)
         plan = phase_plan(args.phase, args.postcondition_plan, report_path, args.repository, args.head_sha, args.base_sha)
-        errors = validate_ledger(ledger, report, sha256(report_path), args.head_sha, plan=plan)
+        errors = validate_ledger(ledger, report, sha256(report_path), args.head_sha, plan=plan, repository=args.repository, base_sha=args.base_sha)
     except Exception as exc:
         print(f"BLOCK: invalid audit remediation input: {exc}")
         return 2

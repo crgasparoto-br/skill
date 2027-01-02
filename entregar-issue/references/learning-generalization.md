@@ -1,5 +1,22 @@
 # Generalizacao de aprendizado operacional
 
+## Quando ler este arquivo
+
+Ler ao classificar uma rejeicao, fechar learning event ou provar replay deterministico.
+
+## Índice
+
+- [Objetivo](#objetivo)
+- [Separacao obrigatoria](#separacao-obrigatoria)
+- [Learning event em toda rejeicao](#learning-event-em-toda-rejeicao)
+- [Continuidade da mesma rejeicao](#continuidade-da-mesma-rejeicao)
+- [Promocao de aprendizado sistemico](#promocao-de-aprendizado-sistemico)
+- [Genericidade obrigatoria](#genericidade-obrigatoria)
+- [Fechamento](#fechamento)
+- [Procedimento por fase](#procedimento-por-fase)
+- [Gatilhos e invariantes do control plane](#gatilhos-e-invariantes-do-control-plane)
+- [Replay deterministico vinculado ao checkout](#replay-deterministico-vinculado-ao-checkout)
+
 ## Objetivo
 
 Transformar uma rejeicao concreta em defesa reutilizavel sem acoplar a Skill a repositorio, produto, issue, PR, branch, SHA, framework ou caminho especifico.
@@ -79,3 +96,74 @@ O validador aplica cinco regras bloqueantes sobre asset permanente: teste numera
 **Remediacao**
 
 8. Se uma auditoria independente encontrou finding bloqueante em candidato antes aprovado internamente, classificar primeiro `targeted-remediation|systemic-remediation`. Para targeted, fechar exatamente o caso literal e superficies diretamente impactadas; para systemic, fechar a **classe do escape** com casos irmaos, teste preventivo, controle adversarial reutilizavel e fortalecimento de prevencao + deteccao. Nao promover um defeito local a sistemico apenas porque houve audit escape.
+
+
+## Replay deterministico vinculado ao checkout
+
+Para um gate cujo comando literal vincula o HEAD rejeitado ao checkout, a
+variante `subject-bound-command-replay` e reconhecida para diagnostico,
+**nao habilitada para fechamento** no contrato vigente. O parecer adverso
+original precisa declarar `failed_gate.identity_binding` com
+`kind=environment-assignment`, `role=checkout-head`, a variavel
+`*_HEAD_SHA` e um mapa nao vazio `immutable_inputs` (paths Git de oraculos,
+fixtures ou contrato imutavel e seus SHA-256). O comando original e seus bytes
+de log adverso permanecem intocados. O executor reexecuta o mesmo comando,
+substituindo exclusivamente o unico valor SHA da atribuicao inicial declarada;
+nao ha suporte a shell composto, escapes, argumentos alternativos ou
+substituicao global de SHA. O validador exige historia Git completa, base
+autenticada, ancestralidade rejeitado→material, e os mesmos blobs dos inputs.
+
+Registrar `execution_receipt` em `revalidation` com os SHA-256 dos comandos
+original e reexecutado, digest do parecer, rejection/finding, repositorio,
+issue/PR, base, HEAD auditado e executado, mapa de inputs, exit 0 e log bruto
+com digest calculado, incluindo cabecalho factual CHECKOUT_HEAD_SHA e COMMAND_SHA256
+seguido da saida capturada. Um log stale, de outro alvo ou alterado nao fecha o gate.
+A igualdade estrutural do recibo nao prova que o comando foi executado, nem
+que o exit ou o log foram produzidos pelo checkout. O validador recusa sempre
+esse fechamento sem uma rota de execucao autenticada estabelecida no contrato
+confiavel. Um teste sintetico verde, uma chave gerada pelo candidato, um
+registro anexado ao recibo, ou assinatura verificavel apenas contra esse
+registro nao constituem tal rota. A Skill nao executa comandos arbitrarios do
+parecer, nao cria assinatura, nao usa uma flag de registro como nova autoridade
+e nao transforma diagnostico consistente em READY.
+
+O replay deterministico legado tambem exige procedencia de execucao:
+identidade do material, comando original e novo, exit code e saida devem
+provir de mecanismo autenticado, nao de seu proprio ledger. Comando simples,
+hash, tag, branch, flag, variavel ou helper opaco podem testar outra revisao.
+Por isso nenhuma heuristica lexical concede fechamento; inclusive igualdade
+literal, recibo autocertificado, prova sintetica ou replay manual verde ficam
+BLOCK no validador standalone. Os bytes brutos do comando permanecem preservados.
+O unico caminho de replay atualmente autenticado e a pos-condicao canonica
+ja prevista: preparacao bloqueada, fonte Git ancestral da base confiavel,
+allowlist e reexecucao independente do gate, seguida da verificacao integral
+do ledger no certificado final. A preparacao ou transicao pura de registros
+nao e autoridade. Nao aceitar keys de prova informadas pelo candidato.
+Uma remediacao genuinamente comportamental sem failed_gate deterministico
+mantem seus controles existentes, sem reivindicar replay.
+
+A classificacao depende dos bytes originais sem ambiguidade. Rejeitar chaves
+JSON duplicadas em qualquer objeto, inclusive ocorrencias anuladas por null,
+aliases escapados, manifestos e payloads de artefatos em shards; digest
+recalculado nao remove ambiguidade. Nao reescrever o parecer, ate mesmo para
+normalizacao. Fonte, ledger, manifesto ou historico de rejeicao observavel
+exigem recertificacao; omitir a flag booleana nao autoriza ignora-los.
+Ausencia de evidencia externa completa nao se converte em prova de inexistencia.
+A declaracao legada `verified-no-rejection` nao e um inventario externo
+autenticado; a ausencia de sinal contrario permite apenas os controles
+legados de primeira entrega, nunca a certificacao de replay. Material Git
+apresentado para verificacao de historico precisa ser completo e consultavel
+no SHA exato, com base autenticada; root nao-Git, historia rasa ou origem
+ambigua bloqueiam.
+
+Para habilitar futuramente a variante, especificar e aprovar separadamente um
+executor confiavel: allowlist/adapter definido na base protegida; planejar
+comando e argv exatos, ambiente fechado sem secrets/egress, stdin fechado,
+runtime/dependencias e blobs imutaveis, B/H/preview/checkout, oraculo, saida e
+exit reais. O atestado tem de vir do runner/autoridade autenticada pelo contrato,
+nao do produtor, e ser verificado contra o Git exato e o parecer original.
+A rota existente de postconditions e limitada a seus gates confiaveis e o
+coletor nativo prova a suite definida, nao um replay arbitrario. Sem extensao
+normativa independente e implementacao testada do executor, manter o finding
+aberto, inclusive quando a reexecucao manual foi verde. A auditoria independente
+continua obrigatoria e nao e implicada por atestado tecnico.

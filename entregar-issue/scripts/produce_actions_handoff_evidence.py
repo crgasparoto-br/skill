@@ -13,6 +13,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from audit_artifact_io import strict_json_loads
+from handoff_rejection_inputs import (
+    check_git_history_claim,
+    check_reviewed_history_claim,
+)
 from reviewed_audit_history import (
     IMMUTABLE_REPORTS,
     PREVIOUS_ESCAPE,
@@ -21,7 +26,12 @@ from reviewed_audit_history import (
     verified_source,
 )
 from reviewed_dossier_path import select_reviewed_dossier
-from reviewed_phase_decision import MissingReviewedEvidenceError, _verify_deferred_phase, digest, with_deferred_completion
+from reviewed_phase_decision import (
+    MissingReviewedEvidenceError,
+    _verify_deferred_phase,
+    digest,
+    with_deferred_completion,
+)
 from validate_handoff_certificate import scope_touches_code, scope_touches_tests
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -50,7 +60,7 @@ OBLIGATION_FIELDS = frozenset({
 def read_json(path: Path) -> dict:
     if not path.is_file() or path.is_symlink() or path.stat().st_size == 0:
         raise ValueError(f"missing or unsafe evidence file: {path.name}")
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = strict_json_loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"evidence must be a JSON object: {path.name}")
     return data
@@ -266,7 +276,7 @@ def load_reviewed_manifest(root: Path, source: Path, event: Path, target: dict) 
     if manifest.get("review_state") not in (None, "approved"):
         raise ValueError("unrecognized reviewed evidence state; fail closed")
     expected = {key: value for key, value in target.items() if key != "head_sha"}
-    expected["head_ref"] = json.loads(event.read_text())["pull_request"]["head"]["ref"]
+    expected["head_ref"] = strict_json_loads(event.read_text())["pull_request"]["head"]["ref"]
     if any(manifest.get(key) != val for key, val in expected.items()):
         raise ValueError("reviewed evidence manifest targets a different PR")
     if (manifest.get("evidence_profile") not in {"light", "standard", "critical"}
@@ -445,6 +455,9 @@ def produce(root: Path, out: Path, event: Path, base_ref: str, *,
     target = {"repository": repository, "issue_number": issue, "pull_request_number": pr,
               "base_ref": base_ref, "head_sha": head}
     manifest, start, changed = load_reviewed_manifest(root, source, event, target)
+    check_reviewed_history_claim(manifest, source)
+    check_git_history_claim(manifest["audit_history"] == "previous-rejection", root,
+                            material=head, base=base, repository=repository, issue=issue, pr=pr)
     hashes = manifest.get("artifact_sha256")
     if not isinstance(hashes, dict) or not set(hashes).issubset(ALLOWED_REPORTS | {"reviewed-closure.json"}):
         raise ValueError("reviewed artifact allowlist invalid")
@@ -455,6 +468,7 @@ def produce(root: Path, out: Path, event: Path, base_ref: str, *,
         root, source, hashes, target,
         derived_rejection=staged_view if staged_view.is_file() else None,
         trusted_auditors=staged_registry if staged_registry.is_file() else None,
+        trusted_base_sha=base,
     ) if manifest["audit_history"] == "previous-rejection" else None)
     if history and history["status"] == "absent-proved-on-target":
         if (audit / PREVIOUS_ESCAPE).exists() or (audit / PREVIOUS_ESCAPE).is_symlink():

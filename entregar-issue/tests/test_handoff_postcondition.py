@@ -38,7 +38,7 @@ def critical_case(tmp_path, request):
     audit = out / publisher.PREFIX
     audit.mkdir(parents=True)
     files = delivery.build_valid_delivery(audit)
-    rejection_args = publication.critical_reaudit_arguments(files, case)
+    rejection_args = publication.critical_reaudit_arguments(files, case, deterministic=True)
     source = json.loads(case["audit"].read_bytes())
     if first_escape:
         source["status"] = "rejected"
@@ -155,7 +155,9 @@ def test_official_critical_postcondition_replays_historical_gate_before_final_ha
     receipt = json.loads((chain / "replay/000/receipt.json").read_bytes())
     assert receipt["command"] == case["command"] and receipt["execution"]["exit_code"] == 0
     assert not case["literal"].exists()
-    certificate_gate.verify(case["out"], case["event"], "develop")
+    with pytest.raises(ValueError, match="requires the source repository"):
+        certificate_gate.verify(case["out"], case["event"], "develop")
+    certificate_gate.verify(case["out"], case["event"], "develop", root=case["repo"])
     verify_finalization(cert, case["audit_root"], case["repo"], expected_base=case["base"], require_repository=True)
     assert publisher.allowed_paths(cert) == cert["certificate_commit_policy"]["allowed_paths"]
     checked = delivery.run("validate_handoff_certificate.py", *validation_args(case))
@@ -203,6 +205,7 @@ def finalized_case(critical_case):
 @pytest.mark.parametrize("mutation", [
     "missing-proof", "raw-log", "missing-snapshot", "unlisted-snapshot", "snapshot-bytes",
     "rehashed-record", "rehashed-receipt", "allowlist", "wrong-repository", "missing-git",
+    "missing-key", "duplicate-key", "wrong-key", "candidate-keys-no-proof", "stale-receipt",
 ])
 def test_final_certificate_rejects_tampered_postcondition_chain(finalized_case, mutation):
     case = finalized_case
@@ -213,6 +216,27 @@ def test_final_certificate_rejects_tampered_postcondition_chain(finalized_case, 
     repo = case["repo"]
     if mutation == "missing-proof":
         cert.pop("postcondition_proof")
+    elif mutation == "candidate-keys-no-proof":
+        cert.pop("postcondition_proof")
+        cert["authenticated_postconditions"] = [["finding", "F-GATE-001"]]
+    elif mutation in {"missing-key", "duplicate-key", "wrong-key"}:
+        if mutation == "missing-key":
+            proof["receipts"].clear()
+        elif mutation == "duplicate-key":
+            proof["receipts"].append(copy.deepcopy(proof["receipts"][0]))
+        else:
+            proof["receipts"][0]["source_id"] = "F-OTHER"
+        write(proof_path, proof)
+        cert["postcondition_proof"] = file_metadata(proof_path, audit)
+    elif mutation == "stale-receipt":
+        path = audit / proof["receipts"][0]["name"]
+        value = json.loads(path.read_bytes())
+        value["identity"]["material_head_sha"] = case["base"]
+        path.chmod(0o600)
+        write(path, value)
+        proof["receipts"][0].update(file_metadata(path, audit))
+        write(proof_path, proof)
+        cert["postcondition_proof"] = file_metadata(proof_path, audit)
     elif mutation == "raw-log":
         path = audit / "postcondition/replay/000/raw.log"
         path.chmod(0o600)
@@ -330,3 +354,71 @@ def test_preparation_without_markers_still_lacks_legacy_artifact_authority(final
     args[args.index("--certificate") + 1] = str(stripped)
     checked = delivery.run("validate_handoff_certificate.py", *args)
     assert checked.returncode == 2 and "lacks artifact" in checked.stdout
+
+
+def test_finalized_postcondition_requires_actual_git_verification_not_receipt_or_caller_flag(finalized_case):
+    from validate_audit_remediation import validate_ledger
+
+    case = finalized_case
+    cert = json.loads(case["certificate"].read_bytes())
+    audit = case["audit_root"]
+    source_path = audit / "audit-source-result.json"
+    source = json.loads(source_path.read_bytes())
+    ledger = json.loads((audit / "audit-remediation.json").read_bytes())
+    assert any("no trusted execution proof" in error for error in
+               validate_ledger(ledger, source, digest(source_path.read_bytes()), case["head"]))
+    with pytest.raises(ValueError, match="requires the source repository"):
+        verify_finalization(cert, audit, expected_base=case["base"], require_repository=False)
+    verify_finalization(cert, audit, case["repo"], expected_base=case["base"], require_repository=True)
+
+
+@pytest.mark.parametrize("hide_descriptors", [False, True])
+def test_builder_cannot_omit_previous_rejection_when_source_and_ledger_exist(critical_case, hide_descriptors):
+    case = critical_case
+    original_source = case["source"].read_bytes()
+    args = [item for item in case["builder"] if item != "--previous-independent-rejection"]
+    if hide_descriptors:
+        for flag in ("--audit-remediation", "--audit-source-result", "--learning-closure", "--audit-escape-closure",
+                     "--previous-audit-escape-closure"):
+            index = args.index(flag)
+            del args[index:index + 2]
+        index = args.index(".audit/entregar-issue/previous-audit-escape-closure.json")
+        del args[index - 1:index + 1]
+    result = delivery.run("build_handoff_certificate.py", *args)
+    assert result.returncode == 2 and "rejection history" in result.stdout
+    assert not case["certificate"].exists()
+    assert case["source"].read_bytes() == original_source
+
+
+@pytest.mark.parametrize("mutation", ["false", "absent", "string", "hidden-descriptors", "duplicate-flag"])
+def test_certificate_and_actions_cannot_disable_known_rejection(finalized_case, mutation):
+    case = finalized_case
+    cert_path = case["certificate"]
+    cert = json.loads(cert_path.read_bytes())
+    if mutation == "false":
+        cert["previous_independent_rejection"] = False
+    elif mutation == "absent":
+        cert.pop("previous_independent_rejection")
+    elif mutation == "string":
+        cert["previous_independent_rejection"] = "false"
+    elif mutation == "hidden-descriptors":
+        cert["previous_independent_rejection"] = False
+        cert["remediation_mode"] = None
+        cert.pop("postcondition_proof")
+        for name in ("audit_source_result", "audit_remediation", "audit_escape_closure", "learning_closure"):
+            cert["artifacts"].pop(name)
+        # Remove the descriptors and allowlist hints, but actual original data
+        # still exists in the current certification directory.
+        cert["certificate_commit_policy"]["allowed_paths"] = [
+            path for path in cert["certificate_commit_policy"]["allowed_paths"]
+            if not any(name in path for name in ("audit-source-result", "audit-remediation", "audit-escape-closure", "learning-closure"))
+        ]
+    else:
+        cert_path.write_text(json.dumps(cert).replace('"previous_independent_rejection": true',
+                            '"previous_independent_rejection": true,"previous_independent_rejection": false'))
+    if mutation != "duplicate-flag":
+        write(cert_path, cert)
+    result = delivery.run("validate_handoff_certificate.py", *validation_args(case))
+    assert result.returncode == 2 and ("rejection history" in result.stdout or "duplicate JSON object key" in result.stdout)
+    with pytest.raises(ValueError, match=r"rejection history|duplicate JSON object key|previous_independent_rejection"):
+        certificate_gate.verify(case["out"], case["event"], "develop", root=case["repo"])

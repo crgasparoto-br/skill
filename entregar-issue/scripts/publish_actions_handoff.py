@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 from types import ModuleType
 
 from action_handoff_selection import Profile, TrustedSelection
+from audit_artifact_io import strict_json_loads
 from bind_grounding_execution import MAX_EXECUTION_BYTES, MAX_EXECUTION_PROOF_BYTES
 
 HEX_SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -109,7 +110,10 @@ def native_transport_installed(repo: str, base: str, base_ref: str) -> bool:
     import base64
     import urllib.error
 
-    from resolve_trusted_audit_transport import CONTRACT_PATH, validate_native_contract_blob
+    from resolve_trusted_audit_transport import (
+        CONTRACT_PATH,
+        validate_native_contract_blob,
+    )
 
     if base_ref != "develop":
         return False
@@ -206,7 +210,9 @@ def revalidate_manifest_grounding(source: Path, bundle: Path, cert: dict, head: 
                                   report: dict, context: dict | None, *,
                                   selection: TrustedSelection | None = None) -> None:
     """Delegate the committed manifest reconstruction to the focused validator."""
-    from manifest_grounding_publication import revalidate_manifest_grounding as revalidate
+    from manifest_grounding_publication import (
+        revalidate_manifest_grounding as revalidate,
+    )
 
     prefix = selection.prefix + "/" if selection else PREFIX
 
@@ -353,7 +359,7 @@ def validate_certificate(repo: str, pr: int, head: str, base: str, source: Path,
         command("python", str(SCRIPT_ROOT / "check_code_growth.py"),
                 "--repo", str(source), "--base-sha", start, "--head-sha", head,
                 "--out", str(fresh))
-        report = json.loads(fresh.read_text(encoding="utf-8"))
+        report = strict_json_loads(fresh.read_text(encoding="utf-8"))
         if (report.get("status") != "passed" or report.get("subject_sha") != head
                 or report.get("blocking_files")):
             block("independent CODE-GROWTH-001 recomputation did not pass")
@@ -555,7 +561,7 @@ def publication_layout(selection: TrustedSelection | None, repo: str, pr: int) -
 
 def read_publication_certificate(bundle: Path, certificate: str, selection: TrustedSelection | None) -> dict:
     if selection is None:
-        return json.loads(safe_bundle_path(bundle, certificate).read_text(encoding="utf-8"))
+        return strict_json_loads(safe_bundle_path(bundle, certificate).read_text(encoding="utf-8"))
     cert = selection.load_scoped(bundle, "handoff-ready.json", expected_sha256=selection.certificate_sha256)
     selection.require_supported_phase(cert)
     return cert
@@ -585,7 +591,7 @@ def publish(event_path: Path, *, base_ref: str | None = None,
             required_checks: set[str] | None = None,
             skip_native_publication: bool = False,
             selection: TrustedSelection | None = None) -> str | None:
-    event = json.loads(event_path.read_text(encoding="utf-8"))
+    event = strict_json_loads(event_path.read_text(encoding="utf-8"))
     selected_base = trusted_default_base_ref(event, producer_path) if base_ref is None else base_ref
     repo, pr_number, head, base = target_from_event(event, selected_base, producer_path)
     base_ref = selected_base
@@ -608,7 +614,7 @@ def publish(event_path: Path, *, base_ref: str | None = None,
         command("gh", "run", "download", str(run_id), "--repo", repo,
                 "--name", name, "--dir", str(bundle))
         cert = read_publication_certificate(bundle, certificate, selection)
-        status = json.loads(safe_bundle_path(bundle, "handoff-certification-status.json").read_text(encoding="utf-8"))
+        status = strict_json_loads(safe_bundle_path(bundle, "handoff-certification-status.json").read_text(encoding="utf-8"))
         if (status.get("status") != "certificate-generated" or status.get("material_head_sha") != head
                 or status.get("terminal_ready") is not False or status.get("certificate_published") is not False):
             block("untrusted Action artifact is not a valid certificate-generation receipt")

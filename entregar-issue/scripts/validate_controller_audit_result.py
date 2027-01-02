@@ -5,12 +5,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import sys
 from datetime import datetime
 from pathlib import Path
 
 import jsonschema
+from audit_artifact_io import strict_json_loads
 
 
 def file_sha256(path: Path) -> str:
@@ -239,8 +239,8 @@ def main() -> int:
     args = parser.parse_args()
     schema_path = Path(__file__).resolve().parents[1] / "schemas" / "controller-audit-result.schema.json"
     try:
-        report = json.loads(args.report.read_text(encoding="utf-8"))
-        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        report = strict_json_loads(args.report.read_text(encoding="utf-8"))
+        schema = strict_json_loads(schema_path.read_text(encoding="utf-8"))
         jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker()).validate(report)
         validate_report_data(report, args.report)
     except Exception as exc:

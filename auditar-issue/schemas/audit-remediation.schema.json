@@ -184,9 +184,12 @@
                 "pattern": "^[0-9a-f]{64}$"
               },
               "equivalence": {
-                "const": "exact-command-replay"
-              }
+                "enum": ["exact-command-replay", "subject-bound-command-replay"]
+              },
+              "execution_receipt": {"type": "object"}
             },
+            "if": {"properties": {"equivalence": {"const": "subject-bound-command-replay"}}},
+            "then": {"required": ["execution_receipt"]},
             "additionalProperties": true
           },
           "reason": {

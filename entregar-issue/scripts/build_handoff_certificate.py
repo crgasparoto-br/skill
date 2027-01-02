@@ -18,11 +18,26 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from audit_artifact_io import artifact_metadata, artifact_relative_paths, load_json_artifact
-from handoff_rejection_inputs import argument_flags, prove_first_escape, register_artifacts
+from audit_artifact_io import (
+    artifact_metadata,
+    artifact_relative_paths,
+    load_json_artifact,
+)
+from handoff_rejection_inputs import (
+    argument_flags,
+    check_git_history_claim,
+    check_history_directory,
+    check_rejection_claim,
+    prove_first_escape,
+    register_artifacts,
+)
 from validate_evidence_source_locations import candidate_locations
 from validate_evidence_source_locations import validate as validate_source_locations
-from validate_handoff_certificate import completion_fields, scope_touches_code, scope_touches_tests
+from validate_handoff_certificate import (
+    completion_fields,
+    scope_touches_code,
+    scope_touches_tests,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPO_DIR = ".audit/entregar-issue"
@@ -177,6 +192,14 @@ def main() -> int:
     register_artifacts(files, first_escape_audited_sha=args.first_escape_audited_sha,
                        derived_rejection=args.derived_rejection, trusted_auditors=args.trusted_auditors)
 
+    try:
+        check_rejection_claim(args.previous_independent_rejection, artifacts=files,
+                              paths=args.allow_result_path,
+                              markers=(args.previous_audit_escape_closure, args.first_escape_audited_sha,
+                                       args.derived_rejection, args.trusted_auditors, args.postcondition_proof))
+    except ValueError as exc:
+        print(f"BLOCK: {exc}")
+        return 2
     if args.previous_independent_rejection and "audit_remediation" not in files:
         print("BLOCK: previous independent rejection requires audit-remediation.json")
         return 2
@@ -238,6 +261,18 @@ def main() -> int:
         print("BLOCK: specification snapshot issue differs from handoff subject")
         return 2
 
+    try:
+        check_history_directory(args.previous_independent_rejection, files["requirement_closure"].parent,
+                                repository=args.repository, issue=issue_number, pr=pull_request_number,
+                                root=Path(args.source_repository_root) if args.source_repository_root else None,
+                                material=args.head_sha, base=args.base_sha)
+        check_git_history_claim(args.previous_independent_rejection,
+                                Path(args.source_repository_root) if args.source_repository_root else None,
+                                material=args.head_sha, base=args.base_sha, repository=args.repository,
+                                issue=issue_number, pr=pull_request_number)
+    except Exception as exc:
+        print(f"BLOCK: rejection history: {exc}")
+        return 2
     first_escape_proof = None
     if args.first_escape_audited_sha:
         try:
@@ -312,12 +347,15 @@ def main() -> int:
         if "evidence_provenance" in files:
             handoff_args.extend(["--evidence-provenance", str(files["evidence_provenance"])])
         if args.previous_independent_rejection:
-            run([
-                sys.executable, str(ROOT / "scripts" / "validate_audit_remediation.py"),
-                "--ledger", str(files["audit_remediation"]),
-                "--audit-result", str(files["audit_source_result"]),
-                "--head-sha", args.head_sha, *preparation_args,
-            ])
+            if not args.postcondition_proof:
+                run([
+                    sys.executable, str(ROOT / "scripts" / "validate_audit_remediation.py"),
+                    "--ledger", str(files["audit_remediation"]),
+                    "--audit-result", str(files["audit_source_result"]),
+                    "--head-sha", args.head_sha, *preparation_args,
+                    *(["--repository", args.source_repository_root, "--base-sha", args.base_sha]
+                      if args.source_repository_root and not preparation_args else []),
+                ])
             handoff_args.extend([
                 "--previous-independent-rejection",
                 "--remediation-mode",
@@ -330,6 +368,7 @@ def main() -> int:
                     "--first-escape-audited-sha", args.first_escape_audited_sha,
                     "--first-escape-repository", str(Path(args.source_repository_root).resolve()),
                     "--first-escape-audit-result", str(files["audit_source_result"]),
+                    "--base-sha", args.base_sha,
                     *argument_flags(args.derived_rejection, args.trusted_auditors),
                 ])
         if systemic_reaudit:
@@ -480,7 +519,11 @@ def main() -> int:
             from handoff_postcondition import prepare_payload
             payload = prepare_payload(payload, files, out, Path(args.postcondition_plan))
         elif args.postcondition_proof or args.previous_independent_rejection:
-            from handoff_postcondition import file_metadata, finalization_paths, verify_finalization
+            from handoff_postcondition import (
+                file_metadata,
+                finalization_paths,
+                verify_finalization,
+            )
             audit = files["requirement_closure"].parent
             if args.postcondition_proof:
                 payload["postcondition_proof"] = file_metadata(Path(args.postcondition_proof), audit)

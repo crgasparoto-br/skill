@@ -184,9 +184,20 @@ def _verification_identity(cert: dict, source_repository: Path | None, expected_
     return head, base
 
 
+def _verify_legacy_ledger(ledger: dict, source: dict, source_digest: str, head: str) -> None:
+    from validate_audit_remediation import requires_subject_bound_validation, validate_ledger
+
+    # Preserve established behavioral-remediation controls; this boundary
+    # concerns deterministic execution provenance, not unrelated policy.
+    if requires_subject_bound_validation(source, ledger, head):
+        errors = validate_ledger(ledger, source, source_digest, head)
+        if errors:
+            raise ValueError("; ".join(errors))
+
+
 def verify_finalization(cert: dict, artifacts_dir: Path, source_repository: Path | None = None,
                         *, expected_base: str | None = None, require_repository: bool = False) -> None:
-    """Authenticate data first; Git-backed callers then independently execute the trusted gate."""
+    """Verify the closed ledger and independently execute every trusted postcondition."""
     from certificate_postcondition_replay import postcondition_items, verify_postcondition_plan, verify_replay, verify_replay_receipt
     require_final_phase(cert)
     audit = artifacts_dir.absolute()
@@ -198,11 +209,21 @@ def verify_finalization(cert: dict, artifacts_dir: Path, source_repository: Path
     source_path = report_path(audit, source_meta)
     source = load_json_artifact(source_path, require_object=True)
     items = postcondition_items(source)
+    from validate_audit_remediation import _validate_ledger
+
+    remediation_path = report_path(audit, (cert.get("artifacts") or {}).get("audit_remediation"))
+    ledger = load_json_artifact(remediation_path, require_object=True)
+    identity = cert.get("identity") or {}
+    head = identity.get("material_head_sha") or identity.get("head_sha")
+    source_digest = digest(safe_read(source_path))
     if not items and "postcondition_proof" not in cert:
+        _verify_legacy_ledger(ledger, source, source_digest, head)
         return
     if not items or cert.get("phase") != "final":
         raise ValueError("final postcondition certificate lacks a recognized final phase")
-    head, base = _verification_identity(cert, source_repository, expected_base, require_repository)
+    # A structurally consistent receipt is not proof of execution. Even the
+    # historical bounded postcondition must be re-run from the trusted Git blob.
+    head, base = _verification_identity(cert, source_repository, expected_base, True)
     proof, preparation, prepared, plan_path, plan, event = _proof_inputs(cert, audit)
     _verify_plan_source(plan, source, source_path, head, base, items)
     if plan.get("repository") != (cert.get("subject") or {}).get("repository"):
@@ -229,12 +250,23 @@ def verify_finalization(cert: dict, artifacts_dir: Path, source_repository: Path
     evidence_paths = finalization_paths(audit, cert["postcondition_proof"], proof, prepared)
     if not isinstance(allowed, list) or set(allowed) != set(evidence_paths):
         raise ValueError("final certificate result allowlist differs from the verified proof chain")
-    if source_repository is not None:
-        verify_postcondition_plan(plan_path, source_path, head, source_repository, expected_base=expected_base)
-        for key, receipt in paths.items():
-            verify_replay(source_repository, preparation, event, receipt, expected_command=selected[key]["command"],
-                          expected_anchor=plan["trusted_anchor_sha"], expected_material=head, expected_base=expected_base,
-                          expected_source_kind=key[0], expected_source_id=key[1])
+    verify_postcondition_plan(plan_path, source_path, head, source_repository, expected_base=expected_base)
+    authenticated = set()
+    for key, receipt in paths.items():
+        actual = verify_replay(source_repository, preparation, event, receipt, expected_command=selected[key]["command"],
+                               expected_anchor=plan["trusted_anchor_sha"], expected_material=head, expected_base=expected_base,
+                               expected_source_kind=key[0], expected_source_id=key[1])
+        if actual != verified[key]:
+            raise ValueError("authenticated replay differs from the checked finalization receipt")
+        authenticated.add(key)
+    # No key is sourced from candidate metadata, command text or a caller
+    # flag. Only the successful independent Git-backed executions above count.
+    errors, required = _validate_ledger(
+        ledger, source, source_digest, head, repository=source_repository, base_sha=expected_base)
+    if required != authenticated:
+        errors.append("verified executions do not cover exactly the original required deterministic gates")
+    if errors:
+        raise ValueError("; ".join(errors))
 
 
 def finalization_paths(audit: Path, descriptor: dict, proof: dict | None = None,

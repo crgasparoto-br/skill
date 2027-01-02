@@ -257,7 +257,7 @@ class PublicationHarness:
         certificate.write_text(json.dumps(cert), encoding="utf-8")
 
 
-def critical_reaudit_arguments(files, candidate):
+def critical_reaudit_arguments(files, candidate, *, deterministic=False):
     """Compose existing synthetic rejection fixtures; no production audit is changed."""
     rejection = importlib.import_module("entregar-issue.tests.test_independent_rejection_closure")
     replay = importlib.import_module("entregar-issue.tests.test_audit_remediation_gate_replay")
@@ -266,8 +266,11 @@ def critical_reaudit_arguments(files, candidate):
         raw = files[name].read_text(encoding="utf-8")
         files[name].write_text(raw.replace(json.dumps(HEAD), json.dumps(candidate["head"])), encoding="utf-8")
     source = audit / "audit-source-result.json"
-    replay.write(source, replay.audit(candidate["base"]))
-    rid = replay.audit(candidate["base"])["rejection_id"]
+    source_value = replay.audit(candidate["base"])
+    if not deterministic:
+        source_value["findings"][0].pop("failed_gate")
+    replay.write(source, source_value)
+    rid = source_value["rejection_id"]
     escape = rejection.escape(rid, "F-GATE-001")
     escape["revalidated_head_sha"] = candidate["head"]
     escape["required_risk_families"] = ["documentation"]
@@ -291,6 +294,11 @@ def critical_reaudit_arguments(files, candidate):
                                           "escapes": [previous]},
         "learning-closure": learning,
     }
+    if not deterministic:
+        item = values["audit-remediation"]["items"][0]
+        item["closure_kind"] = "behavioral-fix"
+        item.pop("original_failed_gate")
+        item.pop("revalidation")
     args = ["--previous-independent-rejection", "--remediation-mode", "targeted-remediation",
             "--attack-matrix", str(files["attack"]), "--risk-saturation", str(files["risk"]),
             "--inherited-controls", str(files["inherited"]), "--audit-source-result", str(source),
@@ -330,9 +338,9 @@ def certified_publisher(tmp_path, monkeypatch, request):
                           candidate["base"], candidate["head"]).splitlines()
     args = []
     profile = "light"
-    if getattr(request, "param", None) == "critical-targeted":
+    if case in {"critical-targeted", "critical-targeted-unproven-replay"}:
         profile = "critical"
-        args.extend(critical_reaudit_arguments(files, candidate))
+        args.extend(critical_reaudit_arguments(files, candidate, deterministic=case == "critical-targeted-unproven-replay"))
     for path in paths:
         args.extend(["--issue-changed-path", path])
     snapshot = json.loads(files["snapshot"].read_text(encoding="utf-8"))
@@ -349,6 +357,10 @@ def certified_publisher(tmp_path, monkeypatch, request):
         "--source-repository-root", str(candidate["repo"]),
         "--allow-result-path", PublicationHarness.proof_path, "--out", str(bundle / publisher.CERTIFICATE), *args,
     )
+    if case == "critical-targeted-unproven-replay":
+        assert result.returncode == 2 and "no trusted execution proof" in result.stdout
+        assert not (bundle / publisher.CERTIFICATE).exists()
+        return result
     assert result.returncode == 0, result.stdout
     (bundle / "handoff-certification-status.json").write_text(json.dumps({
         "status": "certificate-generated", "material_head_sha": candidate["head"],
@@ -382,6 +394,11 @@ def test_publisher_materializes_certified_execution_before_grounding(certified_p
     changed = set(git(harness.repo, "diff", "--name-only", harness.head, published).splitlines())
     cert = json.loads((harness.bundle / publisher.CERTIFICATE).read_text(encoding="utf-8"))
     assert changed == set(publisher.allowed_paths(cert))
+
+
+@pytest.mark.parametrize("certified_publisher", ["critical-targeted-unproven-replay"], indirect=True)
+def test_publisher_builder_blocks_unproven_deterministic_replay(certified_publisher):
+    assert certified_publisher.returncode == 2
 
 
 @pytest.mark.parametrize("certified_publisher", ["critical-targeted"], indirect=True)
