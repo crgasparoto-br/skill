@@ -234,7 +234,7 @@ def result_admission_corpus(cases: list) -> dict[str, bytes]:
                 "disambiguation_required": False, "reason": "finite",
             }
             payloads[case_id] = json.dumps(result, ensure_ascii=True).encode().replace(
-                br"\u00e1", "á".encode("utf-8"),
+                br"\u00e1", "á".encode(),
             )
             assert json.loads(payloads[case_id]) == result
             continue
@@ -1403,8 +1403,7 @@ def test_verify_report_rejects_inconsistent_inputs_and_mode(
     _verify_rehashed_report(tmp_path, capsys, report, diagnostic)
 
 
-def _verify_rehashed_report(tmp_path: Path, capsys: pytest.CaptureFixture,
-                            report: dict, diagnostic: str | None) -> None:
+def rehash_report(report: dict) -> None:
     records = report["cases"]
     report["summary"] = {
         "total": len(records),
@@ -1422,6 +1421,11 @@ def _verify_rehashed_report(tmp_path: Path, capsys: pytest.CaptureFixture,
     report["content_sha256"] = eval_harness.sha256_json(
         {key: value for key, value in report.items() if key not in ("generated_at", "content_sha256")}
     )
+
+
+def _verify_rehashed_report(tmp_path: Path, capsys: pytest.CaptureFixture,
+                            report: dict, diagnostic: str | None) -> None:
+    rehash_report(report)
     path = tmp_path / "report.json"
     path.write_text(json.dumps(report), encoding="utf-8")
     assert eval_harness.main(["--root", str(ROOT), "--verify-report", str(path)]) == (1 if diagnostic else 0)
@@ -1510,6 +1514,70 @@ def test_malformed_provider_outcome_does_not_abort_other_cases(monkeypatch: pyte
             assert any("response_text" in reason for reason in row["reasons"])
         else:
             assert row["status"] == "NOT_RUN" and row["observed_outcome"] == result["outcome"]
+
+
+def test_logical_report_admission_rejects_nonfinite_and_surrogate_before_replay(
+    tmp_path: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cases = [(path, case) for path, case in eval_harness.discover_cases(ROOT) if case["case_id"] == CASE_ID]
+    assert len(cases) == 1
+    monkeypatch.setattr(eval_harness, "discover_cases", lambda _root: cases)
+    result = fixture_result()
+    result["runtime"].update(trust="provider-untrusted", provider="test-provider", model="test-model")
+    provider = tmp_path / "provider.py"
+    provider.write_text(f"print({json.dumps(result)!r})\n", encoding="utf-8")
+    original = run_evaluations(ROOT, provider_command=shlex.join([sys.executable, str(provider)]))
+    assert original["summary"] == {"total": 1, "passed": 0, "failed": 0, "not_run": 1, "invalid": 0}
+    result_input = next(row for row in original["inputs"] if "result_sha256" in row)
+    assert type(result_input["elapsed_ms"]) is int and result_input["elapsed_ms"] >= 0
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid logical report must not run a canonical fixture replay")
+
+    monkeypatch.setattr(eval_harness, "run_evaluations", unexpected)
+    path = tmp_path / "report.json"
+    valid = copy.deepcopy(original)
+    # Logical consistency is not proof of an authentic runtime or observation.
+    valid["cases"][0]["reasons"].append("Olá 🧪")
+    rehash_report(valid)
+    valid_raw = json.dumps(valid, ensure_ascii=True).encode().replace(br"\u00e1", "á".encode())
+    path.write_bytes(valid_raw)
+    assert verify_report(ROOT, path) == []
+    assert eval_harness.main(["--root", str(ROOT), "--verify-report", str(path)]) == 0
+    assert "Evaluation report verification OK." in capsys.readouterr().out
+    assert path.read_bytes() == valid_raw
+
+    for number in ("NaN", "Infinity", "-Infinity", "1e999"):
+        report = copy.deepcopy(original)
+        next(row for row in report["inputs"] if "result_sha256" in row)["elapsed_ms"] = float(number)
+        rehash_report(report)
+        raw = json.dumps(report).encode()
+        if number == "1e999":
+            assert raw.count(b'"elapsed_ms": Infinity') == 1
+            raw = raw.replace(b'"elapsed_ms": Infinity', b'"elapsed_ms": 1e999', 1)
+        path.write_bytes(raw)
+        assert_invalid_logical_report(path, capsys, "JSON contém número não finito", raw)
+
+    for surrogate in ("\ud800", "\udfff"):
+        report = copy.deepcopy(original)
+        report["cases"][0]["reasons"].append(surrogate)
+        # The canonical UTF-8 digest cannot be recomputed for this input.
+        raw = json.dumps(report, ensure_ascii=True).encode()
+        path.write_bytes(raw)
+        assert_invalid_logical_report(path, capsys, "JSON contém caractere Unicode não representável em UTF-8", raw)
+
+
+def assert_invalid_logical_report(
+    path: Path, capsys: pytest.CaptureFixture, diagnostic: str, raw: bytes,
+) -> None:
+    assert verify_report(ROOT, path) == [diagnostic]
+    assert eval_harness.verify_canonical_fixture_report(ROOT, path) == [diagnostic]
+    for option in ("--verify-report", "--verify-canonical-fixture-report"):
+        assert eval_harness.main(["--root", str(ROOT), option, str(path)]) == 1
+        output = capsys.readouterr()
+        assert output.err.strip() == f"REPORT_INVALID: {diagnostic}"
+        assert not output.out
+    assert path.read_bytes() == raw
 
 
 def _canonical_report_cli(root: Path, path: Path) -> int:

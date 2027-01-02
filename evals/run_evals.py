@@ -554,7 +554,8 @@ def validate_fixture_manifest(root: Path, results_dir: Path, expected_result_nam
 def verify_report(root: Path, report_path: Path) -> list[str]:
     try:
         report = load_json(report_path, f"relatório {report_path}")
-    except HarnessError as exc:
+        require_finite_utf8_json(report)
+    except ValueError as exc:
         return [str(exc)]
     return _validate_report_consistency(report, load_schema(root, "eval-report.schema.json"))
 
@@ -563,7 +564,8 @@ def verify_canonical_fixture_report(root: Path, report_path: Path) -> list[str]:
     """Verify equivalence to the complete deterministic replay of the supplied root."""
     try:
         report = load_json(report_path, f"relatório {report_path}")
-    except HarnessError as exc:
+        require_finite_utf8_json(report)
+    except ValueError as exc:
         return [str(exc)]
     errors = _validate_report_consistency(report, load_schema(root, "eval-report.schema.json"))
     if errors:
