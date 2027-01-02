@@ -826,9 +826,11 @@ class CheckoutBindingTest(unittest.TestCase):
             self.assertEqual(report["g0"]["status"], "UNKNOWN")
             for field, invalid in (("route", "promotion"), ("parallelism", True), ("parallelism", 2),
                                    ("comparison_profile_version", True), ("base_sha", "f" * 40)):
-                with self.subTest(field=field, invalid=invalid):
-                    with self.assertRaisesRegex(ValueError, "direct-main"):
-                        baseline.validate_identity({**value, field: invalid})
+                with (
+                    self.subTest(field=field, invalid=invalid),
+                    self.assertRaisesRegex(ValueError, "direct-main"),
+                ):
+                    baseline.validate_identity({**value, field: invalid})
             with self.assertRaisesRegex(ValueError, "perfil direct-main"):
                 baseline.validate_facts({**facts, "comparison_profile_sha256": "0" * 64}, value,
                                         report["binding"]["junit_sha256"])
@@ -977,10 +979,12 @@ class CheckoutBindingTest(unittest.TestCase):
             self.assertEqual(compatible["scope"], "reference-only-not-sample")
             self.assertNotIn("samples", compatible)
             for key, invalid in (("job_id", 0), ("run_id", 2), ("head_sha", "0" * 40), ("attempt", 2)):
-                with self.subTest(key=key):
-                    with self.assertRaisesRegex(ValueError, "recibo de aquisição"):
-                        benchmark.validate_reference_receipt({**record, key: invalid}, report,
-                                                             baseline.sha256(source.read_bytes()))
+                with (
+                    self.subTest(key=key),
+                    self.assertRaisesRegex(ValueError, "recibo de aquisição"),
+                ):
+                    benchmark.validate_reference_receipt({**record, key: invalid}, report,
+                                                         baseline.sha256(source.read_bytes()))
             for invalid_source in (None, "fixture", "gh api actions/runs/2/attempts/1"):
                 with self.subTest(source=invalid_source):
                     mutated_receipt = write_json(receipt, {**record, "source": invalid_source})

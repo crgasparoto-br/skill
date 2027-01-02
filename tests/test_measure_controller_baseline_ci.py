@@ -170,9 +170,11 @@ class MeasureControllerBaselineIdentityTest(unittest.TestCase):
                 for name in module["DIRECT_FILES"]:
                     (output / name).write_bytes(b"fixture")
                 module["verify_direct_outputs"](output)
-                with patch.dict(preflight.__globals__, {"DIRECT_MAX_BYTES": 8}):
-                    with self.assertRaisesRegex(SystemExit, "excedem"):
-                        module["verify_direct_outputs"](output)
+                with (
+                    patch.dict(preflight.__globals__, {"DIRECT_MAX_BYTES": 8}),
+                    self.assertRaisesRegex(SystemExit, "excedem"),
+                ):
+                    module["verify_direct_outputs"](output)
                 (output / "stale.json").write_bytes(b"fixture")
                 with self.assertRaisesRegex(SystemExit, "inválido"):
                     module["verify_direct_outputs"](output)
