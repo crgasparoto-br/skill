@@ -579,6 +579,79 @@ class CheckoutBindingTest(unittest.TestCase):
                 baseline.checkout_binding(root, identity())
 
 
+    def test_cycle_budget_distinguishes_reference_from_exact_material_policy(self):
+        with TemporaryDirectory() as directory:
+            root = build_root(Path(directory))
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+            schema_path = root / "entregar-issue/contracts/controller-context.schema.json"
+            cli_path = root / "entregar-issue/scripts/controller_cli.py"
+            schema_path.parent.mkdir(parents=True)
+            cli_path.parent.mkdir(parents=True)
+            budgets = {"schema_version": 1, "budgets": [
+                {"phase": "flow-cycles", "ownership": "entregar-issue", "unit": "cycles", "limit": 12,
+                 "measure": "UNKNOWN", "source": "referência declarada"},
+            ]}
+
+            def commit(maximum, default, malformed=False):
+                schema_path.write_text(json.dumps({"properties": {"controller_cycle_limit": {
+                    "type": "integer", "minimum": 1, "maximum": maximum,
+                }}}), encoding="utf-8")
+                cli_path.write_text(
+                    "invalid (" if malformed else
+                    f'init.add_argument("--controller-cycle-limit", type=int, default={default}, '
+                    f'choices=range(1, {maximum + 1}))\n', encoding="utf-8",
+                )
+                subprocess.run(["git", "add", "."], cwd=root, check=True)
+                subprocess.run(["git", "commit", "-qm", "fixture policy"], cwd=root, check=True)
+                return identity(
+                    subject_sha=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
+                    tree_sha=subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=root, text=True).strip(),
+                )
+
+            def row(value):
+                report = baseline.build_report(
+                    root, value, root / "junit.xml", None,
+                    root / "config/context-budget.json", None, budgets=budgets,
+                )
+                result = report["budgets"]["rows"][0]
+                self.assertEqual(result["limit"], 12)
+                self.assertEqual(result["limit_scope"], "comparison-reference")
+                self.assertIsNone(result["consumption"])
+                self.assertEqual(result["status"], "UNKNOWN")
+                return result["effective_policy"]
+
+            original = commit(10, 10)
+            first = row(original)
+            self.assertEqual((first["maximum"], first["default"], first["configured_limit"]), (10, 10, None))
+            self.assertEqual(first["subject_sha"], original["subject_sha"])
+            self.assertEqual(first["tree_sha"], original["tree_sha"])
+            for source in first["sources"]:
+                blob = subprocess.check_output(
+                    ["git", "rev-parse", f"{original['subject_sha']}:{source['path']}"],
+                    cwd=root, text=True,
+                ).strip()
+                self.assertEqual(source["blob"], blob)
+            current = commit(8, 6)
+            self.assertEqual(row(original), first)
+            second = row(current)
+            self.assertEqual((second["maximum"], second["default"]), (8, 6))
+            self.assertNotEqual(first["sources"], second["sources"])
+            malformed = commit(8, 6, malformed=True)
+            self.assertEqual(row(malformed)["status"], "UNKNOWN")
+            self.assertEqual(row(original), first)
+            cli_path.unlink()
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "fixture missing policy"], cwd=root, check=True)
+            missing = identity(
+                subject_sha=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
+                tree_sha=subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=root, text=True).strip(),
+            )
+            self.assertEqual(row(missing)["status"], "UNKNOWN")
+            self.assertEqual(row(original), first)
+
+
 class BaselineCliTest(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = TemporaryDirectory()
@@ -707,6 +780,38 @@ class Round3BindingTest(unittest.TestCase):
         self.assertEqual(duration["source_consistency"], "UNKNOWN")
         self.assertEqual(cases["status"], "within")
         self.assertEqual(cases["consumption"], 3)
+
+    def test_suite_reference_wall_is_not_case_sum_comparison(self):
+        budgets = {"schema_version": 1, "budgets": [
+            {"phase": "suite-seconds", "ownership": "validate", "unit": "seconds", "limit": 600,
+             "measure": "suite_seconds", "source": "referência histórica de pytest",
+             "reference_value": 417.57, "reference_run": 7},
+        ]}
+        history = {"schema_version": 1, "observations": [{
+            "id": "history", "kind": "historical-index", "source": "https://example.invalid/actions/runs/7",
+            "pytest_seconds": 417.57, "provenance": "declared", "disposition": "informs-budget",
+        }]}
+        value = identity(wall_seconds=375.675)
+        payload = baseline.build_report(
+            self.root, value, self.root / "junit.xml", None,
+            self.root / "config/context-budget.json", None, history=history, budgets=budgets,
+        )
+        row = payload["budgets"]["rows"][0]
+        self.assertEqual(row["consumption"], 4.0)
+        self.assertEqual(row["consumption_basis"], "sum-case-seconds")
+        self.assertEqual(row["wall_seconds"], 375.675)
+        self.assertEqual(row["reference_value"], 417.57)
+        self.assertEqual(row["reference_basis"], "declared-pytest-wall")
+        self.assertIsNone(row["reference_delta"])
+        self.assertEqual(row["source_consistency"], "UNKNOWN")
+        self.assertEqual(row["limit_scope"], "comparison-reference")
+        self.assertEqual(row["effective_policy"]["status"], "UNKNOWN")
+        self.assertIn("base da referência `declared-pytest-wall`; comparação UNKNOWN", baseline.markdown(payload))
+
+        unbound = self.report(value, budgets=budgets)["budgets"]["rows"][0]
+        self.assertEqual(unbound["reference_basis"], "UNKNOWN")
+        self.assertIsNone(unbound["reference_delta"])
+        self.assertEqual(unbound["source_consistency"], "UNKNOWN")
 
     def test_candidates_measure_named_modules(self):
         suite = {"modules": [
@@ -1371,6 +1476,75 @@ class Round5FailClosedTest(unittest.TestCase):
         # Coorte pendente não tem material: a célula precisa dizer UNKNOWN, não `None`.
         self.assertIn("| post-246 | pending | `UNKNOWN` |", markdown)
         self.assertNotIn("| pending | `None` |", markdown)
+
+    def test_observed_checkpoint_requires_known_linked_material_and_source(self):
+        historical = "d" * 40
+        cohorts = {"schema_version": 1, "cohorts": [
+            {"id": "engineering-baseline", "status": "measured", "material": "subject"},
+            {"id": "arbitrary-246", "phase": "after-246", "status": "pending",
+             "reason": "amostra ausente", "material_sha": historical},
+            {"id": "post-247", "status": "pending", "reason": "amostra ausente"},
+            {"id": "post-g5", "status": "pending", "reason": "amostra ausente"},
+        ], "checkpoints": [
+            {"after": "#246", "cohort": "arbitrary-246", "status": "observed", "material_sha": historical,
+             "source": "registro de fixture", "disposition": "intervenção declarada, amostra ausente"},
+            {"after": "#247", "cohort": "post-247", "status": "pending", "reason": "amostra ausente"},
+            {"after": "G5", "cohort": "post-g5", "status": "pending", "reason": "amostra ausente"},
+        ]}
+        for label, field, replacement in (
+            ("missing-sha", "material_sha", None), ("unknown", "material_sha", "UNKNOWN"),
+            ("malformed", "material_sha", "not-sha"), ("uppercase", "material_sha", "D" * 40),
+            ("foreign", "material_sha", "e" * 40),
+            ("missing-source", "source", None), ("blank-source", "source", " "),
+            ("typed-source", "source", []), ("unknown-source", "source", " UNKNOWN "),
+            ("missing-disposition", "disposition", None),
+            ("blank-disposition", "disposition", ""), ("typed-disposition", "disposition", 1),
+            ("unknown-disposition", "disposition", "unknown"),
+        ):
+            with self.subTest(case=label):
+                invalid = json.loads(json.dumps(cohorts))
+                if replacement is None:
+                    del invalid["checkpoints"][0][field]
+                else:
+                    invalid["checkpoints"][0][field] = replacement
+                with self.assertRaisesRegex(ValueError, "checkpoint observado"):
+                    self.report(cohorts=invalid)
+        for material in (None, "UNKNOWN", "not-sha", "D" * 40, 1, ""):
+            with self.subTest(linked=material):
+                invalid = json.loads(json.dumps(cohorts))
+                invalid["cohorts"][1]["material_sha"] = material
+                with self.assertRaisesRegex(ValueError, "cohorts:"):
+                    self.report(cohorts=invalid)
+
+        for phase in (None, "after-247", "engineering-baseline-before-246"):
+            with self.subTest(phase=phase):
+                invalid = json.loads(json.dumps(cohorts))
+                invalid["cohorts"][1]["phase"] = phase
+                with self.assertRaisesRegex(ValueError, "checkpoint observado diverge da fase"):
+                    self.report(cohorts=invalid)
+
+        pending = json.loads(json.dumps(cohorts))
+        pending["checkpoints"][0] = {"after": "#246", "cohort": "arbitrary-246", "status": "pending",
+                                     "reason": "amostra ausente", "material_sha": "e" * 40}
+        with self.assertRaisesRegex(ValueError, "checkpoint pendente diverge do material"):
+            self.report(cohorts=pending)
+        for material in (historical, "UNKNOWN"):
+            pending["checkpoints"][0]["material_sha"] = material
+            row = self.report(cohorts=pending)["cohorts"]["checkpoints"][0]
+            self.assertEqual(row["status"], "pending")
+            self.assertEqual(row["material_sha"], material)
+
+        payload = self.report(cohorts=cohorts)
+        linked = payload["cohorts"]["cohorts"][1]
+        checkpoint = payload["cohorts"]["checkpoints"][0]
+        self.assertEqual(linked["status"], "pending")
+        self.assertEqual(linked["material_sha"], historical)
+        self.assertEqual(linked["reason"], "amostra ausente")
+        self.assertEqual(checkpoint, cohorts["checkpoints"][0])
+        self.assertNotIn("checkpoint-pending:#246", payload["unknowns"])
+        self.assertIn("cohort-pending:arbitrary-246", payload["unknowns"])
+        self.assertEqual(payload["identity"]["subject_sha"], SUBJECT)
+        self.assertEqual(payload["cohorts"]["status"], "declared")
 
     def test_empty_controls_and_history_are_unknown(self):
         self.assertEqual(baseline.controls_mapping({"schema_version": 1, "controls": []}, set())["status"], "UNKNOWN")
