@@ -392,6 +392,74 @@ def test_modified_test_coverage_requires_existing_test_candidate(candidate):
     assert missing.returncode == 2, missing.stdout
     assert "covered-by-existing candidate absent at base" in missing.stdout
 
+    # A passed extension has the same base-discovery requirement. Retain
+    # the existing test identity and all earlier covered-by-existing controls.
+    decision["decision"] = "extend-existing"
+    decision["search"]["candidates"][0]["path"] = path
+    extended = run(scenario, report)
+    assert extended.returncode == 0, extended.stdout
+
+    no_candidate = copy.deepcopy(report)
+    no_candidate["test_decisions"][0]["search"]["candidates"] = []
+    missing = run(scenario, no_candidate)
+    assert missing.returncode == 2, missing.stdout
+    assert "extend-existing lacks an identified existing test" in missing.stdout
+
+    decision["search"]["candidates"][0]["path"] = "src/money.py"
+    unknown = run(scenario, report)
+    assert unknown.returncode == 3, unknown.stdout
+    assert "candidate test discovery UNKNOWN at base for src/money.py" in unknown.stdout
+
+    decision["search"]["candidates"][0]["path"] = "tests/test_new.py"
+    missing = run(scenario, report)
+    assert missing.returncode == 2, missing.stdout
+    assert "extend-existing candidate absent at base" in missing.stdout
+
+
+def test_passed_added_extension_requires_existing_candidate_but_unknown_stays_unknown(candidate):
+    report = copy.deepcopy(candidate["report"])
+    decision = report["test_decisions"][0]
+    decision["decision"] = "extend-existing"
+    invalid = run(candidate, report)
+    assert invalid.returncode == 2, invalid.stdout
+    assert "extend-existing lacks an identified existing test" in invalid.stdout
+
+    decision["verification"] = {"status": "unknown", "reason": "runner search unavailable"}
+    unresolved = run(candidate, report)
+    assert unresolved.returncode == 3, unresolved.stdout
+    assert "runner search unavailable" in unresolved.stdout
+
+
+def test_added_extension_with_real_candidate_at_base_is_allowed(candidate):
+    repo = candidate["repo"]
+    base = candidate["head"]
+    existing = "tests/test_report.py"
+    path = "tests/test_empty_total.py"
+    content = (repo / existing).read_text(encoding="utf-8")
+    write(repo, path, content.replace("test_formatted_total", "test_empty_total")
+          .replace("total([1, 2]) == '3.00'", "total([]) == '0.00'"))
+    git(repo, "add", "--", path)
+    git(repo, "commit", "-q", "-m", "extend aggregate coverage in separate file")
+    head = git(repo, "rev-parse", "HEAD")
+    scope = {**candidate, "base": base, "head": head}
+    report = copy.deepcopy(candidate["report"])
+    report.update(subject_sha=head, base_sha=base, creations=[], references=[], replacements=[])
+    decision = report["test_decisions"][0]
+    decision.update(path=path, decision="extend-existing", scenario="empty aggregate",
+                    justification="extend existing aggregate scenario with empty input",
+                    verification=passed_verification(repo, head, path))
+    decision["search"]["candidates"] = [{
+        "path": existing, "case": "test_formatted_total", "oracle": "total formats the aggregate",
+        "comparison": "new file adds empty-aggregate case to the existing aggregate contract",
+    }]
+    valid = run(scope, report)
+    assert valid.returncode == 0, valid.stdout
+
+    decision["search"]["candidates"][0]["path"] = path
+    missing = run(scope, report)
+    assert missing.returncode == 2, missing.stdout
+    assert "extend-existing candidate absent at base" in missing.stdout
+
 
 def test_head_only_runner_configuration_cannot_prove_existing_test_coverage(tmp_path):
     """Runner discovery introduced at HEAD does not prove BASE test coverage."""
