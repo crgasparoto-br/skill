@@ -319,42 +319,93 @@ def advance_cycle(args: argparse.Namespace) -> int:
     return 0
 
 
+# A standalone installed Skill has no catalog checkout. These are the current
+# packaged contract scopes, including the two deliberately narrower packages.
+FULL_CONTRACT_SKILLS = {
+    "auditar-issue", "design-interface", "documentacao-repositorio",
+    "entregar-issue", "fluxos-conversacionais", "revisar-issue",
+}
+FULL_CONTRACT_FILES = {
+    "ci-ownership.json", "controller-context.schema.json", "gate-registry.json",
+    "github-actions-policy.md", "stage-dependencies.json", "subskill-result.schema.json",
+}
+NARROW_CONTRACT_SKILLS = {
+    "corrigir-ci": {"ci-ownership.json"},
+    "higienizar-repositorio": {"subskill-result.schema.json"},
+}
+
+
+def check_contract_file(path: Path, expected: str, label: str, failures: list[str]) -> None:
+    if not path.is_file():
+        failures.append(f"{label} missing")
+    elif hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        failures.append(f"{label} drift")
+
+
+def check_installed_contracts(
+    skill_dir: Path, expected: dict[str, str], failures: list[str]
+) -> None:
+    contracts = skill_dir / "contracts"
+    label = skill_dir.name
+    version_path = contracts / "version.json"
+    if not version_path.is_file():
+        failures.append(f"{label}: contract version missing")
+    elif load(version_path).get("contract_version") != CONTRACT_VERSION:
+        failures.append(f"{label}: contract version mismatch")
+    manifest_path = contracts / "manifest.json"
+    if not manifest_path.is_file():
+        failures.append(f"{label}: contract manifest missing")
+    else:
+        installed = load(manifest_path)
+        if installed.get("contract_version") != CONTRACT_VERSION or installed.get("files") != expected:
+            failures.append(f"{label}: contract manifest drift")
+    for name, digest in expected.items():
+        check_contract_file(contracts / name, digest, f"{label}: packaged {name}", failures)
+    if "subskill-result.schema.json" in expected:
+        check_contract_file(
+            skill_dir / "schemas" / "subskill-result.schema.json",
+            expected["subskill-result.schema.json"],
+            f"{label}: subskill schema",
+            failures,
+        )
+
+
 def validate_contracts(args: argparse.Namespace) -> int:
     skills_root = Path(args.skills_root).resolve()
-    canonical = ROOT / "contracts"
-    manifest = load(canonical / "manifest.json")
+    canonical = load(ROOT / "contracts" / "manifest.json")
+    files = canonical.get("files")
+    if (
+        canonical.get("contract_version") != CONTRACT_VERSION
+        or not isinstance(files, dict)
+        or set(files) != FULL_CONTRACT_FILES
+    ):
+        print("error: canonical contract manifest scope or version mismatch")
+        return 1
     failures: list[str] = []
+    recognized = 0
     for skill_dir in sorted(p for p in skills_root.iterdir() if p.is_dir()):
-        version_path = skill_dir / "contracts" / "version.json"
-        if not version_path.is_file():
+        if skill_dir.name in FULL_CONTRACT_SKILLS:
+            expected = files
+        elif skill_dir.name in NARROW_CONTRACT_SKILLS:
+            expected = {name: files[name] for name in NARROW_CONTRACT_SKILLS[skill_dir.name]}
+        else:
+            # Preserve the previous compatibility checks for other versioned directories.
+            version_path = skill_dir / "contracts" / "version.json"
+            if version_path.is_file():
+                if load(version_path).get("contract_version") != CONTRACT_VERSION:
+                    failures.append(f"{skill_dir.name}: contract version mismatch")
+                for folder in ("schemas", "contracts"):
+                    path = skill_dir / folder / "subskill-result.schema.json"
+                    if path.is_file():
+                        check_contract_file(
+                            path, files["subskill-result.schema.json"],
+                            f"{skill_dir.name}: {folder} subskill schema", failures,
+                        )
             continue
-        version = load(version_path)
-        if version.get("contract_version") != CONTRACT_VERSION:
-            failures.append(f"{skill_dir.name}: contract version mismatch")
-        schema_path = skill_dir / "schemas" / "subskill-result.schema.json"
-        if schema_path.is_file():
-            digest = hashlib.sha256(schema_path.read_bytes()).hexdigest()
-            if digest != manifest["files"]["subskill-result.schema.json"]:
-                failures.append(f"{skill_dir.name}: subskill schema drift")
-        contract_schema_path = skill_dir / "contracts" / "subskill-result.schema.json"
-        if contract_schema_path.is_file():
-            digest = hashlib.sha256(contract_schema_path.read_bytes()).hexdigest()
-            if digest != manifest["files"]["subskill-result.schema.json"]:
-                failures.append(f"{skill_dir.name}: packaged subskill schema drift")
-    canonical_contract_files = [
-        "stage-dependencies.json", "gate-registry.json", "ci-ownership.json", "github-actions-policy.md",
-    ]
-    for name in canonical_contract_files:
-        contract_path = skills_root / "entregar-issue" / "contracts" / name
-        if contract_path.is_file():
-            digest = hashlib.sha256(contract_path.read_bytes()).hexdigest()
-            if digest != manifest["files"][name]:
-                failures.append(f"entregar-issue: {name} drift")
-    ci_copy = skills_root / "corrigir-ci" / "contracts" / "ci-ownership.json"
-    if ci_copy.is_file():
-        digest = hashlib.sha256(ci_copy.read_bytes()).hexdigest()
-        if digest != manifest["files"]["ci-ownership.json"]:
-            failures.append("corrigir-ci: ci ownership contract drift")
+        recognized += 1
+        check_installed_contracts(skill_dir, expected, failures)
+    if not recognized:
+        failures.append("no recognized installed Skill contracts")
     if failures:
         for failure in failures:
             print(f"error: {failure}")

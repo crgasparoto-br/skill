@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,88 @@ class EcosystemContractTests(unittest.TestCase):
             str(PUBLIC_ROOT),
         ], check=False, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def validate_installed_contracts(self, root: Path, script: Path = SKILL / "scripts/controller_cli.py"):
+        return subprocess.run([
+            sys.executable,
+            str(script),
+            "validate-contracts",
+            "--skills-root",
+            str(root),
+        ], check=False, capture_output=True, text=True)
+
+    def test_validate_contracts_rejects_empty_scope(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result = self.validate_installed_contracts(Path(temporary))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("no recognized installed Skill contracts", result.stdout)
+        self.assertNotIn("contracts-valid", result.stdout)
+
+    def test_validate_contracts_accepts_complete_installed_subsets(self):
+        for skill in ("entregar-issue", "corrigir-ci", "higienizar-repositorio"):
+            if not (PUBLIC_ROOT / skill / "SKILL.md").is_file():
+                self.skipTest("cross-skill integration check requires sibling package")
+            with self.subTest(skill=skill), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                shutil.copytree(PUBLIC_ROOT / skill, root / skill)
+                result = self.validate_installed_contracts(root)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout.strip(), "contracts-valid")
+
+    def test_validate_contracts_rejects_missing_required_contracts(self):
+        for skill, relative in (
+            ("entregar-issue", "contracts/version.json"),
+            ("entregar-issue", "contracts/manifest.json"),
+            ("entregar-issue", "contracts/gate-registry.json"),
+            ("entregar-issue", "schemas/subskill-result.schema.json"),
+            ("corrigir-ci", "contracts/ci-ownership.json"),
+            ("higienizar-repositorio", "contracts/subskill-result.schema.json"),
+        ):
+            with self.subTest(skill=skill, relative=relative), tempfile.TemporaryDirectory() as temporary:
+                if not (PUBLIC_ROOT / skill / "SKILL.md").is_file():
+                    self.skipTest("cross-skill integration check requires sibling package")
+                root = Path(temporary)
+                installed = root / skill
+                shutil.copytree(PUBLIC_ROOT / skill, installed)
+                (installed / relative).unlink()
+                result = self.validate_installed_contracts(root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertNotIn("contracts-valid", result.stdout)
+                self.assertIn("missing", result.stdout)
+
+    def test_validate_contracts_preserves_unsupported_version_rejection(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            installed = root / "entregar-issue"
+            shutil.copytree(SKILL, installed)
+            version = installed / "contracts/version.json"
+            value = json.loads(version.read_text())
+            value["contract_version"] = "unsupported"
+            version.write_text(json.dumps(value), encoding="utf-8")
+            result = self.validate_installed_contracts(root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("contract version mismatch", result.stdout)
+        self.assertNotIn("contracts-valid", result.stdout)
+
+    def test_validate_contracts_rejects_reduced_manifest_and_missing_gate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            installed = root / "entregar-issue"
+            shutil.copytree(SKILL, installed)
+            manifest = installed / "contracts/manifest.json"
+            value = json.loads(manifest.read_text())
+            value["files"].pop("gate-registry.json")
+            manifest.write_text(json.dumps(value), encoding="utf-8")
+            (installed / "contracts/gate-registry.json").unlink()
+            result = self.validate_installed_contracts(root)
+            local = self.validate_installed_contracts(root, installed / "scripts/controller_cli.py")
+        self.assertEqual(local.returncode, 1, local.stdout + local.stderr)
+        self.assertIn("canonical contract manifest scope or version mismatch", local.stdout)
+        self.assertNotIn("contracts-valid", local.stdout)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("contract manifest drift", result.stdout)
+        self.assertIn("packaged gate-registry.json missing", result.stdout)
+        self.assertNotIn("contracts-valid", result.stdout)
 
     def test_reused_result_requires_verifiable_source(self):
         schema = json.loads((SKILL / "schemas/subskill-result.schema.json").read_text())
