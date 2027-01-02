@@ -1,10 +1,11 @@
 """Resolve the current reviewed dossier without selecting a different PR's archive."""
 from __future__ import annotations
 
-import json
 import stat
 import subprocess
 from typing import TYPE_CHECKING
+
+from audit_artifact_io import strict_json_loads
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -42,7 +43,7 @@ def _committed_manifest(root: Path, folder: Path) -> dict:
         _git(root, "status", "--porcelain", "--", folder.relative_to(root).as_posix()).strip()
     ):
         raise ValueError("reviewed evidence must match the clean material HEAD checkout")
-    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest = strict_json_loads(path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
         raise ValueError("unsupported reviewed evidence manifest")
     return manifest
@@ -51,7 +52,7 @@ def _committed_manifest(root: Path, folder: Path) -> dict:
 def select_reviewed_dossier(root: Path, event: Path, *, repository: str,
                             issue: int, pr: int, base_ref: str) -> Path:
     """Use a scoped dossier, or a legacy dossier bound to this exact PR."""
-    pr_event = json.loads(event.read_text(encoding="utf-8"))["pull_request"]
+    pr_event = strict_json_loads(event.read_text(encoding="utf-8"))["pull_request"]
     head_ref = (pr_event.get("head") or {}).get("ref")
     if not isinstance(head_ref, str) or not head_ref or head_ref != head_ref.strip():
         raise ValueError("missing or invalid pull_request head ref")

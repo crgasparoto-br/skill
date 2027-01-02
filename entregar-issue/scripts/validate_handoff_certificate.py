@@ -238,6 +238,17 @@ def main() -> int:
 
     artifacts_dir = Path(args.artifacts_dir).resolve()
     artifacts = cert.get("artifacts") or {}
+    history_subject = cert.get("subject") or {}
+    try:
+        handoff_rejection_inputs.check_certificate_history(
+            cert, directory=artifacts_dir, root=Path(args.source_repository_root) if args.source_repository_root else None,
+            repository=args.repository or history_subject.get("repository"),
+            issue=args.issue_number or history_subject.get("issue_number"),
+            pr=args.pull_request_number or args.pull_request or history_subject.get("pull_request_number"),
+            material=material_head, base=args.base_sha)
+    except Exception as exc:
+        errors.append(f"rejection history: {exc}")
+
     profile = str(cert.get("evidence_profile") or "critical")
     if profile not in {"light", "standard", "critical"}:
         errors.append("certificate evidence_profile is invalid")

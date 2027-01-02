@@ -15,6 +15,8 @@ import json
 import re
 from typing import Any
 
+from audit_artifact_io import strict_json_loads
+
 LEGACY_CANONICAL = "legacy-canonical"
 LEGACY_VERDICT = "legacy-verdict"
 EXTERNAL_AUDIT_V3 = "external-audit-v3"
@@ -107,8 +109,8 @@ def read_source_bytes(path: Any) -> bytes:
 
 def load_report(raw: bytes) -> dict:
     try:
-        value = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError) as exc:
+        value = strict_json_loads(raw.decode("utf-8"))
+    except (UnicodeError, ValueError) as exc:
         raise RejectionUnavailableError("audit source is not a JSON object") from exc
     if not isinstance(value, dict):
         raise RejectionUnavailableError("audit source is not a JSON object")

@@ -607,3 +607,67 @@ def test_invalid_failed_gate_cannot_be_downgraded_to_behavioral_fix(tmp_path, ma
     item.pop("revalidation")
     with pytest.raises(ValueError, match="cannot be downgraded"):
         validate_ledger(packet, source, packet["source"]["audit_report_sha256"], new)
+
+
+@pytest.mark.parametrize("members", [
+    '"failed_gate":{"deterministic":true},"failed_gate":null',
+    '"failed_gate":null,"failed_gate":{"deterministic":true}',
+    '"failed_gate":{"deterministic":true},"failed_\\u0067ate":null',
+    '"failed_gate":{"nested":{"a":1,"a":2}}',
+    '"failed_gate":{"deterministic":true,"deterministic":false}',
+])
+@pytest.mark.parametrize("transport", ["plain", "sharded"])
+def test_duplicate_source_members_fail_before_normalization_in_all_transports(tmp_path, members, transport):
+    import base64
+    import gzip
+
+    from audit_artifact_io import artifact_metadata, load_json_artifact
+
+    old, new = "a" * 40, "b" * 40
+    source = tmp_path / "audit.json"
+    raw = (f'{{"rejection_id":"audit-rejection:synthetic-gate-001","head_sha":"{old}",'
+           f'"findings":[{{"id":"F-GATE-001","remediation_mode":"targeted-remediation",{members}}}]}}').encode()
+    if transport == "plain":
+        source.write_bytes(raw)
+    else:
+        encoded = base64.b64encode(gzip.compress(raw, mtime=0))
+        part = tmp_path / "part.b64"
+        part.write_bytes(encoded)
+        source.write_text(json.dumps({"schema_version": 2, "artifact_format": "base64-shards-v1",
+            "compression": "gzip", "encoded_size": len(encoded), "decoded_size": len(raw),
+            "encoded_sha256": hashlib.sha256(encoded).hexdigest(), "decoded_sha256": hashlib.sha256(raw).hexdigest(),
+            "parts": [{"path": part.name, "size": len(encoded), "sha256": hashlib.sha256(encoded).hexdigest()}]}))
+    before = source.read_bytes()
+    for read in (load_json_artifact, artifact_metadata):
+        with pytest.raises(ValueError, match="duplicate JSON object key"):
+            read(source)
+    packet = ledger(source, old, new, "echo synthetic")
+    item = packet["items"][0]
+    item["closure_kind"] = "behavioral-fix"
+    item.pop("original_failed_gate")
+    item.pop("revalidation")
+    path = tmp_path / "ledger.json"
+    write(path, packet)
+    proc = subprocess.run([sys.executable, str(SCRIPT), "--ledger", str(path),
+                           "--audit-result", str(source), "--head-sha", new],
+                          capture_output=True, text=True, check=False)
+    assert proc.returncode == 2 and "duplicate JSON object key" in proc.stdout and "READY:" not in proc.stdout
+    assert source.read_bytes() == before
+
+
+def test_duplicate_transport_manifest_and_ledger_are_not_normalized(tmp_path):
+    from audit_artifact_io import artifact_metadata, load_json_artifact, pack_json_artifact
+
+    path = tmp_path / "audit.json"
+    path.write_text('{"nested":{"id":1,"id":2}}')
+    raw = path.read_bytes()
+    with pytest.raises(ValueError, match="duplicate JSON object key"):
+        pack_json_artifact(path, force=True)
+    assert path.read_bytes() == raw
+    path.write_text('{"artifact_format":"base64-shards-v1","artifact_format":"plain-json"}')
+    for reader in (artifact_metadata, load_json_artifact):
+        with pytest.raises(ValueError, match="duplicate JSON object key"):
+            reader(path)
+    path.write_text('{"artifact_format":"plain-json","artifact_format":"base64-shards-v1"}')
+    with pytest.raises(ValueError, match="duplicate JSON object key"):
+        load_json_artifact(path)

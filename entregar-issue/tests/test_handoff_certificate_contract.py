@@ -576,11 +576,40 @@ def test_source_location_gate_blocks_stale_evidence_and_certifies_valid_range() 
         assert missing_checkout.returncode == 2
         assert "source references require --source-repository-root" in missing_checkout.stdout
 
+        non_git = run("build_handoff_certificate.py", *arguments, "--source-repository-root", str(checkout))
+        assert non_git.returncode == 2 and "rejection history" in non_git.stdout
+
+        def git(*argv):
+            return subprocess.check_output(["git", "-C", str(checkout), *argv], text=True).strip()
+        git("init", "-q")
+        git("config", "user.name", "Fixture")
+        git("config", "user.email", "fixture@example.invalid")
+        git("add", ".")
+        git("commit", "-qm", "base")
+        real_base = git("rev-parse", "HEAD")
+        (checkout / "README.md").write_text("material start")
+        git("add", ".")
+        git("commit", "-qm", "stale range")
+        material = git("rev-parse", "HEAD")
+
+        def bind(old, new):
+            for path in base.glob("*.json"):
+                path.write_text(path.read_text().replace(old, new))
+            arguments[arguments.index("--head-sha") + 1] = new
+
+        bind(HEAD, material)
+        for path in base.glob("*.json"):
+            path.write_text(path.read_text().replace(BASE, real_base))
+        arguments[arguments.index("--base-sha") + 1] = real_base
         stale = run("build_handoff_certificate.py", *arguments, "--source-repository-root", str(checkout))
         assert stale.returncode == 2
         assert "outside 1-1" in stale.stdout
 
         target.write_text("line\n" * 6, encoding="utf-8")
+        git("add", ".")
+        git("commit", "-qm", "correct range")
+        corrected = git("rev-parse", "HEAD")
+        bind(material, corrected)
         valid = run("build_handoff_certificate.py", *arguments, "--source-repository-root", str(checkout))
         assert valid.returncode == 0, valid.stdout
         payload = json.loads(cert.read_text(encoding="utf-8"))
@@ -590,7 +619,7 @@ def test_source_location_gate_blocks_stale_evidence_and_certifies_valid_range() 
         proof = run(
             "validate_handoff_certificate.py",
             "--certificate", str(cert), "--artifacts-dir", str(base),
-            "--head-sha", HEAD, "--base-sha", BASE,
+            "--head-sha", corrected, "--base-sha", real_base,
             "--source-repository-root", str(checkout),
         )
         assert proof.returncode == 0, proof.stdout
@@ -600,7 +629,7 @@ def test_source_location_gate_blocks_stale_evidence_and_certifies_valid_range() 
         forged = run(
             "validate_handoff_certificate.py",
             "--certificate", str(cert), "--artifacts-dir", str(base),
-            "--head-sha", HEAD, "--base-sha", BASE,
+            "--head-sha", corrected, "--base-sha", real_base,
         )
         assert forged.returncode == 2
         assert "source location control is not passed" in forged.stdout
@@ -691,3 +720,65 @@ def test_deferred_mixed_clause_requires_exact_pre_handoff_coverage(monkeypatch):
     with pytest.raises(ValueError, match="verified parent-issue decision"):
         completion_fields(closure, 112)
 
+
+
+@pytest.mark.parametrize("kind", ["manifest", "source", "ledger"])
+def test_known_rejection_in_git_cannot_be_erased_by_removing_current_files(tmp_path, kind):
+    from handoff_rejection_inputs import check_git_history_claim
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    (repo / "README.md").write_text("base")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    # Legitimate first scope has no contrary Git evidence. This is not an
+    # assertion about externally stored independent audit history.
+    check_git_history_claim(False, repo, material=base, base=base, repository="owner/repo", issue=42, pr=99)
+    if kind == "manifest":
+        path = repo / ".github/handoff-evidence/issue-42/pr-99/manifest.json"
+        body = {"repository": "owner/repo", "issue_number": 42, "pull_request_number": 99,
+                "audit_history": "previous-rejection"}
+    elif kind == "source":
+        path = repo / ".audit/entregar-issue/audit-source-result.json"
+        body = {"identity": {"repository": "owner/repo", "issue_number": 42, "pull_request_number": 99},
+                "status": "rejected", "rejection_id": "audit-rejection:fixture"}
+    else:
+        path = repo / ".audit/entregar-issue/handoffs/issue-42/pr-99/audit-escape-closure.json"
+        body = {"subject": {"repository": "owner/repo", "issue_number": 42, "pull_request_number": 99}}
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(body))
+    git("add", ".")
+    git("commit", "-qm", "record rejection")
+    path.unlink()
+    git("add", "-A")
+    git("commit", "-qm", "remove current evidence")
+    material = git("rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="historical"):
+        check_git_history_claim(False, repo, material=material, base=base, repository="owner/repo", issue=42, pr=99)
+
+
+def test_explicit_history_checkout_shallow_or_missing_objects_is_not_absence(tmp_path):
+    from handoff_rejection_inputs import check_git_history_claim
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    (repo / "README.md").write_text("fixture")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    (repo / ".git/shallow").write_text(base + "\n")
+    with pytest.raises(ValueError, match="complete Git data"):
+        check_git_history_claim(False, repo, material=base, base=base, repository="owner/repo", issue=42, pr=99)
+    with pytest.raises(ValueError, match="exact material"):
+        check_git_history_claim(False, repo, material="--all", base=base, repository="owner/repo", issue=42, pr=99)

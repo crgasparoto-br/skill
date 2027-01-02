@@ -17,7 +17,9 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
+from audit_artifact_io import strict_json_loads
 from handoff_merge_preview import require_event_merge_preview
+from handoff_rejection_inputs import check_reviewed_history_claim
 from reviewed_dossier_path import select_reviewed_dossier
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -30,7 +32,7 @@ def fail(message: str) -> None:
 
 
 def read_event(path: Path, base_ref: str = "develop") -> tuple[str, int, int, str, str]:
-    event = json.loads(path.read_text(encoding="utf-8"))
+    event = strict_json_loads(path.read_text(encoding="utf-8"))
     pr = event.get("pull_request") or {}
     repo = (event.get("repository") or {}).get("full_name")
     number = pr.get("number")
@@ -121,7 +123,7 @@ def prepare(args: argparse.Namespace) -> None:
     # Resolve the authoritative merge before candidate tests; a separate
     # trusted certification job independently revalidates its ordered parents.
     preview = require_event_merge_preview(args.event, repo, pr, head, base)
-    original = json.loads(args.event.read_text(encoding="utf-8"))["pull_request"]
+    original = strict_json_loads(args.event.read_text(encoding="utf-8"))["pull_request"]
     head_ref = (original.get("head") or {}).get("ref")
     if not isinstance(head_ref, str) or not head_ref or head_ref != head_ref.strip():
         fail("missing or invalid pull_request head ref")
@@ -163,7 +165,7 @@ def prepare(args: argparse.Namespace) -> None:
 
 def record_tests(args: argparse.Namespace) -> None:
     out = args.out.resolve()
-    metadata = json.loads((out / "handoff-preflight.json").read_text(encoding="utf-8"))
+    metadata = strict_json_loads((out / "handoff-preflight.json").read_text(encoding="utf-8"))
     head = metadata["identity"]["material_head_sha"]
     check_checkout(args.root, head)
     log = out / "pytest-exact-head.log"
@@ -197,7 +199,7 @@ def _audit_path(out: Path, filename: str) -> Path:
 
 
 def _load_record(path: Path) -> dict:
-    item = json.loads(path.read_text(encoding="utf-8"))
+    item = strict_json_loads(path.read_text(encoding="utf-8"))
     if not isinstance(item, dict):
         fail(f"expected a JSON object: {path.name}")
     return item
@@ -269,6 +271,8 @@ def _resolve_certification_requirements(out: Path, args: argparse.Namespace,
     """Resolve only explicitly evidenced controls for the material diff."""
     _verify_exact_starter(out, repo, pr, issue, head, base)
     inputs, profile, start, changed = _read_certification_inputs(out, args, head)
+    check_reviewed_history_claim({**inputs, "repository": repo, "issue_number": issue},
+                                 out / ".audit" / "entregar-issue")
     required = {"specification_snapshot": "specification-snapshot.json",
                 "requirement_closure": "requirement-closure.json"}
     if profile == "standard":
@@ -362,7 +366,7 @@ def verify_certificate_completion(audit: Path, inputs: dict) -> None:
 
 def certification_dossier_event(event_path: Path, base_ref: str, expected_head_ref: str) -> Path:
     """Use the runner event for branch binding without changing the wire format."""
-    event = json.loads(event_path.read_text(encoding="utf-8"))["pull_request"]
+    event = strict_json_loads(event_path.read_text(encoding="utf-8"))["pull_request"]
     authenticated = event_path
     if "ref" not in event["head"]:
         original = os.environ.get("GITHUB_EVENT_PATH")
@@ -371,7 +375,7 @@ def certification_dossier_event(event_path: Path, base_ref: str, expected_head_r
         authenticated = Path(original)
         if read_event(authenticated, base_ref) != read_event(event_path, base_ref):
             fail("original GitHub event differs from normalized certification identity")
-        event = json.loads(authenticated.read_text(encoding="utf-8"))["pull_request"]
+        event = strict_json_loads(authenticated.read_text(encoding="utf-8"))["pull_request"]
     ref = event["head"].get("ref")
     if not isinstance(ref, str) or not ref or ref != ref.strip() or ref != expected_head_ref:
         fail("authenticated pull_request head ref differs from certification inputs")
@@ -510,7 +514,7 @@ def main() -> int:
     except (ValueError, OSError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
         if a.phase == "certify":
             _record_status(a.out.resolve(), "blocked", str(exc),
-                           (json.loads(a.event.read_text()).get("pull_request") or {}).get("head", {}).get("sha", "unknown") if a.event and a.event.is_file() else "unknown")
+                           (strict_json_loads(a.event.read_text()).get("pull_request") or {}).get("head", {}).get("sha", "unknown") if a.event and a.event.is_file() else "unknown")
         print(f"BLOCK: {exc}", file=sys.stderr)
         return 2
     return 0

@@ -18,7 +18,12 @@ no material exato. Igualdade de texto, comando aparentemente simples, tag,
 branch, helper opaco ou recibo autodeclarado nao estabelecem procedencia.
 O validador standalone recusa fechamento de replay; somente a pos-condicao
 canonica existente pode chegar a verificacao final apos reexecucao Git-backed
-independente do gate reconhecido. Sem essa prova, nao declarar READY. Ver
+independente do gate reconhecido. Sem essa prova, nao declarar READY.
+Rejeitar chaves JSON duplicadas antes de classificar fonte/ledger, inclusive
+em manifestos e shards autenticados por hash. Ausencia da flag de rejeicao
+nao elimina fonte, ledger, manifesto ou historico Git positivo; a contradicao
+bloqueia. Ausencia de ledger Git nao prova que nunca houve parecer externo.
+Ver
 [fluxo de implementacao](../../entregar-issue/references/learning-generalization.md#replay-deterministico-vinculado-ao-checkout).
 
 

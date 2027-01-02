@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import re
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path, PurePosixPath
+
+from audit_artifact_io import strict_json_loads
 
 LEGACY_PREFIX = ".audit/entregar-issue"
 LEGACY_CERT = f"{LEGACY_PREFIX}/handoff-ready.json"
@@ -94,14 +95,7 @@ class TrustedSelection:
             hashlib.sha256(raw).hexdigest(), expected_sha256
         ):
             raise ValueError(f"selected {name} does not match authenticated original bytes")
-        def unique(pairs):
-            out = {}
-            for key, value in pairs:
-                if key in out:
-                    raise ValueError("duplicate scoped JSON member")
-                out[key] = value
-            return out
-        value = json.loads(raw, object_pairs_hook=unique)
+        value = strict_json_loads(raw)
         if not isinstance(value, dict):
             raise ValueError("selected certified artifact is not a JSON object")
         return value
@@ -133,7 +127,11 @@ def scoped_path(evidence: Path, prefix: str, relative: str) -> Path:
 
 def check_scoped_artifacts(evidence: Path, prefix: str, cert: dict) -> None:
     """Check physical artifact inventory, including real transport parts before decoding."""
-    from audit_artifact_io import artifact_metadata, is_transport_manifest, load_json_artifact
+    from audit_artifact_io import (
+        artifact_metadata,
+        is_transport_manifest,
+        load_json_artifact,
+    )
 
     paths = (cert.get("certificate_commit_policy") or {}).get("allowed_paths")
     check_scoped_inventory(prefix, paths)
@@ -159,7 +157,7 @@ def check_scoped_artifacts(evidence: Path, prefix: str, cert: dict) -> None:
         raw = path.read_bytes()
         if hashlib.sha256(raw).hexdigest() != meta.get("sha256"):
             raise ValueError("selected artifact does not match authenticated original bytes")
-        manifest = json.loads(raw)
+        manifest = strict_json_loads(raw)
         if is_transport_manifest(manifest):
             check_transport_inventory(evidence, prefix, allowed, manifest)
         actual = artifact_metadata(path)

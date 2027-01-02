@@ -17,11 +17,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from action_handoff_selection import DIGEST, LEGACY_CERT, Profile, TrustedSelection
+from audit_artifact_io import strict_json_loads
 from handoff_merge_preview import (
     require_equivalent_merge_previews,
     require_event_merge_preview,
 )
 from handoff_postcondition import require_final_phase
+from handoff_rejection_inputs import check_certificate_history
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 
@@ -30,7 +32,7 @@ def load(directory: Path, name: str) -> dict:
     path = directory / name
     if path.is_symlink() or not path.is_file() or not path.stat().st_size:
         raise ValueError(f"missing or unsafe certified artifact: {name}")
-    result = json.loads(path.read_text(encoding="utf-8"))
+    result = strict_json_loads(path.read_text(encoding="utf-8"))
     if not isinstance(result, dict):
         raise ValueError(f"certified artifact must be a JSON object: {name}")
     return result
@@ -120,7 +122,10 @@ def verify_runner_inputs(evidence: Path, event: dict, root: Path | None, base_re
             raise ValueError("mixed runner certification requires authenticated gate integration")
         return
     from prepare_actions_handoff import check_checkout
-    from runner_grounding_provenance import authenticate_current_certificate_gate, protected_runner_policy
+    from runner_grounding_provenance import (
+        authenticate_current_certificate_gate,
+        protected_runner_policy,
+    )
 
     pr = event["pull_request"]
     repository, number = event["repository"]["full_name"], pr["number"]
@@ -155,7 +160,7 @@ def verify_runner_inputs(evidence: Path, event: dict, root: Path | None, base_re
 
 def verify(evidence: Path, event_path: Path, base_ref: str, *,
            selection: TrustedSelection | None = None, root: Path | None = None) -> None:
-    event = json.loads(event_path.read_text(encoding="utf-8"))
+    event = strict_json_loads(event_path.read_text(encoding="utf-8"))
     pr = event.get("pull_request") or {}
     head = (pr.get("head") or {}).get("sha")
     if (not SHA.fullmatch(str(head)) or (pr.get("base") or {}).get("ref") != base_ref
@@ -238,6 +243,10 @@ def verify(evidence: Path, event_path: Path, base_ref: str, *,
             raise ValueError("final certificate lacks artifacts or publication inventory")
     if scoped:
         selection.check_artifacts(evidence, cert)
+    check_certificate_history(
+        cert, directory=evidence / (selection.prefix if scoped else ".audit/entregar-issue"),
+        root=root, repository=identity["repository"], issue=identity["issue_number"],
+        pr=identity["pull_request_number"], material=head, base=pr.get("base", {}).get("sha"))
     if cert.get("previous_independent_rejection") or "postcondition_proof" in cert:
         from handoff_postcondition import verify_finalization
         verify_finalization(cert, evidence / ".audit/entregar-issue", root,

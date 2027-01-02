@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 
 import rejection_identity as rejection
 import rejection_view
-from audit_artifact_io import load_json_artifact, read_logical_bytes
+from audit_artifact_io import load_json_artifact, read_logical_bytes, strict_json_loads
 from git_tree_snapshot import git_run, material_parent_blob
 
 ROOT_LEDGER = ".audit/entregar-issue/audit-escape-closure.json"
@@ -77,7 +77,7 @@ def verified_git_ledger(repository: Path, source_sha: str, raw: bytes,
     """Read canonical logical bytes from authenticated Git, including every shard."""
     physical = raw
     try:
-        data = json.loads(raw.decode("utf-8"))
+        data = strict_json_loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
             raise ValueError("previous ledger must be a JSON object")
         if data.get("artifact_format") == "base64-shards-v1":
@@ -97,7 +97,7 @@ def verified_git_ledger(repository: Path, source_sha: str, raw: bytes,
                     output.parent.mkdir(parents=True, exist_ok=True)
                     output.write_bytes(blob)
                 raw, _ = read_logical_bytes(target)
-                data = json.loads(raw.decode("utf-8"))
+                data = strict_json_loads(raw.decode("utf-8"))
         if isinstance(data, dict) and "subject" not in data and trusted_base_sha and ledger_path == ROOT_LEDGER:
             # A historical subject is a derived read-only view; never rewrite the legacy bytes.
             subject = legacy_global_subject(repository, source_sha, physical, raw, _historical_object(raw), trusted_base_sha)
@@ -122,17 +122,8 @@ def verified_git_ledger(repository: Path, source_sha: str, raw: bytes,
         raise ValueError("previous global ledger cannot be validated") from exc
 
 
-def _unique_object(pairs: list[tuple]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate historical JSON field")
-        result[key] = value
-    return result
-
-
 def _historical_object(raw: bytes) -> dict:
-    value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+    value = strict_json_loads(raw)
     if not isinstance(value, dict):
         raise ValueError("historical evidence is not an object")
     return value
@@ -383,7 +374,7 @@ def load_derived_rejection(path: str | None) -> dict | None:
     """Read the verifiable view; a malformed view blocks instead of degrading to legacy."""
     if path is None:
         return None
-    value = json.loads(Path(path).read_text(encoding="utf-8"))
+    value = strict_json_loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise ValueError("derived rejection view must be a JSON object")
     return value
@@ -393,7 +384,7 @@ def load_trusted_auditors(path: str | None) -> dict | None:
     """Read the trusted auditor registry; a declared path that is unusable blocks the proof."""
     if path is None:
         return None
-    value = json.loads(Path(path).read_text(encoding="utf-8"))
+    value = strict_json_loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(value, dict) or not isinstance(value.get("auditors"), list):
         raise ValueError("trusted auditor registry must be an object with an auditor list")
     return value

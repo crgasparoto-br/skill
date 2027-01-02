@@ -16,7 +16,12 @@ import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
-from audit_artifact_io import ARTIFACT_FORMAT, artifact_metadata, load_json_artifact
+from audit_artifact_io import (
+    ARTIFACT_FORMAT,
+    artifact_metadata,
+    load_json_artifact,
+    strict_json_loads,
+)
 
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_INVENTORY_BYTES = 128 * 1024 * 1024
@@ -83,7 +88,7 @@ def safe_read(path: Path, limit: int = MAX_FILE_BYTES) -> bytes:
 
 def read_object(path: Path) -> tuple[dict, bytes]:
     raw = safe_read(path)
-    value = json.loads(raw)
+    value = strict_json_loads(raw)
     if not isinstance(value, dict):
         raise ValueError("replay input must be a JSON object")
     return value, raw

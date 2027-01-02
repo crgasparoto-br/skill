@@ -21,6 +21,29 @@ DEFAULT_SHARD_BYTES = 12 * 1024
 MAX_DECODED_BYTES = 64 * 1024 * 1024
 
 
+class AmbiguousJSONError(ValueError):
+    """Noncanonical JSON whose original bytes cannot be normalized safely."""
+
+
+def _unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise AmbiguousJSONError(f"duplicate JSON object key: {key}")
+        result[key] = value
+    return result
+
+
+def _invalid_constant(value: str) -> None:
+    raise AmbiguousJSONError(f"invalid JSON constant: {value}")
+
+
+def strict_json_loads(raw: str | bytes) -> Any:
+    """Decode UTF-8 JSON without losing duplicate object members at any depth."""
+    return json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw,
+                      object_pairs_hook=_unique_members, parse_constant=_invalid_constant)
+
+
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -72,8 +95,8 @@ def read_logical_bytes(path: Path, *, max_decoded_bytes: int = MAX_DECODED_BYTES
     path = path.resolve()
     physical = path.read_bytes()
     try:
-        parsed = json.loads(physical.decode("utf-8"))
-    except Exception:
+        parsed = strict_json_loads(physical)
+    except (UnicodeError, json.JSONDecodeError):
         return physical, None
     if not is_transport_manifest(parsed):
         return physical, None
@@ -130,13 +153,15 @@ def read_logical_bytes(path: Path, *, max_decoded_bytes: int = MAX_DECODED_BYTES
     decoded = _gunzip_limited(compressed, expected_size=expected_decoded, max_decoded_bytes=max_decoded_bytes)
     if sha256_bytes(decoded) != decoded_sha:
         raise ValueError("decoded_sha256 mismatch")
+    # Even readers requesting only metadata must reject ambiguous logical JSON.
+    strict_json_loads(decoded)
     return decoded, manifest
 
 
 def load_json_artifact(path: Path, *, require_object: bool = False) -> Any:
     logical, _ = read_logical_bytes(path)
     try:
-        value = json.loads(logical.decode("utf-8"))
+        value = strict_json_loads(logical)
     except Exception as exc:
         raise ValueError(f"invalid JSON artifact {path}: {exc}") from exc
     if require_object and not isinstance(value, dict):
@@ -214,7 +239,7 @@ def pack_json_artifact(
         return artifact_metadata(path)
 
     # Validate the logical JSON before replacing the original file.
-    json.loads(raw.decode("utf-8"))
+    strict_json_loads(raw)
     compressed = _deterministic_gzip(raw)
     encoded = base64.b64encode(compressed)
     parts_dir = path.parent / f"{path.stem}.parts"

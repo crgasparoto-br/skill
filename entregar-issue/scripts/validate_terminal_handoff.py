@@ -16,7 +16,7 @@ from pathlib import Path
 
 from action_handoff_selection import check_scoped_artifacts
 from action_handoff_selection import scoped_path as resolve_scoped_path
-from audit_artifact_io import load_json_artifact
+from audit_artifact_io import load_json_artifact, strict_json_loads
 from git_tree_snapshot import material_parent_blob
 from handoff_postcondition import require_final_phase
 from handoff_rejection_inputs import rejection_cli_args
@@ -142,7 +142,7 @@ def main() -> int:
                     or Path(args.artifacts_dir).absolute() != selected.parent):
                 raise ValueError("scoped terminal certificate or artifacts directory differs from selection")
             cert_path = selected
-            cert = json.loads(cert_path.read_bytes())
+            cert = strict_json_loads(cert_path.read_bytes())
             check_scoped_artifacts(root, prefix, cert)
         else:
             cert = load(cert_path)

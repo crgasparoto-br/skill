@@ -142,6 +142,20 @@ nao e autoridade. Nao aceitar keys de prova informadas pelo candidato.
 Uma remediacao genuinamente comportamental sem failed_gate deterministico
 mantem seus controles existentes, sem reivindicar replay.
 
+A classificacao depende dos bytes originais sem ambiguidade. Rejeitar chaves
+JSON duplicadas em qualquer objeto, inclusive ocorrencias anuladas por null,
+aliases escapados, manifestos e payloads de artefatos em shards; digest
+recalculado nao remove ambiguidade. Nao reescrever o parecer, ate mesmo para
+normalizacao. Fonte, ledger, manifesto ou historico de rejeicao observavel
+exigem recertificacao; omitir a flag booleana nao autoriza ignora-los.
+Ausencia de evidencia externa completa nao se converte em prova de inexistencia.
+A declaracao legada `verified-no-rejection` nao e um inventario externo
+autenticado; a ausencia de sinal contrario permite apenas os controles
+legados de primeira entrega, nunca a certificacao de replay. Material Git
+apresentado para verificacao de historico precisa ser completo e consultavel
+no SHA exato, com base autenticada; root nao-Git, historia rasa ou origem
+ambigua bloqueiam.
+
 Para habilitar futuramente a variante, especificar e aprovar separadamente um
 executor confiavel: allowlist/adapter definido na base protegida; planejar
 comando e argv exatos, ambiente fechado sem secrets/egress, stdin fechado,

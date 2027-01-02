@@ -17,7 +17,7 @@ from pathlib import Path
 from audit_artifact_io import load_json_artifact
 from handoff_origin import connector_origin_is_same_base_blob, subject_matches_target
 from handoff_postcondition import require_final_phase, verify_finalization
-from handoff_rejection_inputs import anchored_inputs
+from handoff_rejection_inputs import anchored_inputs, check_certificate_history
 from verify_first_audit_escape import prove_first_audit_escape
 
 SHA40 = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
@@ -241,6 +241,13 @@ def main() -> int:
         if identity.get("head_sha") != published_head:
             errors.append("certificate head_sha differs from connector snapshot")
 
+    try:
+        check_certificate_history(
+            cert, directory=args.artifacts_dir, manifest_artifacts=manifest.get("artifacts"), external_history=manifest,
+            extra_paths=manifest.get("candidate_changed_paths") or [], root=args.source_repository_root,
+            repository=repository, issue=issue_number, pr=pull_request_number, material=material_head, base=base_sha)
+    except Exception as exc:
+        errors.append(f"rejection history: {exc}")
     artifacts = cert.get("artifacts") or {}
     profile = str(cert.get("evidence_profile") or "critical")
     if profile not in {"light", "standard", "critical"}:

@@ -16,10 +16,178 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     import argparse
 
+from audit_artifact_io import strict_json_loads
 from verify_first_audit_escape import load_derived_rejection, load_trusted_auditors
 
 VIEW_ARTIFACT = "derived_rejection"
 REGISTRY_ARTIFACT = "trusted_auditors"
+
+
+# Positive evidence cannot be switched off by an optional flag. The absence
+# of these repository-scoped signals is *not* proof of no external rejection.
+REJECTION_ARTIFACTS = frozenset({
+    "audit_source_result", "audit_remediation", "learning_closure", "audit_escape_closure",
+    "previous_audit_escape_closure", "derived_rejection", "trusted_auditors",
+})
+
+
+def _history_marker(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    name = value.replace("\\", "/").rsplit("/", 1)[-1].casefold().removesuffix(".json")
+    compact = name.replace("-", "").replace("_", "")
+    return compact in {key.replace("_", "") for key in REJECTION_ARTIFACTS}
+
+
+def _artifact_markers(artifacts: dict) -> bool:
+    if not isinstance(artifacts, dict):
+        raise ValueError("history artifacts must be an object")
+    return any(_history_marker(key) or (isinstance(meta, dict) and _history_marker(meta.get("name")))
+               for key, meta in artifacts.items())
+
+
+def check_rejection_claim(declared: object, *, artifacts: dict | None = None,
+                          paths: tuple | list = (), markers: tuple | list = ()) -> None:
+    """Refuse contradictory positive evidence before any branch selection."""
+    if declared is not None and type(declared) is not bool:
+        raise ValueError("previous_independent_rejection must be an explicit boolean")
+    if declared is True:
+        return
+    if (_artifact_markers(artifacts if artifacts is not None else {})
+            or any(_history_marker(path) for path in paths)
+            or any(value is not None and value is not False for value in markers)):
+        raise ValueError("rejection history contradicts absent/false previous_independent_rejection; recertification required")
+
+
+def check_history_directory(declared: object, directory: Path | None, *,
+                            repository: str | None, issue: int | None) -> None:
+    if declared is True or directory is None or not directory.exists():
+        return
+    # This is the selected current packet directory, not the inherited global
+    # repository. An unlisted source is not made foreign by its own metadata.
+    for path in directory.iterdir():
+        if _history_marker(path.name):
+            raise ValueError(f"rejection history artifact present without recertification: {path.name}")
+
+
+def check_reviewed_history_claim(manifest: dict, directory: Path | None = None) -> None:
+    history = manifest.get("audit_history")
+    if history not in {"verified-no-rejection", "previous-rejection"}:
+        raise ValueError("reviewed audit history is absent or UNKNOWN")
+    declared = history == "previous-rejection"
+    if "previous_independent_rejection" in manifest and manifest["previous_independent_rejection"] is not declared:
+        raise ValueError("reviewed rejection history fields contradict each other")
+    check_rejection_claim(declared, artifacts=manifest.get("artifact_sha256") or {},
+                         markers=(manifest.get("remediation_mode"), manifest.get("rejection_id")))
+    check_history_directory(declared, directory, repository=manifest.get("repository"),
+                            issue=manifest.get("issue_number"))
+
+
+def _check_global_rejection_sources(root: Path, material: str, base: str, repository: str, issue: int) -> None:
+    from audit_artifact_io import sha256_bytes
+    from git_tree_snapshot import material_parent_blob
+    from rejection_identity import normalize_identity
+    from verify_first_audit_escape import ROOT_LEDGER, ledger_history, verified_global_subject
+
+    # A foreign claim in candidate-introduced metadata cannot erase history.
+    # Only source blobs already reachable from the independently trusted base
+    # may be classified foreign, and a matching historical ledger must support it.
+    for filename in ("audit-source-result.json", "audit-remediation.json"):
+        path = ".audit/entregar-issue/" + filename
+        base_records = {sha256_bytes(raw): sha for sha, raw in ledger_history(root, base, path)}
+        for _revision, raw in ledger_history(root, material, path):
+            record = strict_json_loads(raw)
+            if not isinstance(record, dict):
+                raise ValueError("historical rejection record is malformed")
+            identity = record.get("subject") or normalize_identity(record)
+            if isinstance(identity, dict) and identity.get("repository") == repository and identity.get("issue_number") == issue:
+                raise ValueError("historical same-target rejection source exists; recertification required")
+            anchor = base_records.get(sha256_bytes(raw))
+            published_ledger = material_parent_blob(root, anchor, ROOT_LEDGER) if anchor else None
+            if published_ledger is not None:
+                subject = verified_global_subject(root, anchor, published_ledger, trusted_base_sha=base)
+                if (subject.get("repository") == repository and subject.get("issue_number") != issue
+                        and (not identity.get("issue_number") or subject.get("issue_number") == identity.get("issue_number"))):
+                    continue
+            raise ValueError("historical rejection source origin is ambiguous; recertification required")
+
+
+def _check_scoped_rejection_history(root: Path, material: str, issue: int) -> None:
+    from git_tree_snapshot import git_run, material_parent_blob
+
+    # Reviewed dossiers and namespaced published handoffs belong to this issue;
+    # inspect reachable changes including creation followed by deletion.
+    prefixes = (f".github/handoff-evidence/issue-{issue}", f".audit/entregar-issue/handoffs/issue-{issue}")
+    revisions = git_run(root, "log", "--full-history", "--format=%H", material, "--", *prefixes).decode("ascii").splitlines()
+    if len(revisions) > 2000:
+        raise ValueError("rejection history exceeds proof budget")
+    for sha in dict.fromkeys([material, *revisions]):
+        names = git_run(root, "ls-tree", "-r", "--name-only", "-z", sha, "--", *prefixes).decode("utf-8").split("\0")
+        if any(_history_marker(name) for name in names):
+            raise ValueError("historical same-target rejection artifact exists; recertification required")
+        for name in names:
+            if name.endswith("/manifest.json"):
+                raw = material_parent_blob(root, sha, name)
+                manifest = strict_json_loads(raw)
+                if not isinstance(manifest, dict):
+                    raise ValueError("historical reviewed manifest is malformed")
+                if manifest.get("audit_history") == "previous-rejection":
+                    raise ValueError("historical reviewed rejection exists; recertification required")
+                check_rejection_claim(False, artifacts=manifest.get("artifact_sha256") or {},
+                                      markers=(manifest.get("remediation_mode"), manifest.get("rejection_id"),
+                                               manifest.get("previous_independent_rejection")))
+
+
+
+def check_git_history_claim(declared: object, root: Path | None, *, material: str | None,
+                            base: str | None, repository: str | None, issue: int | None,
+                            pr: int | None) -> None:
+    """Check known same-target Git evidence, not an external audit inventory."""
+    if declared is True or root is None or not isinstance(repository, str) or type(issue) is not int:
+        return
+    import re
+
+    from git_tree_snapshot import git_run
+    from verify_first_audit_escape import ensure_no_historical_ledger
+
+    if any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value) for value in (material, base)):
+        raise ValueError("rejection history cannot be checked without exact material and base")
+    for sha in (material, base):
+        git_run(root, "cat-file", "-e", sha + "^{commit}")
+    if git_run(root, "rev-parse", "--is-shallow-repository").strip() != b"false":
+        raise ValueError("rejection history requires complete Git data")
+    issue_path = f".audit/entregar-issue/issue-{issue}/audit-escape-closure.json"
+    ensure_no_historical_ledger(root, material, issue_path, repository, issue,
+                                trusted_base_sha=base, pull_request_number=pr)
+    _check_global_rejection_sources(root, material, base, repository, issue)
+    _check_scoped_rejection_history(root, material, issue)
+
+
+def check_certificate_history(cert: dict, *, directory: Path | None = None,
+                              manifest_artifacts: dict | None = None,
+                              external_history: dict | None = None,
+                              extra_paths: tuple | list = (), root: Path | None = None,
+                              repository: str | None = None, issue: int | None = None,
+                              pr: int | None = None, base: str | None = None,
+                              material: str | None = None) -> None:
+    if any(key != "previous_independent_rejection" and key.casefold().replace("_", "").replace("-", "") == "previousindependentrejection" for key in cert):
+        raise ValueError("ambiguous rejection history field; use canonical previous_independent_rejection")
+    declared = cert.get("previous_independent_rejection")
+    policy = cert.get("certificate_commit_policy") or {}
+    check_rejection_claim(declared, artifacts=cert.get("artifacts") or {},
+                          paths=policy.get("allowed_paths") or [],
+                          markers=(cert.get("remediation_mode"), cert.get("first_escape_bootstrap"),
+                                   cert.get("postcondition_proof"), cert.get("rejection_id"),
+                                   cert.get("audit_history") == "previous-rejection"))
+    external_history = external_history or {}
+    if "previous_independent_rejection" in external_history and external_history["previous_independent_rejection"] is not bool(declared):
+        raise ValueError("external rejection history contradicts certificate declaration")
+    check_rejection_claim(declared, artifacts=manifest_artifacts, paths=extra_paths,
+                          markers=(external_history.get("postcondition"), external_history.get("rejection_id"),
+                                   external_history.get("audit_history") == "previous-rejection"))
+    check_history_directory(declared, directory, repository=repository, issue=issue)
+    check_git_history_claim(declared, root, material=material, base=base,
+                            repository=repository, issue=issue, pr=pr)
 
 
 def artifact_path(cert: dict, artifacts_dir: Path | None, key: str) -> Path | None:
