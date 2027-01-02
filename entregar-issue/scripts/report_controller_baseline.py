@@ -27,6 +27,7 @@ conferidos antes de serem publicados.
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime
 import hashlib
 import json
@@ -1231,6 +1232,69 @@ def controls_mapping(controls: dict[str, Any] | None, passed: set[str]) -> dict[
             "not_executed": sorted(row["test"] for row in rows if not row["test_executed"])}
 
 
+def cycle_cli_default(source: str, minimum: int, maximum: int) -> int | None:
+    """Extrai só a declaração argparse reconhecida, sem executar código do checkout."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Attribute) and node.func.attr == "add_argument"
+             and node.args and isinstance(node.args[0], ast.Constant)
+             and node.args[0].value == "--controller-cycle-limit"]
+    if len(calls) != 1:
+        return None
+    call = calls[0]
+    keywords = {item.arg: item.value for item in call.keywords}
+    if (not isinstance(call.func.value, ast.Name) or call.func.value.id != "init"
+            or None in keywords or len(keywords) != len(call.keywords)
+            or not isinstance(keywords.get("type"), ast.Name) or keywords["type"].id != "int"):
+        return None
+    choice = keywords.get("choices")
+    default = keywords.get("default")
+    if (not isinstance(choice, ast.Call) or not isinstance(choice.func, ast.Name)
+            or choice.func.id != "range" or choice.keywords or len(choice.args) != 2
+            or not all(isinstance(arg, ast.Constant) and positive_int(arg.value) for arg in choice.args)
+            or [arg.value for arg in choice.args] != [minimum, maximum + 1]):
+        return None
+    if not isinstance(default, ast.Constant) or not positive_int(default.value):
+        return None
+    return default.value if minimum <= default.value <= maximum else None
+
+
+def cycle_policy(root: Path, identity: dict[str, Any], checkout: dict[str, Any]) -> dict[str, Any]:
+    """Lê a declaração do material medido, inclusive quando a baseline é ancestral."""
+    unknown = {"status": "UNKNOWN", "configured_limit": None,
+               "reason": "política de ciclos do material não comprovada"}
+    if checkout["status"] not in ("verified", "stored-record"):
+        return unknown
+    subject = identity["subject_sha"]
+    schema_path = "entregar-issue/contracts/controller-context.schema.json"
+    cli_path = "entregar-issue/scripts/controller_cli.py"
+    schema = git_output(root, "show", f"{subject}:{schema_path}")
+    cli = git_output(root, "show", f"{subject}:{cli_path}")
+    schema_blob = git_output(root, "rev-parse", f"{subject}:{schema_path}")
+    cli_blob = git_output(root, "rev-parse", f"{subject}:{cli_path}")
+    if (schema is None or cli is None or not SHA.fullmatch(schema_blob or "")
+            or not SHA.fullmatch(cli_blob or "")):
+        return unknown
+    try:
+        limits = json.loads(schema)["properties"]["controller_cycle_limit"]
+        minimum, maximum = limits["minimum"], limits["maximum"]
+    except (ValueError, KeyError, TypeError):
+        return unknown
+    if (limits.get("type") != "integer" or not positive_int(minimum)
+            or not positive_int(maximum) or minimum > maximum):
+        return unknown
+    default = cycle_cli_default(cli, minimum, maximum)
+    if default is None:
+        return unknown
+    return {"status": "declared-policy", "subject_sha": subject, "tree_sha": identity["tree_sha"],
+            "sources": [{"path": schema_path, "blob": schema_blob}, {"path": cli_path, "blob": cli_blob}],
+            "minimum": minimum, "maximum": maximum, "default": default,
+            "configured_limit": None, "reason": "contexto efetivo da execução não fornecido"}
+
+
 def budget_consumption(measure: str, context: dict[str, Any], suite: dict[str, Any]) -> int | float | None:
     """Consumo medido da fase; `UNKNOWN` declarado nunca vira zero."""
     if measure == "initial_load_bytes":
@@ -1242,8 +1306,21 @@ def budget_consumption(measure: str, context: dict[str, Any], suite: dict[str, A
     return None
 
 
-def budgets_report(budgets: dict[str, Any] | None, context: dict[str, Any], suite: dict[str, Any]) -> dict[str, Any]:
-    """Orçamento por fase/ownership: limite declarado, consumo medido quando a fonte existe."""
+def seconds_reference_basis(item: dict[str, Any], history: dict[str, Any] | None) -> str:
+    """A classificação é histórica declarada, não identidade de workload observado."""
+    run = item.get("reference_run")
+    if not positive_int(run) or history is None:
+        return "UNKNOWN"
+    rows = [row for row in history.get("observations", [])
+            if str(row.get("source", "")).endswith(f"/actions/runs/{run}")
+            and row.get("provenance") == "declared" and row.get("pytest_seconds") == item["reference_value"]]
+    return "declared-pytest-wall" if len(rows) == 1 else "UNKNOWN"
+
+
+def budgets_report(budgets: dict[str, Any] | None, context: dict[str, Any], suite: dict[str, Any],
+                   *, policy: dict[str, Any] | None = None, wall_seconds: float | None = None,
+                   history: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Compara referências declaradas sem apresentá-las como política efetiva."""
     if budgets is None:
         return {"status": "UNKNOWN", "reason": "orçamentos por fase não fornecidos", "rows": []}
     if budgets.get("schema_version") != 1 or not isinstance(budgets.get("budgets"), list) or not budgets["budgets"]:
@@ -1260,7 +1337,14 @@ def budgets_report(budgets: dict[str, Any] | None, context: dict[str, Any], suit
             raise ValueError(f"budgets: limite deve ser inteiro positivo em {item['phase']}")
         consumption = budget_consumption(item["measure"], context, suite)
         status = "UNKNOWN" if consumption is None else ("within" if consumption <= item["limit"] else "exceeded")
-        row = {**item, "consumption": consumption, "status": status}
+        row = {**item, "consumption": consumption, "status": status, "limit_scope": "comparison-reference"}
+        row["effective_policy"] = {"status": "UNKNOWN", "reason": "limite efetivo não vinculado ao material"}
+        if ((item["phase"], item["ownership"], item["unit"], item["measure"]) == (
+                "flow-cycles", "entregar-issue", "cycles", "UNKNOWN") and policy is not None):
+            row["effective_policy"] = policy
+        if item["measure"] == "suite_seconds":
+            row["consumption_basis"] = "sum-case-seconds"
+            row["wall_seconds"] = wall_seconds
         if item["measure"] == "suite_seconds" and suite.get("cases_without_time", 0) and suite["sum_case_seconds"] is not None:
             row["reason"] = "tempos parciais da suíte"
         # A origem numérica do orçamento é declarada e comparada com o consumo: citar um run antigo
@@ -1270,11 +1354,17 @@ def budgets_report(budgets: dict[str, Any] | None, context: dict[str, Any], suit
             if isinstance(reference, bool) or not isinstance(reference, (int, float)) or reference < 0:
                 raise ValueError(f"budgets: reference_value inválido em {item['phase']}")
             row["reference_value"] = reference
-            row["reference_delta"] = None if consumption is None else round(consumption - reference, 6)
-            row["source_consistency"] = (
-                "UNKNOWN" if consumption is None
-                else ("consistent" if row["reference_delta"] == 0 else "divergent")
-            )
+            if item["measure"] == "suite_seconds":
+                # A referência histórica pode ser tempo de execução pytest, não soma dos casos.
+                row["reference_basis"] = seconds_reference_basis(item, history)
+                row["reference_delta"] = None
+                row["source_consistency"] = "UNKNOWN"
+            else:
+                row["reference_delta"] = None if consumption is None else round(consumption - reference, 6)
+                row["source_consistency"] = (
+                    "UNKNOWN" if consumption is None
+                    else ("consistent" if row["reference_delta"] == 0 else "divergent")
+                )
         rows.append(row)
     return {"status": "declared", "source": budgets.get("source") or "UNKNOWN", "rows": rows}
 
@@ -1319,6 +1409,44 @@ def reconciliation_record(recon: dict[str, Any] | None) -> dict[str, Any]:
     return {"status": "declared", "entries": entries}
 
 
+def pending_cohort_material(item: dict[str, Any]) -> str:
+    material = item.get("material_sha")
+    if material is None or material == "UNKNOWN":
+        return "UNKNOWN"
+    if not isinstance(material, str) or not SHA.fullmatch(material):
+        raise ValueError("cohorts: material_sha pendente deve ser SHA ou UNKNOWN")
+    return material
+
+
+def known_checkpoint_metadata(value: Any) -> bool:
+    return non_empty(value) and value.strip().casefold() != "unknown"
+
+
+def validate_checkpoint_observation(item: dict[str, Any], linked: dict[str, Any]) -> None:
+    """Identidade/intervenção declarada não transforma a coorte em medida."""
+    material = item.get("material_sha")
+    if not isinstance(material, str) or not SHA.fullmatch(material):
+        raise ValueError("cohorts: checkpoint observado exige material_sha válido")
+    if not all(known_checkpoint_metadata(item.get(key)) for key in ("source", "disposition")):
+        raise ValueError("cohorts: checkpoint observado exige source e disposition conhecidos")
+    if material != linked["material_sha"]:
+        raise ValueError("cohorts: checkpoint observado diverge do material da coorte")
+    expected_phase = {"#246": "after-246", "#247": "after-247", "G5": "after-g5"}[item["after"]]
+    if linked.get("phase") != expected_phase:
+        raise ValueError("cohorts: checkpoint observado diverge da fase da coorte")
+
+
+def checkpoint_material_record(item: dict[str, Any], linked: dict[str, Any]) -> dict[str, Any]:
+    if item["status"] == "observed":
+        validate_checkpoint_observation(item, linked)
+    elif "material_sha" in item:
+        material = pending_cohort_material(item)
+        if material != "UNKNOWN" and linked["material_sha"] not in ("UNKNOWN", material):
+            raise ValueError("cohorts: checkpoint pendente diverge do material da coorte")
+        return {**item, "material_sha": material}
+    return item
+
+
 def cohorts_record(cohorts: dict[str, Any] | None, identity: dict[str, Any]) -> dict[str, Any]:
     """Coortes e checkpoints por intervenção, distintos da coorte medida.
 
@@ -1350,13 +1478,12 @@ def cohorts_record(cohorts: dict[str, Any] | None, identity: dict[str, Any]) -> 
             raise ValueError(f"cohorts: {item['id']} mediu outro material")
         if item["status"] == "pending" and not non_empty(item.get("reason")):
             raise ValueError(f"cohorts: {item['id']} pendente exige motivo")
-        if item["status"] == "pending" and not material:
-            # Coorte pendente não tem material lido: a ausência precisa aparecer como UNKNOWN,
-            # nunca como `None`, para que o Markdown não pareça um SHA nulo.
-            material = "UNKNOWN"
+        if item["status"] == "pending":
+            material = pending_cohort_material(item)
         rows.append({**item, "material_sha": material})
     if identity["cohort"] not in ids:
         raise ValueError(f"cohorts: a coorte medida {identity['cohort']} precisa estar declarada")
+    linked_cohorts = {row["id"]: row for row in rows}
     checkpoints = cohorts.get("checkpoints")
     if not isinstance(checkpoints, list):
         raise ValueError("cohorts: checkpoints são obrigatórios")
@@ -1374,7 +1501,7 @@ def cohorts_record(cohorts: dict[str, Any] | None, identity: dict[str, Any]) -> 
             raise ValueError(f"cohorts: checkpoint {item['after']} pendente exige motivo")
         if item["cohort"] not in ids:
             raise ValueError(f"cohorts: checkpoint {item['after']} aponta coorte não declarada")
-        points.append(item)
+        points.append(checkpoint_material_record(item, linked_cohorts[item["cohort"]]))
     if after != set(CHECKPOINTS):
         raise ValueError("cohorts: checkpoints de #246, #247 e G5 são obrigatórios")
     return {"status": "declared", "cohorts": rows, "checkpoints": points}
@@ -1524,7 +1651,11 @@ def build_report(root: Path, identity: dict[str, Any], junit: Path, facts: Path 
     g0_report = g0_record(g0, root, identity)
     history_report = history_baseline(history)
     control_report = controls_mapping(controls, passed_ids)
-    budget_report = budgets_report(budgets, context, suite)
+    wall = identity.get("wall_seconds")
+    if wall is None and facts_data is not None:
+        wall = facts_data.get("pytest_seconds")
+    policy = cycle_policy(root, identity, checkout) if budgets is not None else None
+    budget_report = budgets_report(budgets, context, suite, policy=policy, wall_seconds=wall, history=history_report)
     recon_report = reconciliation_record(recon)
     hotspot_data = hotspot_report(suite, hotspots)
     cohort_data = cohorts_record(cohorts, identity)
@@ -1668,6 +1799,24 @@ def cost_lines(report: dict[str, Any]) -> list[str]:
                 f"| {row['phase']} | {row['ownership']} | {row['limit']} | {row['unit']} | "
                 f"{consumption} | {reference} | {row['status']} | {row['source']} |"
             )
+        if any(row.get("limit_scope") == "comparison-reference" for row in report["budgets"]["rows"]):
+            lines.append("")
+            lines.append("Os limites da tabela são referências de comparação, não política efetiva.")
+            for row in report["budgets"]["rows"]:
+                policy = row.get("effective_policy", {})
+                if policy.get("status") == "declared-policy":
+                    lines.append(
+                        f"- Política de ciclos do subject `{policy['subject_sha']}`: "
+                        f"máximo {policy['maximum']}, padrão {policy['default']}; "
+                        "limite configurado UNKNOWN."
+                    )
+                if row.get("consumption_basis") == "sum-case-seconds":
+                    wall = row.get("wall_seconds")
+                    lines.append(
+                        f"- Tempo de suíte: soma dos casos; parede {wall if wall is not None else 'UNKNOWN'} s; "
+                        f"base da referência `{row.get('reference_basis', 'UNKNOWN')}`; comparação UNKNOWN."
+                    )
+            lines.append("Política efetiva das demais fases: UNKNOWN no relatório.")
     else:
         lines.append("UNKNOWN: " + report["budgets"]["reason"])
     lines += ["", "## Candidatos de custo", "", "| Candidato | Casos | Segundos | Estado |", "| --- | ---: | ---: | --- |"]
