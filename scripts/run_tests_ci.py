@@ -84,6 +84,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--serial", action="store_true", help="desliga o paralelismo")
     args = parser.parse_args(argv)
 
+    # The repository's pytest configuration is canonical; inherited command-line options
+    # can narrow collection or suppress execution even when the wrapper returns zero.
+    if os.environ.get("PYTEST_ADDOPTS"):
+        print("SUÍTE CANÔNICA: PYTEST_ADDOPTS externo não é permitido", file=sys.stderr)
+        return 1
+
     root = Path(args.root).resolve()
     try:
         # Um único diretório com limpeza obrigatória inclui falhas de preparo e do lock.

@@ -16,6 +16,13 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import run_tests_ci  # noqa: E402 - importado depois de inserir scripts no sys.path
 
 
+@pytest.fixture(autouse=True)
+def isolated_pytest_options(monkeypatch) -> None:
+    # Direct pytest may select this module using a parent option. The nested
+    # canonical runner is a separate invocation; only explicit negatives inherit it.
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+
+
 def test_workers_never_exceed_available_cpus(monkeypatch) -> None:
     monkeypatch.setattr(os, "cpu_count", lambda: 2)
     assert run_tests_ci.workers_for(8) == 2
@@ -173,6 +180,7 @@ assert temp.is_dir() and prefix.is_dir()
             cwd=checkout, check=True,
         )
         environment = os.environ.copy()
+        environment["PYTEST_ADDOPTS"] = ""
         environment.update(TMPDIR=str(external), TEMP=str(checkout), TMP=str(checkout))
         result = subprocess.run(
             [sys.executable, "-B", str(ROOT / "scripts/run_tests_ci.py"), "--root", str(checkout),
@@ -183,6 +191,34 @@ assert temp.is_dir() and prefix.is_dir()
         assert "1 passed" in result.stdout
         assert list(external.iterdir()) == []
         assert run_tests_ci.residue_problems(checkout) == []
+
+        # The actual runner previously accepted inherited collection-only options:
+        # the subprocess returned zero without executing the probe. Keep the same
+        # isolated checkout and real runner, changing only the external option.
+        environment["PYTEST_ADDOPTS"] = "--collect-only"
+        refused = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "scripts/run_tests_ci.py"), "--root", str(checkout),
+             "--serial", "--require-clean"],
+            env=environment, capture_output=True, text=True, check=False,
+        )
+        assert refused.returncode == 1, refused.stdout + refused.stderr
+        assert "PYTEST_ADDOPTS" in refused.stderr
+        assert list(external.iterdir()) == []
+        assert run_tests_ci.residue_problems(checkout) == []
+
+
+@pytest.mark.parametrize("override", ["--collect-only", "-k test_probe"])
+def test_inherited_pytest_options_rejected_before_preparation(tmp_path: Path, monkeypatch, capsys, override: str) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    monkeypatch.setenv("PYTEST_ADDOPTS", override)
+    calls = []
+    monkeypatch.setattr(run_tests_ci, "temporary_parent", lambda *args: calls.append("prepare"))
+    monkeypatch.setattr(run_tests_ci, "run", lambda *args: calls.append("run") or 0)
+    assert run_tests_ci.main(["--root", str(checkout), "--serial"]) == 1
+    assert calls == []
+    assert "PYTEST_ADDOPTS" in capsys.readouterr().err
+    assert list(checkout.iterdir()) == []
 
 
 def test_symlink_to_checkout_temp_is_rejected(tmp_path: Path, monkeypatch, capsys) -> None:
