@@ -724,7 +724,6 @@ class CheckoutBindingTest(unittest.TestCase):
             cases = (
                 ("missing copy", {paths[1]: None}, 0),
                 ("whitespace-only copy drift", {paths[1]: originals[paths[1]] + b"\n"}, 0),
-                ("invalid UTF-8 guidance", {paths[3]: originals[paths[3]] + b"\xff"}, 1),
                 ("malformed contract", {paths[0]: b"{", paths[1]: b"{"}, 0),
                 ("typed mode drift", dict.fromkeys(paths[:2], originals[paths[0]].replace(
                     b'"waits_until_terminal": false', b'"waits_until_terminal": 0')), 0),
@@ -747,6 +746,28 @@ class CheckoutBindingTest(unittest.TestCase):
                     self.assertNotIn("maximum", actual[unknown_index])
                     self.assertEqual(actual[1 - unknown_index]["status"], "declared-policy")
                     self.assertEqual(report(original)["budgets"]["effective_policy_dimensions"], rows)
+
+            # Context cost still rejects an invalid UTF-8 reference in the current checkout.
+            # The independent policy reader has to tolerate that same blob in historical material.
+            invalid_bytes = originals[paths[3]] + b"\xff"
+            invalid = commit("invalid UTF-8 historical guidance", {paths[3]: invalid_bytes})
+            self.assertEqual(subprocess.check_output(
+                ["git", "show", f"{invalid['subject_sha']}:{paths[3]}"], cwd=root,
+            ), invalid_bytes)
+            with self.assertRaises(UnicodeDecodeError):
+                report(invalid)
+            restored = commit("restore valid guidance", {})
+            historical = report(invalid)
+            self.assertEqual(historical["binding"]["checkout"]["status"], "stored-record")
+            actual = historical["budgets"]["effective_policy_dimensions"]
+            self.assertEqual(actual[0]["status"], "declared-policy")
+            self.assertEqual(actual[0]["subject_sha"], invalid["subject_sha"])
+            self.assertEqual(actual[1]["status"], "UNKNOWN")
+            self.assertNotIn("maximum", actual[1])
+            self.assertEqual(report(original)["budgets"]["effective_policy_dimensions"], rows)
+            self.assertEqual(
+                [row["maximum"] for row in report(restored)["budgets"]["effective_policy_dimensions"]], [1, 1],
+            )
 
 
 class BaselineCliTest(unittest.TestCase):
