@@ -1,0 +1,334 @@
+{
+  "schema_version": 2,
+  "issue": "#248",
+  "claim": "real-execution",
+  "sum_individual_gains": false,
+  "baseline": {
+    "status": "pending",
+    "cohort": "direct-main-prospective",
+    "repository": "crgasparoto-br/skill",
+    "route": "direct-main",
+    "reason": "coorte comparavel ainda nao congelada; referencia historica V1 preservada"
+  },
+  "candidate": {
+    "status": "pending",
+    "cohort": "direct-main-prospective",
+    "repository": "crgasparoto-br/skill",
+    "route": "direct-main",
+    "reason": "intervencao e coorte comparavel ainda nao congeladas; nenhuma amostra coletada"
+  },
+  "measurement": {
+    "rounds": 6,
+    "min_rounds": 6,
+    "warmup_rounds": 1,
+    "sequence": [
+      "B",
+      "A",
+      "A",
+      "A",
+      "B",
+      "A",
+      "A",
+      "A",
+      "B",
+      "B",
+      "A",
+      "A",
+      "A",
+      "B",
+      "A",
+      "A",
+      "A",
+      "B"
+    ],
+    "noise_basis": "aa",
+    "relevance": 0.05
+  },
+  "metrics": [
+    {
+      "id": "suite.wall_seconds",
+      "source": "suite",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": true,
+      "denominator": "one full pytest run",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "relevance": 0.05,
+      "scenario": "normal"
+    },
+    {
+      "id": "suite.sum_case_seconds",
+      "source": "suite",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "sum of case seconds in one full pytest run",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "scenario": "normal"
+    },
+    {
+      "id": "suite.cases",
+      "source": "suite",
+      "unit": "cases",
+      "direction": "informational",
+      "primary": false,
+      "denominator": "cases discovered in one full pytest run",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "scenario": "normal"
+    },
+    {
+      "id": "suite.skipped",
+      "source": "suite",
+      "unit": "cases",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "cases discovered in one full pytest run",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "scenario": "normal"
+    },
+    {
+      "id": "context.initial_load_bytes",
+      "source": "context",
+      "unit": "bytes",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "initial control-plane load for one delivery",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "scenario": "normal"
+    },
+    {
+      "id": "quality.control_overhead_seconds",
+      "source": "quality",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "normal",
+      "denominator": "extra A/A rounds per benchmark",
+      "aggregation": "standalone",
+      "provenance": "observed"
+    },
+    {
+      "id": "context.repeated_commands",
+      "source": "context",
+      "unit": "commands",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "commands in one delivery session",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "scenario": "normal"
+    },
+    {
+      "id": "workflow.accumulated_minutes",
+      "source": "workflow",
+      "unit": "minutes",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "direct-main: CI minutes for one delivery in main",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "scenario": "normal",
+      "route_scope": "direct-main"
+    },
+    {
+      "id": "workflow.reexecutions",
+      "source": "workflow",
+      "unit": "runs",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "direct-main: workflow runs for one delivery in main",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "scenario": "normal",
+      "route_scope": "direct-main"
+    },
+    {
+      "id": "workflow.transient_error.seconds",
+      "source": "workflow",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "transient-error",
+      "denominator": "direct-main: one transient failure in one delivery in main",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "route_scope": "direct-main"
+    },
+    {
+      "id": "workflow.uncertain_write.seconds",
+      "source": "workflow",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "uncertain-write",
+      "denominator": "direct-main: one uncertain write in one delivery in main",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "route_scope": "direct-main"
+    },
+    {
+      "id": "workflow.resume.seconds",
+      "source": "workflow",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "resume",
+      "denominator": "direct-main: one resumed workflow in one delivery in main",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "route_scope": "direct-main"
+    },
+    {
+      "id": "workflow.limit_reached.seconds",
+      "source": "workflow",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "limit-reached",
+      "denominator": "direct-main: one limit-reached run in one delivery in main",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "route_scope": "direct-main"
+    },
+    {
+      "id": "workflow.redundant_calls",
+      "source": "workflow",
+      "unit": "calls",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "normal",
+      "denominator": "direct-main: workflow calls for one delivery in main",
+      "aggregation": "standalone",
+      "provenance": "observed",
+      "route_scope": "direct-main"
+    },
+    {
+      "id": "hotspot.tests.test_eval_harness.seconds",
+      "source": "suite",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "scenario": "normal",
+      "hotspot": "tests.test_eval_harness",
+      "denominator": "one hotspot case in one full pytest run",
+      "aggregation": "component",
+      "provenance": "observed"
+    },
+    {
+      "id": "delivery.seconds",
+      "source": "delivery",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "direct-main: one pull request from open to merge in main",
+      "aggregation": "component",
+      "provenance": "observed",
+      "scenario": "normal",
+      "route_scope": "direct-main"
+    },
+    {
+      "id": "promotion.seconds",
+      "source": "promotion",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "not-applicable: pure develop-to-main promotion",
+      "aggregation": "component",
+      "provenance": "observed",
+      "scenario": "normal",
+      "applicability": "not-applicable"
+    },
+    {
+      "id": "end_to_end.seconds",
+      "source": "end-to-end",
+      "unit": "seconds",
+      "direction": "lower-is-better",
+      "primary": false,
+      "denominator": "direct-main: one issue from branch to main merge/publication when applicable",
+      "aggregation": "end-to-end",
+      "provenance": "observed",
+      "scenario": "normal",
+      "route_scope": "direct-main"
+    }
+  ],
+  "quality": {
+    "status": "pending",
+    "reason": "coortes e controles equivalentes aguardam prova no material exato"
+  },
+  "checkpoints": [
+    {
+      "id": "#245/G0",
+      "cohort": "g0-pre-migration",
+      "status": "read-only"
+    },
+    {
+      "id": "#245/engineering-baseline",
+      "cohort": "ci-baseline-245",
+      "status": "measured"
+    },
+    {
+      "id": "#246",
+      "cohort": "post-246",
+      "status": "pending"
+    },
+    {
+      "id": "#247",
+      "cohort": "post-247",
+      "status": "pending"
+    },
+    {
+      "id": "G5",
+      "cohort": "post-g5",
+      "status": "not-applicable",
+      "reason": "rota prospectiva direct-main conforme #327; G5 nao executado"
+    },
+    {
+      "id": "main-promotion",
+      "cohort": "main-promotion",
+      "status": "not-applicable",
+      "reason": "rota prospectiva direct-main conforme #327; G5 nao executado"
+    }
+  ],
+  "interventions": [
+    {
+      "id": "#246",
+      "checkpoint": "#246",
+      "cohort": "post-246",
+      "attribution": "combined",
+      "overlaps": [
+        "#247"
+      ]
+    },
+    {
+      "id": "#247",
+      "checkpoint": "#247",
+      "cohort": "post-247",
+      "attribution": "combined",
+      "overlaps": [
+        "#246"
+      ]
+    }
+  ],
+  "meta": {
+    "target_reduction": 0.3,
+    "metric": "suite.wall_seconds"
+  },
+  "limitations": [
+    "sem amostras prospectivas; V1/G0 e observacoes historicas preservados",
+    "promocao pura e G5 nao aplicaveis; nao equivalem a zero nem ganho",
+    "tempo humano e filas nao observaveis ficam UNKNOWN",
+    "nenhuma mudanca de escopo ou cobertura e permitida sem preservacao comprovada"
+  ],
+  "promotion": {
+    "status": "not-applicable",
+    "repository": "crgasparoto-br/skill",
+    "reason": "repositorio com main oficial unica conforme #327/PR #337 e #248 v8; nenhuma homologacao G5",
+    "evidence": "performance-critical-path-gate.md#sha256:34590c2b20884033b9d86dbdcdc5e392d6653b33362f5c392509d1fdbab2979f"
+  },
+  "route": "direct-main"
+}

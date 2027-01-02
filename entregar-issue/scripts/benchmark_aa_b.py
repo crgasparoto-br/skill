@@ -20,7 +20,7 @@ import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from benchmark_aa_b_plan import SOURCES, validate_plan
+from benchmark_aa_b_plan import NOT_APPLICABLE, SOURCES, validate_plan
 from benchmark_aa_b_stats import classify, is_number, noise_estimate, relative_delta, summarize
 
 MAX_INPUT = 64 * 1024 * 1024
@@ -121,6 +121,17 @@ def unknown_metric(metric: dict[str, Any], reason: str) -> dict[str, Any]:
     }
 
 
+def unavailable_metric(metric: dict[str, Any], reason: str) -> dict[str, Any]:
+    item = unknown_metric(metric, reason)
+    if metric.get("applicability") == NOT_APPLICABLE:
+        item.update({
+            "classification": NOT_APPLICABLE,
+            "reason": "promocao pura nao integra a rota direta em main",
+            "disposition": "not-applicable; sem amostra, zero ou ganho",
+        })
+    return item
+
+
 def evaluate_meta(meta: dict[str, Any], metrics: list[dict[str, Any]]) -> dict[str, Any]:
     target = meta["target_reduction"]
     found = next((item for item in metrics if item["id"] == meta["metric"]), None)
@@ -189,6 +200,40 @@ def verdict_of(metrics: list[dict[str, Any]], quality_errors: list[str]) -> str:
     return "approved"
 
 
+def append_unavailable(report: dict[str, Any], metric: dict[str, Any], reason: str, direct_main: bool) -> None:
+    item = unavailable_metric(metric, reason) if direct_main else unknown_metric(metric, reason)
+    report["metrics"].append(item)
+    if item["classification"] == "unknown":
+        report["unknowns"].append(metric["id"])
+
+
+def comparability(baseline: dict[str, Any], candidate: dict[str, Any], pending: bool) -> dict[str, Any]:
+    if pending:
+        return dict.fromkeys((
+            "same_repository", "same_environment", "same_command",
+            "same_cache_policy", "same_parallelism", "same_cohort", "workload",
+        ), "UNKNOWN")
+    return {
+        "same_repository": baseline.get("repository") == candidate.get("repository"),
+        "same_environment": baseline.get("environment") == candidate.get("environment"),
+        "same_command": baseline.get("command") == candidate.get("command"),
+        "same_cache_policy": baseline.get("cache_policy") == candidate.get("cache_policy"),
+        "same_parallelism": baseline.get("parallelism") == candidate.get("parallelism"),
+        "same_cohort": baseline.get("cohort") == candidate.get("cohort"),
+        "workload": "identical" if baseline.get("workload") == candidate.get("workload") else "differs",
+    }
+
+
+def direct_main_evidence_ok(
+    report: dict[str, Any], promotion: dict[str, Any], root: Path | None, pending: bool,
+) -> bool:
+    route_errors = evidence_errors({"promotion.evidence": promotion["evidence"]}, root)
+    if root is None and report["claim"] == "real-execution" and not pending:
+        route_errors.append("direct-main: evidencia de aplicabilidade exige leitura do arquivo")
+    report["quality_errors"].extend(route_errors)
+    return not report["quality_errors"]
+
+
 def evaluate(plan: Any, source: str | None = None, root: Path | None = None) -> dict[str, Any]:
     report: dict[str, Any] = {
         "schema_version": 1, "issue": plan.get("issue") if isinstance(plan, dict) else None,
@@ -206,6 +251,9 @@ def evaluate(plan: Any, source: str | None = None, root: Path | None = None) -> 
     report["errors"], report["quality_errors"] = errors, quality_errors
     if errors:
         return report
+    direct_main = plan.get("schema_version") == 2
+    if direct_main:
+        report.update({"schema_version": 2, "route": plan["route"]})
     baseline, candidate = context["baseline"], context["candidate"]
     quality, promotion = context["quality"], context["promotion"]
     pending = (
@@ -217,21 +265,9 @@ def evaluate(plan: Any, source: str | None = None, root: Path | None = None) -> 
     report["baseline"] = {key: baseline.get(key) for key in ("cohort", "subject_sha", "tree_sha", "status", "provenance", "runner")}
     report["candidate"] = {key: candidate.get(key) for key in ("cohort", "subject_sha", "tree_sha", "status", "provenance", "runner")}
     report["promotion"] = promotion
-    if pending:
-        report["comparability"] = dict.fromkeys((
-            "same_repository", "same_environment", "same_command",
-            "same_cache_policy", "same_parallelism", "same_cohort", "workload",
-        ), "UNKNOWN")
-    else:
-        report["comparability"] = {
-            "same_repository": baseline.get("repository") == candidate.get("repository"),
-            "same_environment": baseline.get("environment") == candidate.get("environment"),
-            "same_command": baseline.get("command") == candidate.get("command"),
-            "same_cache_policy": baseline.get("cache_policy") == candidate.get("cache_policy"),
-            "same_parallelism": baseline.get("parallelism") == candidate.get("parallelism"),
-            "same_cohort": baseline.get("cohort") == candidate.get("cohort"),
-            "workload": "identical" if baseline.get("workload") == candidate.get("workload") else "differs",
-        }
+    if direct_main and not direct_main_evidence_ok(report, promotion, root, pending):
+        return report
+    report["comparability"] = comparability(baseline, candidate, pending)
     report["decision"] = {
         "noise_basis": "aa", "relevance": context["measurement"].get("relevance"),
         "rounds": context["measurement"].get("rounds"),
@@ -245,8 +281,7 @@ def evaluate(plan: Any, source: str | None = None, root: Path | None = None) -> 
         report["verdict"] = "inconclusive"
         report["quality"] = {"status": "pending", "reason": quality.get("reason")}
         for metric in plan.get("metrics", []):
-            report["metrics"].append(unknown_metric(metric, "material, qualidade ou promocao pendente"))
-            report["unknowns"].append(metric.get("id"))
+            append_unavailable(report, metric, "material, qualidade ou promocao pendente", direct_main)
         report["summary_by_source"] = summarize_sources(report["metrics"])
         report["meta"] = evaluate_meta(plan["meta"], report["metrics"])
         return report
@@ -254,7 +289,7 @@ def evaluate(plan: Any, source: str | None = None, root: Path | None = None) -> 
         "quality.semantic_evidence": quality.get("semantic_evidence") or "",
         "quality.junit_evidence": quality.get("junit_evidence") or "",
         "quality.control_map": quality.get("control_map") or "",
-        "promotion.evidence": promotion.get("evidence") or "",
+        **({} if direct_main else {"promotion.evidence": promotion.get("evidence") or ""}),
     }, root))
     report["limitations"] = report["limitations"] + [
         "digests de evidencia sao conferidos pelo CLI; a cadeia de promocao e declaracao tipada verificada pela auditoria independente"
@@ -271,8 +306,7 @@ def evaluate(plan: Any, source: str | None = None, root: Path | None = None) -> 
     }
     for metric in plan["metrics"]:
         if not has_samples(metric):
-            report["metrics"].append(unknown_metric(metric, "metrica pre-declarada sem amostra observada"))
-            report["unknowns"].append(metric["id"])
+            append_unavailable(report, metric, "metrica pre-declarada sem amostra observada", direct_main)
             continue
         report["metrics"].append(evaluate_metric(metric, context["measurement"], baseline, candidate, plan["claim"], quality_ok))
     report["summary_by_source"] = summarize_sources(report["metrics"])
@@ -293,6 +327,8 @@ def fmt(value: Any) -> str:
 
 
 def before_after(item: dict[str, Any]) -> tuple[str, str]:
+    if item["classification"] == NOT_APPLICABLE:
+        return "N/A", "N/A"
     if item["classification"] == "unknown":
         reference = item.get("baseline_reference") or {}
         return fmt(reference.get("value")), "UNKNOWN"
@@ -340,6 +376,9 @@ def _decision_lines(report: dict[str, Any]) -> list[str]:
 def _metric_table_lines(report: dict[str, Any]) -> list[str]:
     lines = ["", "## Metricas", "", "| Metrica | Fonte | Cenario | Primaria | Mediana A1 | Mediana A2 | Mediana B | Delta rel. | Delta abs. | Ruido A/A | Dispersao | Limiar | Classificacao | Aceito |", "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |"]
     for item in report["metrics"]:
+        if item["classification"] == NOT_APPLICABLE:
+            lines.append(f"| `{item['id']}` | promotion | {item.get('scenario')} | False | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | not-applicable | nao |")
+            continue
         if item["classification"] == "unknown":
             lines.append(f"| `{item['id']}` | {item.get('source')} | {item.get('scenario')} | {item.get('primary')} | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | unknown | nao |")
             continue
@@ -366,6 +405,9 @@ def _hotspot_lines(report: dict[str, Any]) -> list[str]:
 def _sample_lines(report: dict[str, Any]) -> list[str]:
     lines = ["", "## Amostras brutas", ""]
     for item in report["metrics"]:
+        if item["classification"] == NOT_APPLICABLE:
+            lines.append(f"- `{item['id']}`: N/A; nenhuma amostra de promocao.")
+            continue
         if item["classification"] == "unknown":
             lines.append(f"- `{item['id']}`: sem amostra; referencia baseline {item.get('baseline_reference') or 'UNKNOWN'}.")
             continue
@@ -386,6 +428,9 @@ def _quality_lines(report: dict[str, Any]) -> list[str]:
     ]
     if quality.get("errors"):
         lines.append(f"- Falhas: {'; '.join(quality['errors'])}.")
+    if promotion.get("status") == NOT_APPLICABLE:
+        lines.append(f"- Promocao: N/A; motivo: {promotion.get('reason')}; evidencia: {promotion.get('evidence')}.")
+        return lines
     lines.append(f"- Promocao: status `{promotion.get('status')}`; reexecucao na main: {promotion.get('main_reexecution', 'UNKNOWN')}; cadeia: {promotion.get('chain', 'UNKNOWN')}; garantia preservada: {promotion.get('guarantee_preserved', 'UNKNOWN')}.")
     return lines
 
@@ -396,7 +441,9 @@ def _stage_lines(report: dict[str, Any]) -> list[str]:
         if item["source"] not in STAGES:
             continue
         before, after = before_after(item)
-        delta = "UNKNOWN" if item["classification"] == "unknown" else fmt(item["delta"])
+        delta = {"unknown": "UNKNOWN", NOT_APPLICABLE: "N/A"}.get(item["classification"])
+        if delta is None:
+            delta = fmt(item["delta"])
         lines.append(f"| `{item['id']}` | {item['denominator']} | {before} | {after} | {delta} | {item['classification']} |")
     lines.append("- End-to-end nao e somado a delivery/promotion; tempo humano e filas nao observaveis ficam UNKNOWN.")
     return lines
@@ -427,6 +474,8 @@ def _summary_lines(report: dict[str, Any]) -> list[str]:
     lines = ["", "## Resumo por fonte", "", "| Fonte | Total | Ganho | Regressao | Ruido | UNKNOWN |", "| --- | ---: | ---: | ---: | ---: | ---: |"]
     for source, counts in sorted((report.get("summary_by_source") or {}).items()):
         lines.append(f"| {source} | {counts.get('total', 0)} | {counts.get('improvement', 0)} | {counts.get('regression', 0)} | {counts.get('within-noise', 0)} | {counts.get('unknown', 0)} |")
+    if report.get("schema_version") == 2:
+        lines.append("- N/A: " + str(sum(counts.get(NOT_APPLICABLE, 0) for counts in report["summary_by_source"].values())) + " (nao e UNKNOWN nem ganho).")
     return lines
 
 

@@ -37,6 +37,10 @@ QUALITY_FLAGS = (
     "validation_abandoned", "duplicate_writes", "rate_limit_ignored", "coverage_reduced",
 )
 PROMOTION_CHAIN = ("develop_protected", "main_protected", "authenticated_chain", "novel_content")
+DIRECT_MAIN = "direct-main"
+NOT_APPLICABLE = "not-applicable"
+PROMOTION_CHECKPOINTS = {"G5": "post-g5", "main-promotion": "main-promotion"}
+DIRECT_MAIN_SOURCES = ("workflow", "delivery", "end-to-end")
 
 
 def text(value: Any) -> bool:
@@ -304,7 +308,9 @@ def validate_quality(quality: Any, errors: list[str], quality_errors: list[str])
     return quality
 
 
-def validate_checkpoints(checkpoints: Any, errors: list[str]) -> list[dict[str, Any]]:
+def validate_checkpoints(
+    checkpoints: Any, errors: list[str], *, direct_main: bool = False,
+) -> list[dict[str, Any]]:
     if not isinstance(checkpoints, list) or not checkpoints:
         errors.append("checkpoints: lista nao vazia obrigatoria")
         return []
@@ -320,10 +326,20 @@ def validate_checkpoints(checkpoints: Any, errors: list[str]) -> list[dict[str, 
         if item["id"] in seen:
             errors.append(f"{label}: checkpoint duplicado")
         seen.add(item["id"])
-        if item.get("status") not in CHECKPOINT_STATUSES:
+        if direct_main and item["id"] in PROMOTION_CHECKPOINTS:
+            if (set(item) != {"id", "cohort", "status", "reason"}
+                    or item.get("cohort") != PROMOTION_CHECKPOINTS[item["id"]]
+                    or item.get("status") != NOT_APPLICABLE
+                    or not text(item.get("reason"))):
+                errors.append(f"{label}: promocao/G5 exige not-applicable e motivo")
+        elif direct_main and item["cohort"] in PROMOTION_CHECKPOINTS.values():
+            errors.append(f"{label}: coorte historica de promocao reservada ao checkpoint not-applicable")
+        elif item.get("status") not in CHECKPOINT_STATUSES:
             errors.append(f"{label}.status invalido")
         if "G0" in item["id"].upper() and item.get("status") == "measured":
             errors.append(f"{label}: G0 e somente leitura e nao pode ser remedido aqui")
+    if direct_main and not set(PROMOTION_CHECKPOINTS).issubset(seen):
+        errors.append("checkpoints: G5 e main-promotion precisam manter disposicao explicita")
     return checkpoints
 
 
@@ -368,11 +384,23 @@ def validate_interventions(
     return interventions
 
 
-def validate_promotion(promotion: Any, errors: list[str], quality_errors: list[str]) -> dict[str, Any]:
+def validate_promotion(
+    promotion: Any, errors: list[str], quality_errors: list[str], *, direct_main: bool = False,
+) -> dict[str, Any]:
     if not isinstance(promotion, dict):
         errors.append("promotion: objeto obrigatorio")
         return {"status": "declared"}
     status = promotion.get("status", "declared")
+    if direct_main:
+        if (
+            set(promotion) != {"status", "reason", "evidence", "repository"}
+            or status != NOT_APPLICABLE
+            or not text(promotion.get("reason"))
+            or not evidence(promotion.get("evidence"))
+            or not text(promotion.get("repository"))
+        ):
+            errors.append("promotion: direct-main exige not-applicable, motivo e evidencia por digest, sem cadeia ficticia")
+        return promotion
     if status not in ARM_STATUSES:
         errors.append("promotion.status invalido")
         return {"status": "declared"}
@@ -436,9 +464,12 @@ def validate_metrics_collection(
 
 
 def validate_plan_requirements(
-    plan: dict[str, Any], metrics: list[Any], errors: list[str], quality_errors: list[str],
+    plan: dict[str, Any], metrics: list[Any], errors: list[str], quality_errors: list[str], *, direct_main: bool = False,
 ) -> dict[str, Any]:
-    scenarios = {item.get("scenario", "normal") for item in metrics if isinstance(item, dict)}
+    scenarios = {
+        item.get("scenario", "normal") for item in metrics if isinstance(item, dict)
+        and (not direct_main or (item.get("source") != "promotion" and "applicability" not in item))
+    }
     if "normal" not in scenarios:
         errors.append("metrics: cenario normal obrigatorio")
     if not scenarios - {"normal"}:
@@ -452,8 +483,8 @@ def validate_plan_requirements(
         for item in metrics
     ):
         errors.append("amostra declarada exige quality.status 'declared'")
-    checkpoints = validate_checkpoints(plan.get("checkpoints"), errors)
-    promotion = validate_promotion(plan.get("promotion"), errors, quality_errors)
+    checkpoints = validate_checkpoints(plan.get("checkpoints"), errors, direct_main=direct_main)
+    promotion = validate_promotion(plan.get("promotion"), errors, quality_errors, direct_main=direct_main)
     interventions = validate_interventions(plan.get("interventions"), plan.get("sum_individual_gains"), checkpoints, errors)
     validate_meta(plan.get("meta"), metrics, errors)
     return {"quality": quality, "checkpoints": checkpoints, "promotion": promotion, "interventions": interventions}
@@ -471,12 +502,71 @@ def validate_comparability(baseline: dict[str, Any], candidate: dict[str, Any], 
         errors.append("workload: entrypoint, operacoes ou parametros diferem entre baseline e candidate")
 
 
+def validate_direct_main_metric(metric: dict[str, Any], errors: list[str]) -> None:
+    if metric.get("source") == "promotion":
+        if (
+            metric.get("id") != "promotion.seconds"
+            or metric.get("primary") is not False
+            or metric.get("applicability") != NOT_APPLICABLE
+            or metric.get("scenario", "normal") != "normal"
+            or not set(metric).issubset({"id", "source", "unit", "direction", "primary", "denominator",
+                                        "aggregation", "provenance", "scenario", "applicability"})
+        ):
+            errors.append("promotion.seconds: apenas disposicao not-applicable, sem amostras ou referencias numericas")
+    elif "applicability" in metric or metric.get("id") == "promotion.seconds":
+        errors.append("not-applicable reservado a metrica de promocao")
+    elif metric.get("source") in DIRECT_MAIN_SOURCES:
+        denominator = metric.get("denominator")
+        if metric.get("route_scope") != DIRECT_MAIN or not isinstance(denominator, str) or not denominator.startswith("direct-main: "):
+            errors.append("metricas da rota direta exigem route_scope e denominador direct-main")
+
+
+def validate_direct_main_arm(label: str, arm: Any, repository: Any, errors: list[str]) -> None:
+    if not isinstance(arm, dict) or arm.get("route") != DIRECT_MAIN:
+        errors.append(f"{label}.route precisa ser direct-main")
+        return
+    if arm.get("repository") != repository:
+        errors.append(f"{label}.repository diverge da disposicao de rota")
+    if arm.get("status", "declared") == "pending":
+        return
+    workload = arm.get("workload")
+    params = workload.get("params") if isinstance(workload, dict) else None
+    for key in ("versions_sha256", "configuration_sha256"):
+        value = params.get(key) if isinstance(params, dict) else None
+        if not isinstance(value, str) or not DIGEST.fullmatch(value):
+            errors.append(f"{label}.workload.params.{key} exige digest de versoes/configuracao comparaveis")
+
+
+def validate_direct_main(plan: dict[str, Any], metrics: list[Any], errors: list[str]) -> None:
+    if plan.get("route") != DIRECT_MAIN:
+        errors.append("schema_version 2 exige route direct-main")
+    promotion = plan.get("promotion")
+    repository = promotion.get("repository") if isinstance(promotion, dict) else None
+    for label in ("baseline", "candidate"):
+        validate_direct_main_arm(label, plan.get(label), repository, errors)
+    for metric in metrics:
+        if isinstance(metric, dict):
+            validate_direct_main_metric(metric, errors)
+    if not any(isinstance(metric, dict) and metric.get("source") == "promotion" for metric in metrics):
+        errors.append("metrics: promocao not-applicable precisa ser registrada")
+    interventions = plan.get("interventions")
+    if isinstance(interventions, list) and any(
+        isinstance(item, dict) and (
+            item.get("checkpoint") in PROMOTION_CHECKPOINTS or item.get("id") in PROMOTION_CHECKPOINTS
+            or item.get("cohort") in PROMOTION_CHECKPOINTS.values()
+        ) for item in interventions
+    ):
+        errors.append("intervencoes de promocao/G5 nao podem contribuir na rota direta")
+
+
 def validate_plan(plan: Any) -> tuple[list[str], list[str], dict[str, Any]]:
     errors: list[str] = []
     quality_errors: list[str] = []
     if not isinstance(plan, dict):
         return ["plano precisa ser objeto JSON"], [], {}
-    errors += ["schema_version precisa ser 1"] if plan.get("schema_version") != 1 else []
+    direct_main = type(plan.get("schema_version")) is int and plan["schema_version"] == 2
+    if not direct_main and plan.get("schema_version") != 1:
+        errors.append("schema_version precisa ser 1")
     errors += ["issue obrigatoria"] if not text(plan.get("issue")) else []
     if plan.get("claim") not in CLAIMS:
         errors.append("claim precisa ser real-execution ou fixture-validation")
@@ -484,7 +574,9 @@ def validate_plan(plan: Any) -> tuple[list[str], list[str], dict[str, Any]]:
     candidate = validate_arm("candidate", plan.get("candidate"), errors)
     measurement = validate_measurement(plan.get("measurement"), errors)
     metrics = validate_metrics_collection(plan.get("metrics"), measurement, baseline, candidate, errors)
-    requirements = validate_plan_requirements(plan, metrics, errors, quality_errors)
+    requirements = validate_plan_requirements(plan, metrics, errors, quality_errors, direct_main=direct_main)
+    if direct_main:
+        validate_direct_main(plan, metrics, errors)
     declared = baseline and candidate and baseline.get("status") == "declared" and candidate.get("status") == "declared"
     workloads = (
         baseline.get("workload") if isinstance(baseline, dict) else None,
