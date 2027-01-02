@@ -14,6 +14,7 @@ import http.client
 import json
 import os
 import re
+import runpy
 import shutil
 import signal
 import socket
@@ -626,8 +627,47 @@ def runner_metadata() -> dict[str, str]:
     }
 
 
+def direct_main_browser_scope(checkout: str) -> tuple[str, bool]:
+    # Only the official opt-in measurement route may read the canonical local admission.
+    guards = {
+        "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "crgasparoto-br/skill",
+        "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+        "GITHUB_WORKFLOW_REF": "crgasparoto-br/skill/.github/workflows/controller-baseline.yml@refs/heads/main",
+        "GITHUB_WORKFLOW_SHA": checkout, "GITHUB_SHA": checkout,
+        "CONTROLLER_BASELINE_DIRECT_MAIN": "true", "CONTROLLER_BASELINE_EXPECTED_SHA": checkout,
+        "GITHUB_RUN_ATTEMPT": "1",
+    }
+    if not re.fullmatch(r"[a-f0-9]{40}", checkout) or any(os.environ.get(key) != value for key, value in guards.items()):
+        raise BrowserProtocolError("ADMISSION: unsupported direct-main measurement identity")
+    root = FIXTURE.parents[3].resolve()
+    relative = "scripts/measure_controller_baseline_ci.py"
+    source = root / relative
+    try:
+        # Do not load a foreign or persistently modified local producer. The exact
+        # trusted checkout was also bound by runner_metadata and the outer producer.
+        committed = subprocess.run(
+            ["git", "show", f"{checkout}:{relative}"], cwd=root, capture_output=True, check=True, timeout=5,
+        ).stdout
+        if source.is_symlink() or not source.is_file() or not source.resolve().is_relative_to(root):
+            raise BrowserProtocolError("ADMISSION: direct-main admission source unavailable")
+        with source.open("rb") as stream:
+            observed = stream.read(len(committed) + 1)
+        if observed != committed:
+            raise BrowserProtocolError("ADMISSION: direct-main admission source differs from checkout")
+        canonical = runpy.run_path(str(source))
+        data = canonical["direct_admission"](root)
+    except (OSError, subprocess.SubprocessError, SystemExit, KeyError, ValueError, TypeError, ImportError, SyntaxError):
+        raise BrowserProtocolError("ADMISSION: direct-main measurement admission failed") from None
+    if data.get("subject_sha") != checkout or data.get("base_sha") != checkout or data.get("base_ref") != "main":
+        raise BrowserProtocolError("ADMISSION: direct-main measurement material differs")
+    # Measurement is full by definition, not an unchanged-scope push/PR diff.
+    return checkout, True
+
+
 def browser_scope(checkout: str) -> tuple[str, bool]:
     event_name = os.environ.get("GITHUB_EVENT_NAME")
+    if event_name == "workflow_dispatch":
+        return direct_main_browser_scope(checkout)
     event_path = os.environ.get("GITHUB_EVENT_PATH")
     if not event_path or event_name not in ("push", "pull_request"):
         raise BrowserProtocolError("ADMISSION: unsupported hosted event")
@@ -712,6 +752,8 @@ def test_real_component_keyboard_loading_and_reduced_motion() -> None:
             pytest.skip("NOT_RUN: browser qualification requires the official hosted event")
         base, applicable = browser_scope(record["checkout"])
         record["scope_base"] = base
+        if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+            record["scope_mode"] = "direct-main-full-measurement"
         if not applicable:
             record["result"] = "NOT_APPLICABLE_UNCHANGED_SCOPE"
             pytest.skip("NOT_RUN: exact browser/design/runner scope unchanged")
@@ -1045,6 +1087,8 @@ def test_real_visual_depth_before_after() -> None:
             pytest.skip("NOT_RUN: browser qualification requires the official hosted event")
         base, applicable = browser_scope(record["checkout"])
         record["scope_base"] = base
+        if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+            record["scope_mode"] = "direct-main-full-measurement"
         if not applicable:
             record["result"] = "NOT_APPLICABLE_UNCHANGED_SCOPE"
             pytest.skip("NOT_RUN: exact browser/design/runner scope unchanged")
@@ -1222,3 +1266,95 @@ def test_checkout_identity_exact_local_git_metadata(monkeypatch: pytest.MonkeyPa
     metadata = runner_metadata()
     assert metadata["checkout"] == actual
     assert "result" not in metadata and "checkout_identity_reason" not in metadata
+
+
+def test_direct_main_browser_scope_uses_exact_readonly_measurement_admission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Actual disposable Git objects and event bytes; this tests admission only,
+    # not a hosted run, Chromium result, or product approval.
+    root = tmp_path / "repo"
+    source = root / "scripts/measure_controller_baseline_ci.py"
+    source.parent.mkdir(parents=True)
+    original = (Path(__file__).resolve().parents[2] / "scripts/measure_controller_baseline_ci.py").read_bytes()
+    source.write_bytes(original)
+    fixture = root / "design-interface/tests/fixtures/operational-submit.html"
+    fixture.parent.mkdir(parents=True)
+    fixture.write_bytes(FIXTURE.read_bytes())
+
+    def git(*arguments: str) -> str:
+        return subprocess.run(["git", *arguments], cwd=root, capture_output=True, text=True,
+                              check=True, timeout=5).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "user.name", "Test")
+    git("add", ".")
+    git("commit", "-qm", "synthetic admission base")
+    base = git("rev-parse", "HEAD")
+    (root / "unrelated.txt").write_text("unrelated", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "unrelated change")
+    checkout = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", checkout)
+    event = tmp_path / "event.json"
+    payload = {"ref": "refs/heads/main", "repository": {"full_name": "crgasparoto-br/skill"},
+               "inputs": {"direct_main": "true", "expected_sha": checkout}}
+    event.write_text(json.dumps(payload), encoding="utf-8")
+    env = {
+        "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "crgasparoto-br/skill",
+        "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_EVENT_PATH": str(event),
+        "GITHUB_REF": "refs/heads/main", "GITHUB_WORKFLOW_REF":
+            "crgasparoto-br/skill/.github/workflows/controller-baseline.yml@refs/heads/main",
+        "GITHUB_SHA": checkout, "GITHUB_WORKFLOW_SHA": checkout, "GITHUB_RUN_ID": "1",
+        "GITHUB_RUN_ATTEMPT": "1", "GITHUB_WORKFLOW": "Measure controller baseline", "GITHUB_JOB": "measure",
+        "CONTROLLER_BASELINE_DIRECT_MAIN": "true", "CONTROLLER_BASELINE_EXPECTED_SHA": checkout,
+        "RUNNER_ENVIRONMENT": "github-hosted", "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64",
+        "ImageOS": "ubuntu26", "ImageVersion": "20261214.36.1",
+    }
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    for key in ("GITHUB_BASE_REF", "GITHUB_HEAD_REF", "PYTEST_ADDOPTS", "PYTEST_PLUGINS",
+                "PYTEST_DISABLE_PLUGIN_AUTOLOAD", "PYTHONPATH", "PYTHONHOME"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr("platform.machine", lambda: "x86_64")
+    monkeypatch.setattr("platform.python_version", lambda: "3.12.16")
+    monkeypatch.setitem(globals(), "FIXTURE", fixture)
+    # No runner output directory is allocated or mutated by this read-only recheck.
+    assert browser_scope(checkout) == (checkout, True)
+    assert git("status", "--porcelain", "--untracked-files=all") == ""
+
+    for key, value in (
+        ("GITHUB_EVENT_NAME", "schedule"), ("GITHUB_REF", "refs/heads/develop"),
+        ("GITHUB_REPOSITORY", "example/repo"), ("GITHUB_WORKFLOW_REF", "other/workflow@refs/heads/main"),
+        ("GITHUB_WORKFLOW_SHA", base), ("GITHUB_SHA", base), ("CONTROLLER_BASELINE_EXPECTED_SHA", base),
+        ("CONTROLLER_BASELINE_DIRECT_MAIN", "false"), ("GITHUB_RUN_ATTEMPT", "2"),
+        ("GITHUB_RUN_ID", "0"), ("GITHUB_JOB", "other"),
+    ):
+        with monkeypatch.context() as invalid:
+            invalid.setenv(key, value)
+            with pytest.raises(BrowserProtocolError, match="ADMISSION:"):
+                browser_scope(checkout)
+    for invalid_payload in (
+        {**payload, "ref": "develop"},
+        {**payload, "repository": {"full_name": "example/repo"}},
+        {**payload, "inputs": {"direct_main": "true", "expected_sha": base}},
+        {**payload, "inputs": {"direct_main": "false", "expected_sha": checkout}},
+    ):
+        event.write_text(json.dumps(invalid_payload), encoding="utf-8")
+        with pytest.raises(BrowserProtocolError, match="measurement admission failed"):
+            browser_scope(checkout)
+    event.write_text(json.dumps(payload), encoding="utf-8")
+    assert browser_scope(checkout) == (checkout, True)
+
+    # The same unrelated-only diff in an ordinary push/PR still has no browser applicability.
+    for event_name, ordinary in (("push", {"before": base}), ("pull_request", {"pull_request": {"base": {"sha": base}}})):
+        with monkeypatch.context() as ordinary_env:
+            ordinary_env.setenv("GITHUB_EVENT_NAME", event_name)
+            event.write_text(json.dumps(ordinary), encoding="utf-8")
+            assert browser_scope(checkout) == (base, False)
+    event.write_text(json.dumps(payload), encoding="utf-8")
+    source.write_bytes(original + b"\n# synthetic persistent drift\n")
+    with pytest.raises(BrowserProtocolError, match="source differs from checkout"):
+        browser_scope(checkout)

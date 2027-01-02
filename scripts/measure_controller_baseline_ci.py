@@ -261,11 +261,13 @@ def verify_direct_event(expected: str, repository: str) -> None:
         raise SystemExit("direct-main: evento original diverge da autorização")
 
 
-def direct_preflight(root: Path) -> tuple[dict, Path]:
+def direct_admission(root: Path) -> dict:
+    """Read-only identity checks shared by the producer and its synthetic browser qualification."""
     expected = os.environ.get("CONTROLLER_BASELINE_EXPECTED_SHA", "")
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     guards = {
         "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "CONTROLLER_BASELINE_DIRECT_MAIN": "true",
         "GITHUB_REF": "refs/heads/main", "RUNNER_ENVIRONMENT": "github-hosted",
         "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64",
         "GITHUB_WORKFLOW_REF": f"{repository}/.github/workflows/controller-baseline.yml@refs/heads/main",
@@ -291,6 +293,11 @@ def direct_preflight(root: Path) -> tuple[dict, Path]:
     data = identity(root, 0.0, direct=True)
     if data["head_sha"] is not None or not re.fullmatch(r"[0-9a-f]{40}", data["tree_sha"]):
         raise SystemExit("direct-main: identidade da árvore ou evento incompatível")
+    return data
+
+
+def direct_preflight(root: Path) -> tuple[dict, Path]:
+    data = direct_admission(root)
     data.update(direct_profile(root))
     runner_temp = os.environ.get("RUNNER_TEMP")
     if not runner_temp:
