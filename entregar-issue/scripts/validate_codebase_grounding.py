@@ -304,20 +304,27 @@ def check_existing_test_decision(
     errors: list[str], unknown: list[str],
     base_configs: dict[str, tuple[str, ...]],
 ) -> None:
-    """Check that existing coverage was discoverable before the change."""
-    if item["decision"] != "covered-by-existing":
+    """Check that claimed existing coverage/extension was discoverable before the change."""
+    decision = item["decision"]
+    if decision == "extend-existing":
+        # An unavailable search can remain UNKNOWN; only a passed extension
+        # claims that an identifiable pre-existing test has been extended.
+        if operation not in {"added", "modified"} or item["verification"]["status"] != "passed":
+            return
+    elif decision != "covered-by-existing":
         return
     candidates = item["search"]["candidates"]
     if operation in {"added", "modified"} and not candidates:
-        errors.append(f"GROUND-TEST-001: covered-by-existing lacks an identified existing test: {path}")
-    if operation == "added":
+        errors.append(f"GROUND-TEST-001: {decision} lacks an identified existing test: {path}")
+    if operation == "added" and decision == "covered-by-existing":
         errors.append(f"GROUND-TEST-001: added test cannot be classified covered-by-existing: {path}")
-    if operation != "modified":
+        return
+    if operation not in {"added", "modified"}:
         return
     for candidate in candidates:
         existing = candidate["path"]
         if read_at(repo, base, existing) is None:
-            errors.append(f"GROUND-TEST-001: covered-by-existing candidate absent at base: {existing}")
+            errors.append(f"GROUND-TEST-001: {decision} candidate absent at base: {existing}")
         elif not is_test_path(existing, pytest_configs=base_configs):
             # A HEAD-only runner setting cannot prove that the candidate was
             # discoverable before the change. Preserve UNKNOWN rather than
