@@ -1339,10 +1339,9 @@ def budgets_report(budgets: dict[str, Any] | None, context: dict[str, Any], suit
         status = "UNKNOWN" if consumption is None else ("within" if consumption <= item["limit"] else "exceeded")
         row = {**item, "consumption": consumption, "status": status, "limit_scope": "comparison-reference"}
         row["effective_policy"] = {"status": "UNKNOWN", "reason": "limite efetivo não vinculado ao material"}
-        if (item["phase"], item["ownership"], item["unit"], item["measure"]) == (
-                "flow-cycles", "entregar-issue", "cycles", "UNKNOWN"):
-            if policy is not None:
-                row["effective_policy"] = policy
+        if ((item["phase"], item["ownership"], item["unit"], item["measure"]) == (
+                "flow-cycles", "entregar-issue", "cycles", "UNKNOWN") and policy is not None):
+            row["effective_policy"] = policy
         if item["measure"] == "suite_seconds":
             row["consumption_basis"] = "sum-case-seconds"
             row["wall_seconds"] = wall_seconds
